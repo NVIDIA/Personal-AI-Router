@@ -444,7 +444,7 @@ func main() {
 		log.Print("memory total detection returned no info")
 	}
 
-	collector := startStatsCollector()
+	collector := startStatsCollector(gpus)
 	defer collector.Stop()
 
 	// With --cluster-dir, clusterUuid comes from the mesh: this node's principal
