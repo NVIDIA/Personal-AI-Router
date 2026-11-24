@@ -159,7 +159,6 @@ export function BackendRow({
     }, [displayBackend.processStatus, isUnavailable])
 
     const node = useNodesStore(state => state.nodes.get(nodeId))
-    const targetOs = node?.os ?? window.windowApi.platform
 
     const handleToggle = useCallback(() => {
         window.pairApi.engines.toggle(backend.type, nodeId)
@@ -209,7 +208,6 @@ export function BackendRow({
 
             <BackendFooter
                 backend={displayBackend}
-                targetOs={targetOs}
                 showUninstall={isLocalNode}
                 disabled={controlsDisabled}
                 onUninstall={requestUninstall}
@@ -231,7 +229,6 @@ export function BackendRow({
                         onExpand={handleExpand}
                         expanded={expanded}
                         isLocalNode={isLocalNode}
-                        targetOs={targetOs}
                         onInstall={handleInstall}
                     />
                     <BackendUpdateBanner
