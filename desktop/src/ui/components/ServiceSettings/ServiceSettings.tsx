@@ -13,6 +13,7 @@ import {
     type DropdownEntry
 } from '@nvidia/foundations-react-core'
 import { useConnectionStore } from '@/ui/stores/connection.store'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import { Download, OpenInNew } from '@/ui/components/icons'
 import type { ServiceStatus, StartupSettings, StartupState } from '@/shared/types/ipc-channels'
 import { APP_DISPLAY_NAME } from '@/shared/constants/app'
@@ -154,6 +155,8 @@ function StatusPill({
 
 export default function ServiceSettings() {
     const connected = useConnectionStore(state => state.connected)
+    const performanceMode = usePerformanceModeStore(state => state.enabled)
+    const setPerformanceMode = usePerformanceModeStore(state => state.setEnabled)
     const [status, setStatus] = useState<ServiceStatus | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [loading, setLoading] = useState<string | null>(null)
@@ -493,6 +496,29 @@ export default function ServiceSettings() {
                                 }
                                 disabled={startupDisabled}
                                 unavailableReason={startupUnavailableReason}
+                            />
+                        </Stack>
+
+                        <Stack gap="4">
+                            <Text kind="body/semibold/md">Animations</Text>
+                            <StartupToggle
+                                label="Performance mode"
+                                description="Reduces animations while jobs are running so your engines get more GPU capacity. Takes effect immediately."
+                                checked={performanceMode}
+                                onCheckedChange={next =>
+                                    // The store already restored the previous value when
+                                    // main rejected the write; all that is left is saying
+                                    // why the switch moved back on its own.
+                                    void setPerformanceMode(next).catch(err =>
+                                        setError(getErrorString(err))
+                                    )
+                                }
+                                disabled={!isElectron}
+                                unavailableReason={
+                                    isElectron
+                                        ? null
+                                        : 'This setting is stored by the desktop app itself.'
+                                }
                             />
                         </Stack>
 
