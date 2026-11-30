@@ -6,6 +6,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import WorkloadBeads from '@/ui/components/Workloads/WorkloadBeads'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import type { Connection } from '@/ui/components/Workloads/WorkloadNodeConnections'
 
 let container: HTMLDivElement
@@ -45,6 +46,9 @@ afterEach(() => {
     act(() => {
         root.unmount()
     })
+    // After unmount: no component is listening, so the reset cannot produce
+    // an out-of-act update warning.
+    usePerformanceModeStore.setState({ enabled: false })
     container.remove()
     Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT')
 })
@@ -122,4 +126,13 @@ it('follows new geometry from props alone without scheduling work', () => {
     )
     expect(rafSpy).not.toHaveBeenCalled()
     rafSpy.mockRestore()
+})
+
+it('renders no bead layer at all while performance mode is on', () => {
+    // The whole point of the gate is that neither the DOM nor the per-bead
+    // custom-property styles exist, so the compositor has nothing to animate.
+    usePerformanceModeStore.setState({ enabled: true })
+    mount([conn(), conn({ workloadId: 'b' })])
+    expect(container.querySelector('.workload-bead-layer')).toBeNull()
+    expect(container.querySelectorAll('.workload-bead')).toHaveLength(0)
 })
