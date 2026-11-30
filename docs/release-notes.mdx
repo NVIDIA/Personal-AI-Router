@@ -25,26 +25,6 @@ This release focuses on bringing vLLM support to PAIR, expanding model downloads
 - **ModelScope downloads.** Browse, search, and download public, ungated GGUF models for llama.cpp from ModelScope. Choose your download provider in engine settings; Hugging Face remains the default. ([#186](https://github.com/NVIDIA/Personal-AI-Router/pull/186))
 - **Model download controls.** Follow progress and cancel downloads for Ollama, LM Studio, llama.cpp, and vLLM on local or paired devices from the desktop or terminal interface. Downloads queue per engine, and duplicate requests share the existing download. ([#111](https://github.com/NVIDIA/Personal-AI-Router/pull/111))
 
-### Compatibility Notes
-
-vLLM requires Linux with an NVIDIA GPU and a CUDA 13-capable driver, or an Apple Silicon Mac running macOS 15 or newer. It is not available on Windows or Intel Macs. New setups wait for your model choice and do not download a default model. ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
-
-vLLM serves one model at a time. While enabled, requests through PAIR's vLLM endpoint can load fully downloaded models and switch after active responses finish. Requests do not download missing models. Eject frees model memory while leaving the engine enabled; turning it off prevents local request-triggered startup. Tool calling requires a compatible parser, and model support varies by platform. ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
-
-Copied OpenAI-compatible endpoint URLs now include `/v1`. Native Ollama clients may need that suffix removed. Responses API routing requires an engine that already supports the Responses API. ([#185](https://github.com/NVIDIA/Personal-AI-Router/pull/185), [#155](https://github.com/NVIDIA/Personal-AI-Router/pull/155))
-
-Proxied request bodies larger than 32 MiB now return HTTP 413. For inference requests, PAIR no longer imposes a fixed timeout while waiting for response headers; after headers arrive, the first-content timeout is three minutes. ([#79](https://github.com/NVIDIA/Personal-AI-Router/pull/79), [#209](https://github.com/NVIDIA/Personal-AI-Router/pull/209))
-
-Update paired devices to PAIR 1.1.0 to use remote llama.cpp model-source selection. Older peers without this capability prompt an update instead of displaying the wrong catalog. ([#214](https://github.com/NVIDIA/Personal-AI-Router/pull/214))
-
-### Targeted Bug Fixes
-
-PAIR shuts down more efficiently by avoiding duplicate engine cleanup and stopping background services in parallel. Ollama downloads now surface errors returned inside successful HTTP responses. ([#137](https://github.com/NVIDIA/Personal-AI-Router/pull/137), [#173](https://github.com/NVIDIA/Personal-AI-Router/pull/173), [#138](https://github.com/NVIDIA/Personal-AI-Router/pull/138))
-
-Removing a manually added node in the terminal interface now forgets its saved address. Trusted-peer identifiers are validated, and memory used to process node metadata and peer messages is bounded. ([#172](https://github.com/NVIDIA/Personal-AI-Router/pull/172), [#159](https://github.com/NVIDIA/Personal-AI-Router/pull/159), [#167](https://github.com/NVIDIA/Personal-AI-Router/pull/167))
-
-Node hardware stats is now authenticated, preventing a bad actor from polluting the scheduling process with falsified data. ([#179](https://github.com/NVIDIA/Personal-AI-Router/pull/179))
-
 ### Community Contributions
 
 - **Added launch-at-login settings** with an option to start minimized to the tray on Windows, macOS, and Linux. Thanks [@dmmdea](https://github.com/dmmdea)! ([#97](https://github.com/NVIDIA/Personal-AI-Router/pull/97))
@@ -71,6 +51,26 @@ Node hardware stats is now authenticated, preventing a bad actor from polluting 
 - **Corrected Apple Silicon GPU memory readings** to show memory in use instead of allocated memory. Thanks [@sherief-nv](https://github.com/sherief-nv)! ([#213](https://github.com/NVIDIA/Personal-AI-Router/pull/213))
 - **Improved long-running requests and engine startup** by removing the inference response-header timeout, hiding Windows LM Studio worker windows, and updating Linux vLLM to 0.34.0 with a longer startup allowance for DGX Spark. Thanks [@Noah-Tervalon-Nvidia](https://github.com/Noah-Tervalon-Nvidia) and [@ckelseynv](https://github.com/ckelseynv)! ([#209](https://github.com/NVIDIA/Personal-AI-Router/pull/209), [#211](https://github.com/NVIDIA/Personal-AI-Router/pull/211), [#215](https://github.com/NVIDIA/Personal-AI-Router/pull/215))
 - **Kept engine controls responsive** during slow status checks and preserved peers’ last known model inventories when refresh requests time out. Thanks [@kjlubick](https://github.com/kjlubick)! ([#180](https://github.com/NVIDIA/Personal-AI-Router/pull/180))
+
+### Compatibility Notes
+
+vLLM requires Linux with an NVIDIA GPU and a CUDA 13-capable driver, or an Apple Silicon Mac running macOS 15 or newer. It is not available on Windows or Intel Macs. New setups wait for your model choice and do not download a default model. ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
+
+vLLM serves one model at a time. While enabled, requests through PAIR's vLLM endpoint can load fully downloaded models and switch after active responses finish. Requests do not download missing models. Eject frees model memory while leaving the engine enabled; turning it off prevents local request-triggered startup. Tool calling requires a compatible parser, and model support varies by platform. ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
+
+Copied OpenAI-compatible endpoint URLs now include `/v1`. Native Ollama clients may need that suffix removed. Responses API routing requires an engine that already supports the Responses API. ([#185](https://github.com/NVIDIA/Personal-AI-Router/pull/185), [#155](https://github.com/NVIDIA/Personal-AI-Router/pull/155))
+
+Proxied request bodies larger than 32 MiB now return HTTP 413. For inference requests, PAIR no longer imposes a fixed timeout while waiting for response headers; after headers arrive, the first-content timeout is three minutes. ([#79](https://github.com/NVIDIA/Personal-AI-Router/pull/79), [#209](https://github.com/NVIDIA/Personal-AI-Router/pull/209))
+
+Update paired devices to PAIR 1.1.0 to use remote llama.cpp model-source selection. Older peers without this capability prompt an update instead of displaying the wrong catalog. ([#214](https://github.com/NVIDIA/Personal-AI-Router/pull/214))
+
+### Targeted Bug Fixes
+
+PAIR shuts down more efficiently by avoiding duplicate engine cleanup and stopping background services in parallel. Ollama downloads now surface errors returned inside successful HTTP responses. ([#137](https://github.com/NVIDIA/Personal-AI-Router/pull/137), [#173](https://github.com/NVIDIA/Personal-AI-Router/pull/173), [#138](https://github.com/NVIDIA/Personal-AI-Router/pull/138))
+
+Removing a manually added node in the terminal interface now forgets its saved address. Trusted-peer identifiers are validated, and memory used to process node metadata and peer messages is bounded. ([#172](https://github.com/NVIDIA/Personal-AI-Router/pull/172), [#159](https://github.com/NVIDIA/Personal-AI-Router/pull/159), [#167](https://github.com/NVIDIA/Personal-AI-Router/pull/167))
+
+Node hardware stats is now authenticated, preventing a bad actor from polluting the scheduling process with falsified data. ([#179](https://github.com/NVIDIA/Personal-AI-Router/pull/179))
 
 ### Special Thanks
 
