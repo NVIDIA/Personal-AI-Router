@@ -11,6 +11,14 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.6 — Engine settings now refuse proxy ports a running engine is holding, and a failed
+apply no longer leaves the engine's proxy unbound after a restart. (#232)
+
+- Choosing a proxy port that the running engine listens on is rejected in the
+-   settings preview instead of failing the apply.
+- After a failed settings apply, the proxy facade spawns on the last applied
+-   port again instead of the port that just failed to bind.
+
 ## 1.1.5 — Cross-process tests run beside a running installation (#230)
 
 - The Go cross-process test suite no longer requires quitting the running service stack first: each run allocates its own worker port block, so it can run alongside a live installation.
