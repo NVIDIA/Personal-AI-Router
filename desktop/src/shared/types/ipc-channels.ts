@@ -126,6 +126,14 @@ export interface IpcChannelMap {
      * against what was asked for.
      */
     'service:set-startup': { request: Partial<StartupSettings>; response: StartupState }
+    /** The persisted performance-mode flag, as stored. */
+    'service:get-performance-mode': { request: void; response: boolean }
+    /**
+     * Persist the performance-mode flag. The response is the stored value, not
+     * the requested one, so a write the main process did not take shows up in
+     * the switch instead of silently diverging.
+     */
+    'service:set-performance-mode': { request: boolean; response: boolean }
     'service:open-log-file': { request: void; response: void }
     'service:open-log-dir': { request: void; response: void }
     'service:get-versions': { request: void; response: ServiceVersions }
