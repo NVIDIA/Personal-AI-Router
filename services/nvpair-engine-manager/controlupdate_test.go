@@ -115,10 +115,24 @@ func TestControlUpdate_OffersVendorDownloadAndRefusesToReplaceExternalEngine(t *
 	terminal := frames[len(frames)-1]
 	assert.Equal(t, "error", terminal.Type)
 	assert.Equal(t, "external-update", terminal.OpID)
+	assert.True(t, terminal.Reported)
 	assert.Contains(t, terminal.Message, "PAIR-managed")
 	version, err := ollamaBinaryVersion(t.Context(), bin)
 	require.NoError(t, err)
 	assert.Equal(t, "1.0.0", version)
+
+	require.Equal(t, []serviceError{{
+		ID: "engine-manager:update-failed:ollama", Message: terminal.Message,
+		Severity: "error", Action: "retry", EngineType: "ollama", Operation: "update",
+	}}, target.reporter.snapshot())
+
+	require.NoError(t, writeInstallMarker(filepath.Dir(bin), "ollama"))
+	retry := httptest.NewRecorder()
+	server.handleUpdate(retry, httptest.NewRequest(http.MethodPost, controlUpdatePath, strings.NewReader(`{"engine":"ollama","opId":"managed-retry"}`)))
+	retryFrames := decodeFrames(t, retry.Body.String())
+	require.NotEmpty(t, retryFrames)
+	assert.Equal(t, "result", retryFrames[len(retryFrames)-1].Type)
+	assert.Empty(t, target.reporter.snapshot())
 }
 
 func TestRemoteUpdate_RelaysOnlyProgressFromItsOwnOperation(t *testing.T) {

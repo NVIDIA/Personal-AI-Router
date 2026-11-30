@@ -42,6 +42,7 @@ type streamFrame struct {
 	Stage    string          `json:"stage,omitempty"`
 	Percent  int             `json:"percent,omitempty"`
 	Message  string          `json:"message,omitempty"`
+	Reported bool            `json:"reported,omitempty"` // The target recorded this terminal error in nvpair-errors.
 	Download uint64          `json:"download,omitempty"`
 	Status   *EngineStatus   `json:"status,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
@@ -228,6 +229,13 @@ func (s *controlServer) streamOp(w http.ResponseWriter, r *http.Request, opID, e
 			frame := res.frame
 			if res.err != nil {
 				frame = streamFrame{Type: "error", OpID: opID, Engine: engine, Op: op, Message: res.err.Error()}
+				if op == "install" || op == "update" {
+					s.exec.reporter.report(serviceError{
+						ID: "engine-manager:" + op + "-failed:" + engine, Message: res.err.Error(),
+						Severity: "error", Action: "retry", EngineType: engine, Operation: op,
+					})
+					frame.Reported = true
+				}
 			}
 			_ = enc.Encode(frame)
 			flusher.Flush()

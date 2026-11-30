@@ -428,6 +428,10 @@ func (g *remotePullGate) forgetGenerations(key remotePullKey) {
 	}
 }
 
+// The peer recorded a terminal install/update failure in its registry. The peer owns
+// the corresponding error. A transport or response timeout belongs to the caller.
+const peerEngineOperationFailed = -32001
+
 // runRemote dispatches an engine:remote-* request. It runs on its own goroutine
 // (like the other long ops) so the read loop stays responsive during a
 // multi-minute remote install/pull. order is the place the read loop gave the
@@ -484,7 +488,11 @@ func (m *Manager) runRemote(ctx context.Context, msg *Message, order remoteOrder
 		}
 		terminal, err := client.stream(ctx, path, body, m.remoteProgressFn(opID, peer.nodeID), nil)
 		if err != nil {
-			m.codec.RespondError(msg.ID, -32000, err.Error())
+			code := -32000
+			if terminal.Type == "error" && terminal.Reported {
+				code = peerEngineOperationFailed
+			}
+			m.codec.RespondError(msg.ID, code, err.Error())
 			return
 		}
 		m.codec.Respond(msg.ID, map[string]any{"opId": opID, "status": terminal.Status})
