@@ -15,6 +15,90 @@ steps some machines need.
 Notes for releases before 1.0.0 are on
 [GitHub Releases](https://github.com/NVIDIA/Personal-AI-Router/releases).
 
+## 1.1.0
+
+This release focuses on bringing vLLM support to PAIR, expanding model downloads, and improving routing, startup, and reliability across paired devices.
+
+### What's New
+
+- **vLLM support.** Install and manage vLLM directly from PAIR on Linux with NVIDIA GPUs and Apple Silicon Macs. Choose a model at first enable, download models from Hugging Face, and route requests across supported paired devices. Enabled engines can load fully downloaded models on request. ([#181](https://github.com/NVIDIA/Personal-AI-Router/pull/181), [#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
+- **ModelScope downloads.** Browse, search, and download public, ungated GGUF models for llama.cpp from ModelScope. Choose your download provider in engine settings; Hugging Face remains the default. ([#186](https://github.com/NVIDIA/Personal-AI-Router/pull/186))
+- **Model download controls.** Follow progress and cancel downloads for Ollama, LM Studio, llama.cpp, and vLLM on local or paired devices from the desktop or terminal interface. Downloads queue per engine, and duplicate requests share the existing download. ([#111](https://github.com/NVIDIA/Personal-AI-Router/pull/111))
+
+### Community Contributions
+
+- **Added launch-at-login settings** with an option to start minimized to the tray on Windows, macOS, and Linux. Thanks [@dmmdea](https://github.com/dmmdea)! ([#97](https://github.com/NVIDIA/Personal-AI-Router/pull/97))
+- **Reduced resource use while the window is hidden**, while routing and job tracking continue in the background. Thanks [@cguldogan](https://github.com/cguldogan)! ([#73](https://github.com/NVIDIA/Personal-AI-Router/pull/73))
+- **Preserved manually added nodes** across broker and worker restarts, including headless deployments. Thanks [@sylvesterkaczmarek](https://github.com/sylvesterkaczmarek)! ([#60](https://github.com/NVIDIA/Personal-AI-Router/pull/60))
+- **Added OpenAI Responses API routing** so requests reach a node advertising the model and appear in workload tracking. Thanks [@ilaigold](https://github.com/ilaigold)! ([#155](https://github.com/NVIDIA/Personal-AI-Router/pull/155))
+- **Fixed Ollama model-detail requests** so `/api/show` reaches a node holding the requested model. Thanks [@somtri](https://github.com/somtri)! ([#163](https://github.com/NVIDIA/Personal-AI-Router/pull/163))
+- **Refreshed local hardware telemetry and improved routing recovery** with temporary cooldowns for candidates that time out waiting for first response content. Thanks [@canja006](https://github.com/canja006)! ([#5](https://github.com/NVIDIA/Personal-AI-Router/pull/5), [#144](https://github.com/NVIDIA/Personal-AI-Router/pull/144))
+- **Improved macOS helper signing and upgrade recovery,** and refreshed the PAIR menu bar icon for Retina displays and light/dark appearances. Thanks [@MylesShannon](https://github.com/MylesShannon)! ([#192](https://github.com/NVIDIA/Personal-AI-Router/pull/192), [#201](https://github.com/NVIDIA/Personal-AI-Router/pull/201), [#194](https://github.com/NVIDIA/Personal-AI-Router/pull/194))
+- **Fixed desktop crashes** caused by closed logging pipes. Thanks [@smfworks](https://github.com/smfworks)! ([#40](https://github.com/NVIDIA/Personal-AI-Router/pull/40))
+- **Improved proxy regression coverage** with more reliable flush-deadline testing. Thanks [@RecursiveIntell](https://github.com/RecursiveIntell)! ([#139](https://github.com/NVIDIA/Personal-AI-Router/pull/139))
+- **Hardened proxy request handling** with a 32 MiB request-body limit, loopback-only local engine addresses, and rejection of peers without a certificate pin. Thanks [@mkalkere](https://github.com/mkalkere) and [@Noah-Tervalon-Nvidia](https://github.com/Noah-Tervalon-Nvidia)! ([#79](https://github.com/NVIDIA/Personal-AI-Router/pull/79))
+- **Improved client error reporting** by labeling “no available node” responses as JSON so compatible clients display the error correctly. Thanks [@sandeepvijayarao09](https://github.com/sandeepvijayarao09)! ([#199](https://github.com/NVIDIA/Personal-AI-Router/pull/199))
+- **Respected vLLM parallelism settings** when short `-tp` and `-pp` flags are used, avoiding automatic single-GPU context and memory overrides. Thanks [@0z5a](https://github.com/0z5a)! ([#204](https://github.com/NVIDIA/Personal-AI-Router/pull/204))
+- **Improved LM Studio shutdown** so stopping a headless instance also stops `llmster` and releases its models. GUI-hosted instances stop their server while leaving the GUI open. Thanks [@MylesShannon](https://github.com/MylesShannon)! ([#198](https://github.com/NVIDIA/Personal-AI-Router/pull/198))
+- **Added managed vLLM support** with model download, load, eject, and delete controls. Thanks [@nvtushark](https://github.com/nvtushark) and [@kjlubick](https://github.com/kjlubick)! ([#181](https://github.com/NVIDIA/Personal-AI-Router/pull/181))
+- **Expanded model downloads and client setup** with ModelScope support for llama.cpp and `/v1` in copied OpenAI-compatible endpoint URLs. Thanks [@NV-sschneider](https://github.com/NV-sschneider)! ([#186](https://github.com/NVIDIA/Personal-AI-Router/pull/186), [#185](https://github.com/NVIDIA/Personal-AI-Router/pull/185))
+- **Improved documentation consistency,** upgrade guidance, and llama.cpp coverage. Thanks [@megnvidia](https://github.com/megnvidia)! ([#168](https://github.com/NVIDIA/Personal-AI-Router/pull/168), [#170](https://github.com/NVIDIA/Personal-AI-Router/pull/170), [#171](https://github.com/NVIDIA/Personal-AI-Router/pull/171))
+- **Reduced quit delays** by avoiding duplicate engine shutdowns and stopping background services in parallel. Thanks [@Noah-Tervalon-Nvidia](https://github.com/Noah-Tervalon-Nvidia)! ([#137](https://github.com/NVIDIA/Personal-AI-Router/pull/137), [#173](https://github.com/NVIDIA/Personal-AI-Router/pull/173))
+- **Improved error handling and input validation** by surfacing Ollama download errors, validating trust-store paths, and bounding metadata and peer-message reads. Thanks [@kjlubick](https://github.com/kjlubick)! ([#138](https://github.com/NVIDIA/Personal-AI-Router/pull/138), [#159](https://github.com/NVIDIA/Personal-AI-Router/pull/159), [#167](https://github.com/NVIDIA/Personal-AI-Router/pull/167))
+- **Authenticated peer inventory** used for routing and scheduling, including hardware measurements, while retaining public hardware previews for display. Thanks [@kjlubick](https://github.com/kjlubick)! ([#179](https://github.com/NVIDIA/Personal-AI-Router/pull/179))
+- **Expanded vLLM model management** with cached-model loading on request, fresh inventories after remote changes, installation fixes for paths with spaces, improved memory sizing, and clearer Metal memory errors. Thanks [@nvrithik](https://github.com/nvrithik), [@kjlubick](https://github.com/kjlubick), and [@ckelseynv](https://github.com/ckelseynv)! ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203), [#200](https://github.com/NVIDIA/Personal-AI-Router/pull/200), [#188](https://github.com/NVIDIA/Personal-AI-Router/pull/188), [#208](https://github.com/NVIDIA/Personal-AI-Router/pull/208))
+- **Improved downloads and setup** with progress and cancellation, better ModelScope browsing, each peer’s selected model source, and reliable Windows startup settings. Thanks [@ckelseynv](https://github.com/ckelseynv)! ([#111](https://github.com/NVIDIA/Personal-AI-Router/pull/111), [#212](https://github.com/NVIDIA/Personal-AI-Router/pull/212), [#214](https://github.com/NVIDIA/Personal-AI-Router/pull/214), [#210](https://github.com/NVIDIA/Personal-AI-Router/pull/210))
+- **Corrected Apple Silicon GPU memory readings** to show memory in use instead of allocated memory. Thanks [@sherief-nv](https://github.com/sherief-nv)! ([#213](https://github.com/NVIDIA/Personal-AI-Router/pull/213))
+- **Improved long-running requests and engine startup** by removing the inference response-header timeout, hiding Windows LM Studio worker windows, and updating Linux vLLM to 0.34.0 with a longer startup allowance for DGX Spark. Thanks [@Noah-Tervalon-Nvidia](https://github.com/Noah-Tervalon-Nvidia) and [@ckelseynv](https://github.com/ckelseynv)! ([#209](https://github.com/NVIDIA/Personal-AI-Router/pull/209), [#211](https://github.com/NVIDIA/Personal-AI-Router/pull/211), [#215](https://github.com/NVIDIA/Personal-AI-Router/pull/215))
+- **Kept engine controls responsive** during slow status checks and preserved peers’ last known model inventories when refresh requests time out. Thanks [@kjlubick](https://github.com/kjlubick)! ([#180](https://github.com/NVIDIA/Personal-AI-Router/pull/180))
+
+### Compatibility Notes
+
+vLLM requires Linux with an NVIDIA GPU and a CUDA 13-capable driver, or an Apple Silicon Mac running macOS 15 or newer. It is not available on Windows or Intel Macs. New setups wait for your model choice and do not download a default model. ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
+
+vLLM serves one model at a time. While enabled, requests through PAIR's vLLM endpoint can load fully downloaded models and switch after active responses finish. Requests do not download missing models. Eject frees model memory while leaving the engine enabled; turning it off prevents local request-triggered startup. Tool calling requires a compatible parser, and model support varies by platform. ([#203](https://github.com/NVIDIA/Personal-AI-Router/pull/203))
+
+Copied OpenAI-compatible endpoint URLs now include `/v1`. Native Ollama clients may need that suffix removed. Responses API routing requires an engine that already supports the Responses API. ([#185](https://github.com/NVIDIA/Personal-AI-Router/pull/185), [#155](https://github.com/NVIDIA/Personal-AI-Router/pull/155))
+
+Proxied request bodies larger than 32 MiB now return HTTP 413. For inference requests, PAIR no longer imposes a fixed timeout while waiting for response headers; after headers arrive, the first-content timeout is three minutes. ([#79](https://github.com/NVIDIA/Personal-AI-Router/pull/79), [#209](https://github.com/NVIDIA/Personal-AI-Router/pull/209))
+
+Update paired devices to PAIR 1.1.0 to use remote llama.cpp model-source selection. Older peers without this capability prompt an update instead of displaying the wrong catalog. ([#214](https://github.com/NVIDIA/Personal-AI-Router/pull/214))
+
+### Targeted Bug Fixes
+
+PAIR shuts down more efficiently by avoiding duplicate engine cleanup and stopping background services in parallel. Ollama downloads now surface errors returned inside successful HTTP responses. ([#137](https://github.com/NVIDIA/Personal-AI-Router/pull/137), [#173](https://github.com/NVIDIA/Personal-AI-Router/pull/173), [#138](https://github.com/NVIDIA/Personal-AI-Router/pull/138))
+
+Removing a manually added node in the terminal interface now forgets its saved address. Trusted-peer identifiers are validated, and memory used to process node metadata and peer messages is bounded. ([#172](https://github.com/NVIDIA/Personal-AI-Router/pull/172), [#159](https://github.com/NVIDIA/Personal-AI-Router/pull/159), [#167](https://github.com/NVIDIA/Personal-AI-Router/pull/167))
+
+Node hardware stats is now authenticated, preventing a bad actor from polluting the scheduling process with falsified data. ([#179](https://github.com/NVIDIA/Personal-AI-Router/pull/179))
+
+### Special Thanks
+
+A special thank you to the following contributors and community members for sharing ideas, submitting proposals and fixes, improving documentation, investigating issues, and testing PAIR:
+
+- [@cguldogan](https://github.com/cguldogan) — for early vLLM integration work. ([#9](https://github.com/NVIDIA/Personal-AI-Router/pull/9))
+- [@sabbasizadeh](https://github.com/sabbasizadeh) — for the late-binding proposal, closed after PAIR’s queueing system addressed part of the request. ([#76](https://github.com/NVIDIA/Personal-AI-Router/pull/76))
+- [@sanoakr](https://github.com/sanoakr) — for reporting manual-node persistence issues. ([#58](https://github.com/NVIDIA/Personal-AI-Router/issues/58))
+- [@javdl](https://github.com/javdl) — for reporting Responses API routing issues. ([#146](https://github.com/NVIDIA/Personal-AI-Router/issues/146))
+- [@CoDev-BitByBit-Commit](https://github.com/CoDev-BitByBit-Commit) — for reporting the macOS helper-signing issue. ([#175](https://github.com/NVIDIA/Personal-AI-Router/issues/175))
+- [@mkalkere](https://github.com/mkalkere)
+- [@sandeepvijayarao09](https://github.com/sandeepvijayarao09)
+- [@0z5a](https://github.com/0z5a)
+- [@MylesShannon](https://github.com/MylesShannon)
+- [@jlacroix82](https://github.com/jlacroix82) — for reporting the engine-state timeout issue fixed in this release. ([#84](https://github.com/NVIDIA/Personal-AI-Router/issues/84))
+- [@ges02](https://github.com/ges02) — for reproducing and investigating the engine-state timeout issue. ([#84](https://github.com/NVIDIA/Personal-AI-Router/issues/84))
+- [@Noah-Tervalon-Nvidia](https://github.com/Noah-Tervalon-Nvidia)
+- [@kjlubick](https://github.com/kjlubick)
+- [@megnvidia](https://github.com/megnvidia)
+- [@nvtushark](https://github.com/nvtushark)
+- [@NV-sschneider](https://github.com/NV-sschneider)
+- [@nv-pgoode](https://github.com/nv-pgoode) — for investigating managed vLLM support in a proposal closed in favor of the implementation in this release. ([#125](https://github.com/NVIDIA/Personal-AI-Router/pull/125))
+- [@nvrithik](https://github.com/nvrithik)
+- [@ckelseynv](https://github.com/ckelseynv)
+- [@sherief-nv](https://github.com/sherief-nv)
+
+We are extremely grateful for all the contributions and continued support from the local AI community! We look forward to building something amazing with you all.
+
 ## 1.0.0
 
 This release brings llama.cpp and RTX Spark support to PAIR, and establishes
