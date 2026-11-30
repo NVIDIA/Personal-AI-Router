@@ -519,7 +519,9 @@ launches. Choose **Overview** from the menu bar icon's context menu to reopen th
 window and restore the Dock icon. Opening just the menu bar popup keeps the Dock
 icon hidden. Minimizing the main window keeps the Dock icon visible so you can
 restore it from the Dock. With **Start minimized to tray** enabled, a login
-launch also hides the Dock icon even though no main window has been created.
+launch starts without a Dock icon, even before the main window is created. The
+packaged macOS app starts as a menu bar app to avoid briefly showing a Dock icon
+during startup, then shows it when the main window opens or this setting is off.
 
 ## Verify It Is Working
 

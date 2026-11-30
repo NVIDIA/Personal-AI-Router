@@ -46,6 +46,36 @@ describe('background Dock visibility', () => {
         expect(mocks.state.visible).toBe(true)
     })
 
+    it('never shows the Dock on a hidden launch with the preference enabled', async () => {
+        mocks.state.enabled = true
+        mocks.state.visible = false
+
+        createDockVisibilityController(() => false)()
+        await vi.runAllTimersAsync()
+
+        expect(mocks.state.visible).toBe(false)
+        expect(mocks.show).not.toHaveBeenCalled()
+    })
+
+    it('shows the initially hidden Dock when the preference is off', async () => {
+        mocks.state.visible = false
+
+        createDockVisibilityController(() => false)()
+        await Promise.resolve()
+
+        expect(mocks.state.visible).toBe(true)
+    })
+
+    it('shows the initially hidden Dock when Overview opens', async () => {
+        mocks.state.enabled = true
+        mocks.state.visible = false
+
+        createDockVisibilityController(() => true)()
+        await Promise.resolve()
+
+        expect(mocks.state.visible).toBe(true)
+    })
+
     it('keeps the Dock visible while Overview is visible', () => {
         mocks.state.enabled = true
         createDockVisibilityController(() => true)()
