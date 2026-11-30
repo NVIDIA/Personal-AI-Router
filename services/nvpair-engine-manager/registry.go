@@ -173,11 +173,13 @@ type Runtime struct {
 	// EditableLaunch declares which startup arguments and environment controls
 	// PAIR can safely expose through engine settings.
 	EditableLaunch *EditableLaunch `json:"editable_launch,omitempty"`
-	// LaunchArgs holds literal user arguments appended after PAIR-managed
-	// arguments. Nil inherits the manifest's Args or editable Start command;
-	// a non-nil empty slice keeps only fixed and managed arguments. Use
+	// LaunchArgs holds literal user arguments. Nil inherits the manifest's
+	// Args or editable Start command. A non-nil empty slice keeps only fixed
+	// and managed arguments. Use
 	// omitzero to omit nil while preserving explicit empty arrays in JSON.
 	LaunchArgs []string `json:"launch_args,omitzero"`
+	// positionalModel is derived from the manifest's launch_model action.
+	positionalModel bool
 	// AutoLaunch lets the manager add startup arguments that depend on the model
 	// being served and the machine, at every start. Arguments the user saved
 	// always win, and nothing added here is written back to saved settings.
@@ -433,11 +435,12 @@ type ActionHFPull struct {
 	Dir  string `json:"dir"`
 }
 
-// ActionLaunchModel names the launch flag that selects the engine's model, such
-// as "--model". The action takes {"model": "<id>"}, writes it into the saved
-// launch settings and restarts a running engine on it.
+// ActionLaunchModel selects a model in the saved launch arguments and starts
+// the engine on it. Flag names its option, or Positional puts it directly
+// after the fixed startup arguments in process mode.
 type ActionLaunchModel struct {
-	Flag string `json:"flag"`
+	Flag       string `json:"flag,omitempty"`
+	Positional bool   `json:"positional,omitempty"`
 }
 
 // ActionHTTP is a templated call against the engine's loopback base URL.
@@ -834,7 +837,7 @@ func (m *Manifest) Validate() error {
 		}
 	}
 	for key, p := range m.Platforms {
-		if p.Runtime.WaitForModel && (p.Runtime.modeOrDefault() != "process" || modelLaunchFlag(m) == "") {
+		if p.Runtime.WaitForModel && (p.Runtime.modeOrDefault() != "process" || launchModelAction(m) == nil) {
 			return fmt.Errorf("platform %q: wait_for_model requires process mode and a launch_model action", key)
 		}
 	}
@@ -856,6 +859,9 @@ func (m *Manifest) Validate() error {
 			for key, p := range m.Platforms {
 				if p.Runtime.EditableLaunch == nil {
 					return fmt.Errorf("action %q: launch_model requires platform %q to declare runtime.editable_launch", name, key)
+				}
+				if a.LaunchModel.Positional && p.Runtime.modeOrDefault() != "process" {
+					return fmt.Errorf("action %q: positional launch_model requires process mode on %q", name, key)
 				}
 				if p.Runtime.Ready == nil {
 					return fmt.Errorf("action %q: launch_model requires platform %q to declare runtime.ready", name, key)
@@ -1157,7 +1163,10 @@ func (a *Action) validate(name string) error {
 	}
 	if hasLaunchModel {
 		flag := a.LaunchModel.Flag
-		if !strings.HasPrefix(flag, "-") || strings.ContainsAny(flag, " \t=") {
+		if a.LaunchModel.Positional && flag != "" {
+			return fmt.Errorf("action %q: launch_model cannot set both flag and positional", name)
+		}
+		if !a.LaunchModel.Positional && (!strings.HasPrefix(flag, "-") || strings.ContainsAny(flag, " \t=")) {
 			return fmt.Errorf("action %q: launch_model.flag %q must be a flag such as \"--model\"", name, flag)
 		}
 	}
@@ -1351,6 +1360,9 @@ func (m *Manifest) PlatformFor(goos, goarch string) (*Platform, bool) {
 	p, ok := m.Platforms[goos+"/"+goarch]
 	if !ok {
 		return nil, false
+	}
+	if action := launchModelAction(m); action != nil {
+		p.Runtime.positionalModel = action.Positional
 	}
 	return &p, true
 }
