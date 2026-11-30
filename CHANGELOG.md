@@ -11,6 +11,12 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.8 — PAIR no longer claims the computer's hostname on the local network (#235)
+
+- The node scanner advertises a synthetic host record name derived from the node's identity instead of the computer's hostname, so running PAIR no longer makes macOS rename the computer's Local hostname (the `<name>-2` suffix).
+- Node records are now fully retracted on shutdown, so peer lists update immediately instead of after cached entries expire.
+- Node names shown in the application are unchanged.
+
 ## 1.1.7 — Ollama decision-model requests are routed by model (#241)
 
 - Requests to Ollama's decision-model endpoint (`/v1/systemone`) now go only to nodes that have the model, fail over when a node no longer has it, and show in the Jobs list.
