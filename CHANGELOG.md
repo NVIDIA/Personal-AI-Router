@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.7 — Ollama decision-model requests are routed by model (#241)
+
+- Requests to Ollama's decision-model endpoint (`/v1/systemone`) now go only to nodes that have the model, fail over when a node no longer has it, and show in the Jobs list.
+
 ## 1.1.6 — Engine settings now refuse proxy ports a running engine is holding, and a failed
 apply no longer leaves the engine's proxy unbound after a restart. (#232)
 
