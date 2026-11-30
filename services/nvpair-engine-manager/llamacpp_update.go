@@ -114,9 +114,14 @@ func managedLlamaBinary(st *engineState, binPath string) bool {
 }
 
 func llamaModelsOutsideInstall(st *engineState, args, env []string) bool {
-	stores := []string{environmentValue(env, "LLAMA_CACHE"), environmentValue(env, "LLAMA_ARG_MODELS_DIR"),
-		environmentValue(env, "LLAMA_ARG_MODEL"), environmentValue(env, "LLAMA_ARG_MODELS_PRESET")}
-	for _, flag := range []string{"--models-dir", "--model", "-m", "--models-preset"} {
+	stores := []string{
+		environmentValue(env, "LLAMA_CACHE"),
+		environmentValue(env, "LLAMA_ARG_MODELS_DIR"),
+		environmentValue(env, "LLAMA_ARG_MODEL"),
+		environmentValue(env, "LLAMA_ARG_MODELS_PRESET"),
+		environmentValue(env, "LLAMA_ARG_MMPROJ"),
+	}
+	for _, flag := range []string{"--models-dir", "--model", "-m", "--models-preset", "--mmproj", "-mm"} {
 		if path, ok := launchFlagValue(args, flag); ok {
 			stores = append(stores, path)
 		}

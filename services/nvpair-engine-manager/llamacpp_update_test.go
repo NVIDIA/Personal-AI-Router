@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,6 +168,9 @@ func TestUpdateLlamaCpp_UpdatesAStoppedEngineToTheAdvertisedBuild(t *testing.T) 
 	require.NoError(t, err)
 	model := filepath.Join(st.modelsDir, "saved.gguf")
 	require.NoError(t, os.WriteFile(model, []byte("weights"), 0600))
+	projector := filepath.Join(t.TempDir(), "projector.gguf")
+	require.NoError(t, os.WriteFile(projector, []byte("projector weights"), 0600))
+	t.Setenv("LLAMA_ARG_MMPROJ", projector)
 	update, err := e.CheckEngineUpdate(t.Context(), "llamacpp")
 	require.NoError(t, err)
 	require.NotNil(t, update)
@@ -192,6 +197,9 @@ func TestUpdateLlamaCpp_UpdatesAStoppedEngineToTheAdvertisedBuild(t *testing.T) 
 	saved, err := os.ReadFile(model)
 	require.NoError(t, err)
 	assert.Equal(t, "weights", string(saved))
+	savedProjector, err := os.ReadFile(projector)
+	require.NoError(t, err)
+	assert.Equal(t, "projector weights", string(savedProjector))
 }
 
 func TestUpdateLlamaCpp_RejectsAnArchiveReportingADifferentBuild(t *testing.T) {
@@ -226,4 +234,56 @@ func TestUpdateLlamaCpp_RefusesACacheInsideTheEngineDirectory(t *testing.T) {
 	e, binary := llamaManagedFixture(t, "100")
 	t.Setenv("LLAMA_CACHE", filepath.Join(filepath.Dir(binary), "cached-models"))
 	require.ErrorContains(t, e.UpdateEngine(t.Context(), "llamacpp"), "PAIR-managed")
+}
+
+func TestUpdateLlamaCpp_PreservesProjectorsInsideTheInstallation(t *testing.T) {
+	test := func(name string, configure func(*testing.T, *Executor, *Runtime, string)) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			e, binary := llamaManagedFixture(t, "100")
+			st, err := e.state("llamacpp")
+			require.NoError(t, err)
+			st.plat.Runtime.EditableLaunch = &EditableLaunch{}
+			projector := filepath.Join(st.installDir, "projector.gguf")
+			require.NoError(t, os.WriteFile(projector, []byte("projector weights"), 0600))
+			configure(t, e, &st.plat.Runtime, projector)
+
+			require.ErrorContains(t, e.UpdateEngine(t.Context(), "llamacpp"), "PAIR-managed")
+
+			build, err := llamaBinaryBuild(t.Context(), binary)
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(99), build)
+			data, err := os.ReadFile(projector)
+			require.NoError(t, err)
+			assert.Equal(t, "projector weights", string(data))
+		})
+	}
+	test("saved environment", func(_ *testing.T, _ *Executor, rt *Runtime, projector string) {
+		rt.LaunchEnv = []string{"LLAMA_ARG_MMPROJ=" + projector}
+	})
+	test("long argument", func(_ *testing.T, _ *Executor, rt *Runtime, projector string) {
+		rt.LaunchArgs = []string{"--mmproj", projector}
+	})
+	test("short argument", func(_ *testing.T, _ *Executor, rt *Runtime, projector string) {
+		rt.LaunchArgs = []string{"-mm", projector}
+	})
+	test("argument through an external filesystem link", func(t *testing.T, _ *Executor, rt *Runtime, projector string) {
+		link := filepath.Join(t.TempDir(), "linked.gguf")
+		if runtime.GOOS == "windows" {
+			// A directory junction can be created without symlink privileges.
+			dir := filepath.Join(t.TempDir(), "linked-assets")
+			out, err := exec.Command("cmd", "/c", "mklink", "/J", dir, filepath.Dir(projector)).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			link = filepath.Join(dir, filepath.Base(projector))
+		} else {
+			require.NoError(t, os.Symlink(projector, link))
+		}
+		rt.LaunchArgs = []string{"--mmproj=" + link}
+	})
+	test("only the running process uses the projector", func(t *testing.T, e *Executor, _ *Runtime, projector string) {
+		t.Setenv("LLAMA_ARG_MMPROJ", projector)
+		t.Cleanup(e.StopAll)
+		require.NoError(t, e.Start(t.Context(), "llamacpp"))
+		t.Setenv("LLAMA_ARG_MMPROJ", "")
+	})
 }
