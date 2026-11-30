@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { memo, type CSSProperties } from 'react'
 import type { Connection } from './WorkloadNodeConnections'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import './WorkloadBeads.css'
 
 interface WorkloadBeadsProps {
@@ -28,6 +29,12 @@ function hasUsablePath(path: string): boolean {
  * props, nothing is scheduled here.
  */
 function WorkloadBeads({ connections }: WorkloadBeadsProps) {
+    // Performance mode skips the layer entirely — not just the animation — so
+    // the per-connection `--bead-path` style computation never runs either.
+    const performanceMode = usePerformanceModeStore(state => state.enabled)
+    if (performanceMode) {
+        return null
+    }
     const beads = connections.filter(
         connection => connection.isRunning && hasUsablePath(connection.path)
     )

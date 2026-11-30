@@ -9,6 +9,7 @@
  */
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import {
     clampPercent,
     donutSegmentOuterEdgePath,
@@ -45,6 +46,7 @@ export default function GpuRadialChartSvg({
     valueCornerRadius = 0.25
 }: GpuRadialChartSvgProps) {
     const baseId = `glow-${useId().replace(/:/g, '')}`
+    const performanceMode = usePerformanceModeStore(state => state.enabled)
 
     const currentRef = useRef<number[]>(metrics.map(m => m.value))
     const [animatedValues, setAnimatedValues] = useState<number[]>(() => metrics.map(m => m.value))
@@ -54,6 +56,14 @@ export default function GpuRadialChartSvg({
         const curr = currentRef.current
         while (curr.length < targets.length) curr.push(targets[curr.length])
         curr.length = targets.length
+
+        // Performance mode: jump to the target and stay out of rAF entirely —
+        // the tween loop is a frame producer with nothing worth producing.
+        if (performanceMode) {
+            currentRef.current = [...targets]
+            setAnimatedValues([...targets])
+            return
+        }
 
         let cancelled = false
         let rafId: number | undefined
@@ -78,7 +88,7 @@ export default function GpuRadialChartSvg({
             cancelled = true
             if (rafId !== undefined) cancelAnimationFrame(rafId)
         }
-    }, [metrics])
+    }, [metrics, performanceMode])
 
     const visible = useMemo(
         () =>
