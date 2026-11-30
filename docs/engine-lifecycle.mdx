@@ -203,6 +203,13 @@ available versions.
 - **Get update** opens Ollama's download page for a user-installed copy or an
   installation whose ownership PAIR cannot confirm.
 
+When PAIR replaces a managed engine from an archive, it keeps the previous
+installation until the replacement passes its readiness check. If the engine
+was stopped, installing the verified files completes the update. If PAIR
+exits before that point, it restores the previous installation and honors the
+saved ON or OFF setting. If a listener still occupies the replacement's port,
+PAIR keeps both copies until the port is free.
+
 If GitHub rate-limits a release lookup, wait until the time in the error
 message, then select **Retry** in the desktop app.
 

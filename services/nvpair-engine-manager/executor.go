@@ -58,6 +58,9 @@ type engineState struct {
 	// bundledInstall is the unmodified vendor recipe, available only when
 	// this engine's active install directory matches the bundled location.
 	bundledInstall *Install
+	// An orphan was still listening during recovery. Start or Stop retries
+	// the interrupted swap while holding opMu after initialization.
+	retryUpdateRecovery bool
 	// modelsDir is the resolved {models_dir}: the engine's model store, which no
 	// removal this service performs may delete. Empty when the manifest declares
 	// none, in which case uninstall has nothing to preserve.
@@ -316,7 +319,7 @@ func (e *Executor) state(engine string) (*engineState, error) {
 		st.bundledInstall = bundled.Install
 		switch engine {
 		case "ollama":
-			err = recoverStagedEngineInstall(installDir, engine)
+			err = recoverStagedEngineInstall(st)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("recover %s installation: %w", m.DisplayName, err)

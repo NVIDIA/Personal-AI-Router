@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -109,27 +110,92 @@ func modelStoresOutsideInstall(st *engineState, stores ...string) bool {
 	return true
 }
 
-// The brief gap between the two directory renames can span a shutdown.
-// Restore the previous managed tree before detection or auto-start sees it
-// as missing. A promoted candidate already contains a verified executable.
-func recoverStagedEngineInstall(dir, engine string) error {
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	backup := dir + ".update-backup"
-	if !isEngineUpdateBackup(backup, engine) {
+// Removing this marker commits the promotion. Until then the backup is the
+// last confirmed install, even if the candidate already passed its version probe.
+const pendingEngineUpdate = ".nvpair-update-pending"
+
+// Called during state initialization or under the engine's lifecycle lock.
+// Recovery only restores files; normal Start/Stop owns the user's ON/OFF intent.
+func recoverStagedEngineInstall(st *engineState) error {
+	if !isEngineUpdateBackup(st.installDir+".update-backup", st.manifest.Engine) {
+		st.retryUpdateRecovery = false
 		return nil
 	}
-	guard, err := lockEngineInstall(dir)
+	guard, err := lockEngineInstall(st.installDir)
 	if err != nil {
 		return err
 	}
 	defer guard.Close()
-	// Another manager may have finished the swap before we acquired the lock.
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+	return recoverLockedEngineInstall(st)
+}
+
+func recoverLockedEngineInstall(st *engineState) error {
+	dir, engine := st.installDir, st.manifest.Engine
+	backup := dir + ".update-backup"
+	if !isEngineUpdateBackup(backup, engine) {
+		st.retryUpdateRecovery = false
+		return nil
+	}
+	st.retryUpdateRecovery = true
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		err = renameEngineDirectory(backup, dir)
+		st.retryUpdateRecovery = err != nil
 		return err
 	}
-	return renameEngineDirectory(backup, dir)
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	path := filepath.Join(dir, pendingEngineUpdate)
+	pending, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		st.retryUpdateRecovery = false
+		return nil // Confirmed promotion; only backup cleanup was interrupted.
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := readEngineInstallMarker(dir, engine); err != nil {
+		return err
+	}
+	if !pending.Mode().IsRegular() || pending.Size() > 5 {
+		return fmt.Errorf("invalid pending %s update at %q", engine, dir)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	port, err := strconv.ParseUint(string(data), 10, 16)
+	if err != nil {
+		return fmt.Errorf("invalid pending %s update port: %w", engine, err)
+	}
+	if port != 0 {
+		// A child can survive an abrupt manager exit. Leave both trees in
+		// place while its port is in use so normal ownership checks can
+		// adopt or stop it. Unknown listeners are never terminated here.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if probeListener(ctx, st.plat.Runtime.Ready, int(port)) != listenerProbeRefused {
+			st.mu.Lock()
+			st.port = int(port)
+			st.mu.Unlock()
+			return nil
+		}
+	}
+	retired, err := os.MkdirTemp(filepath.Dir(dir), "."+engine+"-rollback-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(retired) // Empty unless the candidate must be preserved.
+	candidate := filepath.Join(retired, "candidate")
+	if err := renameEngineDirectory(dir, candidate); err != nil {
+		return err
+	}
+	if err := renameEngineDirectory(backup, dir); err != nil {
+		return errors.Join(err, renameEngineDirectory(candidate, dir))
+	}
+	st.retryUpdateRecovery = false
+	return os.RemoveAll(candidate)
 }
 
 // Windows can briefly keep an executable's directory locked after the
@@ -232,6 +298,12 @@ func (e *Executor) updateStagedEngine(ctx context.Context, engine string, eligib
 			return err
 		}
 		defer guard.Close()
+		if err := recoverLockedEngineInstall(st); err != nil {
+			return err
+		}
+		if st.retryUpdateRecovery {
+			return fmt.Errorf("stop %s before recovering its previous update", st.manifest.DisplayName)
+		}
 		binPath, _, err := e.managedUpdateTarget(ctx, st, eligible)
 		if err != nil {
 			return err
@@ -316,6 +388,15 @@ func (e *Executor) replaceEngineInstall(ctx context.Context, st *engineState, st
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	port := 0
+	if running {
+		st.mu.Lock()
+		port = st.port
+		st.mu.Unlock()
+	}
+	if err := writeJSONAtomic(filepath.Join(staging, pendingEngineUpdate), port); err != nil {
+		return err
+	}
 	if running {
 		if err := e.doStop(st, engine); err != nil {
 			return err
@@ -350,6 +431,9 @@ func (e *Executor) replaceEngineInstall(ctx context.Context, st *engineState, st
 			}
 			return restoreRunning(err)
 		}
+	}
+	if err := os.Remove(filepath.Join(dir, pendingEngineUpdate)); err != nil {
+		return fmt.Errorf("confirm %s update: %w", name, err)
 	}
 	// Retire the recovery name before cleanup. A partially removed backup
 	// must never be mistaken for a recoverable installation.
