@@ -1370,7 +1370,9 @@ class ModularBridgeState {
     }
 
     clearError(id: string): void {
-        this.errors = this.errors.filter(error => error.id !== id)
+        this.errors = this.errors.filter(
+            error => error.id !== id || (error.nodeId && error.nodeId !== this.selfId)
+        )
         emitBridgePush('errors:update', [...this.errors])
     }
 

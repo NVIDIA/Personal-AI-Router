@@ -640,12 +640,7 @@ async function handleWorkloadsGetInitial(): Promise<WsInvokeResponse<'workloads:
 }
 
 function handleErrorsClear(id: string): null {
-    const supervisor = getModularSupervisor()
-    if (supervisor.hasProcess('broker')) {
-        void supervisor.callProcess('broker', 'errors:clear', { id }).catch(() => {})
-        return null
-    }
-    getModularBridgeState().clearError(id)
+    getModularSupervisor().clearError(id)
     return null
 }
 

@@ -333,3 +333,38 @@ it('retries a local update or a reachable peer’s current managed update', asyn
     ])
     expect(clear.mock.calls).toEqual([[failure.id]])
 })
+
+it('offers a controller retry in the target node’s dialog only with an active managed update', async () => {
+    const retry = vi.fn<IEngineApi['update']>()
+    const clear = vi.fn<(id: string) => void>()
+    vi.stubGlobal('pairApi', { engines: { update: retry }, errors: { clear } })
+    useConnectionStore.setState({ selfId: 'controller' })
+    useNodesStore.setState({ nodes: new Map([[peer.id, peer]]) })
+    const failure: ServiceError = {
+        id: 'pair-ui:remote-update:lm-studio:peer-node',
+        timestamp: 1,
+        message: 'Response timed out',
+        nodeId: 'controller',
+        action: 'retry',
+        engineType: 'lm-studio',
+        operation: 'remote-update'
+    }
+    useErrorsStore.setState({ errors: [failure] })
+    await act(() => root.render(createElement(ErrorModal, { filter: { nodeId: peer.id } })))
+    expect(document.body.textContent).toContain('Response timed out')
+    expect(button('Retry')).toBeUndefined()
+
+    await act(() =>
+        useEngineUpdateAvailableStore.setState({
+            entries: new Map([
+                ['peer-node:lm-studio', { ...update, nodeId: peer.id, engineType: 'lm-studio' }]
+            ])
+        })
+    )
+    await act(() => button('Retry')?.click())
+    expect(retry.mock.calls).toEqual([['lm-studio', peer.id]])
+    expect(clear).not.toHaveBeenCalled()
+
+    await act(() => useConnectionStore.setState({ selfId: 'another-controller' }))
+    expect(button('Retry')).toBeUndefined()
+})

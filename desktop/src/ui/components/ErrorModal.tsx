@@ -11,6 +11,7 @@ import { useConnectionStore } from '@/ui/stores/connection.store'
 import { useEngineUpdateAvailableStore } from '@/ui/stores/engine-update-available.store'
 import { useNodesStore } from '@/ui/stores/nodes.store'
 import { isEngineType } from '@/shared/utils/engines'
+import { errorTargetNode } from '@/shared/utils/remote-engine-error'
 import type { ServiceError } from '@/shared/types/errors'
 
 interface ErrorModalFilter {
@@ -41,7 +42,7 @@ export function ErrorModal({ filter }: { filter?: ErrorModalFilter }) {
     const matched = useMemo(() => {
         if (!filter) return errors
         return errors.filter(e => {
-            if (filter.nodeId && e.nodeId !== filter.nodeId) return false
+            if (filter.nodeId && errorTargetNode(e) !== filter.nodeId) return false
             return true
         })
     }, [errors, filter])
@@ -50,10 +51,9 @@ export function ErrorModal({ filter }: { filter?: ErrorModalFilter }) {
 
     const clear = useCallback(
         (error: ServiceError) => {
-            // The peer's engine manager owns its update errors. errors.clear(id)
-            // addresses this node and could clear its own error with the same ID.
-            if (error.operation === 'update' && error.nodeId && error.nodeId !== selfId) return
-            clearError(error.id)
+            // The errors service can clear only the local origin's copy.
+            if (error.nodeId && error.nodeId !== selfId) return
+            clearError(error.id, error.nodeId)
         },
         [clearError, selfId]
     )
@@ -83,7 +83,7 @@ export function ErrorModal({ filter }: { filter?: ErrorModalFilter }) {
                                 key={`${err.nodeId ?? ''}/${err.id}`}
                                 error={err}
                                 onClear={clear}
-                                hideNodePrefix={filter?.nodeId === err.nodeId}
+                                hideNodePrefix={filter?.nodeId === errorTargetNode(err)}
                             />
                         ))}
                     </Stack>
@@ -111,14 +111,20 @@ function bannerStatus(severity: ServiceError['severity']): 'info' | 'warning' | 
  * `null` (no button) when the action isn't `retry` or the error lacks the
  * engine/node/model context needed to re-dispatch.
  */
-function buildRetry(error: ServiceError, canUpdate: boolean): (() => void) | null {
+function buildRetry(
+    error: ServiceError,
+    nodeId: string | undefined,
+    canUpdate: boolean
+): (() => void) | null {
     if (error.action !== 'retry') return null
-    const { engineType, nodeId, operation, modelName } = error
+    const { engineType, operation, modelName } = error
     if (!engineType || !isEngineType(engineType) || !nodeId) return null
     const engines = window.pairApi.engines
     switch (operation) {
+        case 'remote-install':
         case 'install':
             return () => engines.install(engineType, nodeId)
+        case 'remote-update':
         case 'update':
             return canUpdate ? () => engines.update(engineType, nodeId) : null
         case 'uninstall':
@@ -164,21 +170,31 @@ function ErrorBanner({
     onClear: (error: ServiceError) => void
     hideNodePrefix: boolean
 }) {
-    const node = useNodesStore(state => (error.nodeId ? state.nodes.get(error.nodeId) : undefined))
+    const target = errorTargetNode(error)
+    const node = useNodesStore(state => (target ? state.nodes.get(target) : undefined))
     const nodeLabel = node?.name || node?.ipAddress || null
-    const showNodePrefix = Boolean(error.nodeId) && !hideNodePrefix
+    const showNodePrefix = Boolean(target) && !hideNodePrefix
     const displayMessage = formatErrorMessage(error, nodeLabel, showNodePrefix)
     const severity = bannerStatus(error.severity)
-    const isLocalNode = useConnectionStore(state => state.selfId === error.nodeId)
+    const selfId = useConnectionStore(state => state.selfId)
+    const controllerRequest =
+        error.operation === 'remote-update' || error.operation === 'remote-install'
     const hasManagedUpdate = useEngineUpdateAvailableStore(state =>
-        error.operation === 'update' &&
-        error.nodeId &&
+        (error.operation === 'update' || error.operation === 'remote-update') &&
+        target &&
         error.engineType &&
         isEngineType(error.engineType)
-            ? state.getInfo(error.nodeId, error.engineType)?.installType === 'managed'
+            ? state.getInfo(target, error.engineType)?.installType === 'managed'
             : false
     )
-    const retry = buildRetry(error, isLocalNode || (node?.status === 'active' && hasManagedUpdate))
+    const retry =
+        controllerRequest && (error.nodeId !== selfId || node?.status !== 'active')
+            ? null
+            : buildRetry(
+                  error,
+                  target,
+                  target === selfId || (node?.status === 'active' && hasManagedUpdate)
+              )
 
     return (
         <InlineErrorBanner severity={severity} message={displayMessage}>
@@ -187,7 +203,7 @@ function ErrorBanner({
                     kind="primary"
                     size="small"
                     onClick={() => {
-                        onClear(error)
+                        if (!controllerRequest) onClear(error)
                         retry()
                     }}
                 >

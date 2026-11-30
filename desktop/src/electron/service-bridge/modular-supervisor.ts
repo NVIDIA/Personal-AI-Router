@@ -18,6 +18,7 @@ import { createStructuredLogger } from '@/shared/utils/log'
 import getErrorString from '@/shared/utils/get-error-string'
 import { currentPlatform } from '@/shared/utils/platform'
 import { engineProgressKey } from '@/shared/utils/engine-progress'
+import { remoteEngineErrorId } from '@/shared/utils/remote-engine-error'
 import {
     getModularBridgeState,
     isUpstreamUnreachableError,
@@ -62,6 +63,8 @@ import type { ManagedEngineUninstall } from '@/shared/types/engine-api'
 import { APP_DISPLAY_NAME } from '@/shared/constants/app'
 
 const log = createStructuredLogger('service-bridge')
+// engine:remote-install/update return this code only for a terminal error from the peer.
+const PEER_ENGINE_OPERATION_FAILED = -32001
 
 export class ModularStartupTimeoutError extends Error {
     constructor(timeoutMs: number) {
@@ -690,6 +693,14 @@ class ModularSupervisor {
         if (context?.action) error.action = context.action
         if (context?.modelName) error.modelName = context.modelName
         getModularBridgeState().upsertError(error)
+    }
+
+    clearError(id: string): void {
+        if (this.hasProcess('broker')) {
+            void this.callProcess('broker', 'errors:clear', { id }).catch(() => {})
+        } else {
+            getModularBridgeState().clearError(id)
+        }
     }
 
     setLogLevel(level: string): void {
@@ -1918,6 +1929,8 @@ class ModularSupervisor {
         start = false
     ): Promise<void> {
         const state = getModularBridgeState()
+        const remoteOperation: 'remote-install' | 'remote-update' = `remote-${operation}`
+        const errorId = remoteEngineErrorId(remoteOperation, engineType, nodeId)
         state.beginRemoteEngineOp(nodeId, engineType, 'installing')
         try {
             if (operation === 'update') {
@@ -1938,23 +1951,26 @@ class ModularSupervisor {
                 )
                 await this.refreshRemoteEngineStatus(nodeId)
             }
+            this.clearError(errorId)
         } catch (err) {
             // A lost connection can interrupt the stream before its terminal frame.
             emitBridgePush('engines:progress-cleared', {
                 key: engineProgressKey({ nodeId, engineType, operation: 'install' })
             })
-            // Use engine-manager's canonical error identity so a rejection here
-            // upserts the backend's own report (and offers retry) rather than
-            // duplicating it under a UI-synthesized id.
+            if (err instanceof JsonRpcResponseError && err.code === PEER_ENGINE_OPERATION_FAILED) {
+                // The peer has answered and owns the engine error. Retire any
+                // earlier controller timeout even when the operation itself failed.
+                this.clearError(errorId)
+                return
+            }
             this.reportError(
                 `Failed to ${operation} ${engine} on ${nodeId}: ${getErrorString(err)}`,
                 'error',
-                `engine-remote-${operation}:${nodeId}:${engine}`,
+                undefined,
                 {
-                    id: `engine-manager:${operation}-failed:${engine}`,
-                    nodeId,
+                    id: errorId,
                     engineType,
-                    operation,
+                    operation: remoteOperation,
                     action: 'retry'
                 }
             )

@@ -198,6 +198,11 @@ Canceling.
 - `clear(id)` dismisses an error.
 - `onUpdate(callback)` reports the complete current error list.
 
+Remote install and update request failures belong to the controller. Retry on
+that controller uses the target node recorded in the error ID. A successful
+request clears the controller's error, even before the next peer snapshot.
+Errors originating on the peer are cleared by that peer.
+
 ### `pairApi.metrics`
 
 - `onUpdate(callback)` reports node CPU, memory, GPU, and VRAM metrics.

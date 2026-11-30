@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JsonValue } from '@/electron/service-bridge/json-rpc-subprocess'
+import { JsonRpcResponseError } from '@/electron/service-bridge/json-rpc-subprocess'
 import { getModularBridgeState } from '@/electron/service-bridge/modular-state'
 import { getModularSupervisor } from '@/electron/service-bridge/modular-supervisor'
 import { subscribePush } from '@/electron/service-bridge/push-bus'
@@ -55,7 +56,7 @@ describe('applying a managed update on a peer', () => {
     afterEach(() => {
         state.setEngineUpdateRefresher(undefined)
         state.setClusterPeerIds(new Set())
-        state.clearError('engine-manager:update-failed:lmstudio')
+        state.replaceErrors([])
         vi.restoreAllMocks()
     })
 
@@ -64,6 +65,7 @@ describe('applying a managed update on a peer', () => {
         state.setEngineUpdateRefresher(refresh)
         const reply = Promise.withResolvers<JsonValue>()
         const call = vi.spyOn(supervisor, 'callProcess').mockReturnValue(reply.promise)
+        vi.spyOn(supervisor, 'hasProcess').mockReturnValue(true)
 
         const applying = supervisor.installOrUpdateEngineRemote(
             'peer',
@@ -84,14 +86,37 @@ describe('applying a managed update on a peer', () => {
         expect(peerStatus()).toBe('stopped')
         expect(state.getEngineInitialState().updateAvailable).toEqual([])
         expect(refresh).toHaveBeenCalledWith('lm-studio', 'peer')
+        expect(call).toHaveBeenCalledWith('broker', 'errors:clear', {
+            id: 'pair-ui:remote-update:lm-studio:peer'
+        })
     })
 
-    it('restores the peer status and reports a retry on the same peer after rejection', async ({
+    it('clears only the controller’s timeout after retry without waiting for peer error sync', async ({
         onTestFinished
     }) => {
         const push = vi.fn<Parameters<typeof subscribePush>[0]>()
         onTestFinished(subscribePush(push))
-        vi.spyOn(supervisor, 'callProcess').mockRejectedValue(new Error('peer update rejected'))
+        const call = vi
+            .spyOn(supervisor, 'callProcess')
+            .mockRejectedValueOnce(new JsonRpcResponseError(-32000, 'response timed out'))
+            .mockResolvedValue({ status })
+        const peerFailure = {
+            id: 'engine-manager:update-failed:lmstudio',
+            nodeId: 'peer',
+            engineType: 'lm-studio',
+            operation: 'update',
+            message: 'Engine failed readiness',
+            timestamp: 1
+        }
+        const otherControllerFailure = {
+            id: 'pair-ui:remote-update:lm-studio:peer',
+            nodeId: 'other-controller',
+            engineType: 'lm-studio',
+            operation: 'remote-update',
+            message: 'Connection lost',
+            timestamp: 2
+        }
+        state.replaceErrors([peerFailure, otherControllerFailure])
 
         await supervisor.installOrUpdateEngineRemote('peer', 'lmstudio', 'lm-studio', 'update')
 
@@ -105,15 +130,49 @@ describe('applying a managed update on a peer', () => {
         ])
         expect(state.getErrors()).toEqual([
             expect.objectContaining({
-                id: 'engine-manager:update-failed:lmstudio',
-                message: expect.stringContaining('peer update rejected'),
+                id: 'pair-ui:remote-update:lm-studio:peer',
+                message: expect.stringContaining('response timed out'),
                 severity: 'error',
-                nodeId: 'peer',
+                nodeId: 'self',
                 engineType: 'lm-studio',
-                operation: 'update',
+                operation: 'remote-update',
                 action: 'retry'
-            })
+            }),
+            peerFailure,
+            otherControllerFailure
         ])
+
+        await supervisor.installOrUpdateEngineRemote('peer', 'lmstudio', 'lm-studio', 'update')
+        expect(call).toHaveBeenNthCalledWith(
+            2,
+            'broker',
+            'engine:remote-update',
+            {
+                node: 'peer',
+                engine: 'lmstudio'
+            },
+            expect.any(Number)
+        )
+        expect(state.getErrors()).toEqual([peerFailure, otherControllerFailure])
+    })
+
+    it('retires a controller timeout when the peer reports its own terminal failure', async () => {
+        const peerFailure = {
+            id: 'engine-manager:update-failed:lmstudio',
+            nodeId: 'peer',
+            operation: 'update',
+            message: 'Engine failed readiness',
+            timestamp: 1
+        }
+        state.replaceErrors([peerFailure])
+        vi.spyOn(supervisor, 'callProcess')
+            .mockRejectedValueOnce(new Error('response timed out'))
+            .mockRejectedValueOnce(new JsonRpcResponseError(-32001, peerFailure.message))
+
+        await supervisor.installOrUpdateEngineRemote('peer', 'lmstudio', 'lm-studio', 'update')
+        expect(state.getErrors()).toHaveLength(2)
+        await supervisor.installOrUpdateEngineRemote('peer', 'lmstudio', 'lm-studio', 'update')
+        expect(state.getErrors()).toEqual([peerFailure])
     })
 
     it('publishes the peer’s update download progress and clears it on completion', ({
