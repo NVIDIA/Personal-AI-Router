@@ -8,13 +8,7 @@ import { workloadExecutionNodeId, workloadKey } from '@/shared/utils/workloads'
 import { getWorkloadStateColor } from '@/ui/utils/colors'
 import { WORKLOAD_COLOR_MAP } from '@/ui/constants/colors'
 import { CONNECTIONS_WIDTH } from '@/ui/constants/app'
-
-// Above this many concurrently *running* connections we drop the costly per-line
-// Gaussian-blur glow (lineGlow + beadGlow) and collapse the three-bead trail to a
-// single plain moving dot. The blur filters are the dominant cost when a burst of
-// jobs lands; a lone un-filtered animated circle is cheap, so the "running" signal
-// still shows under load instead of disappearing.
-const HEAVY_LINE_LIMIT = 12
+import WorkloadBeads from './WorkloadBeads'
 
 // The job-card list sits below a fixed filter row + divider that occupy ~52px at
 // the top of the column. Lines on the job-card side must never anchor above this,
@@ -23,7 +17,7 @@ const HEAVY_LINE_LIMIT = 12
 // is measured from svg y=0.)
 const JOB_LIST_TOP_Y = 54
 
-interface Connection {
+export interface Connection {
     workloadId: string
     nodeId: string
     color: string
@@ -275,9 +269,6 @@ function WorkloadNodeConnections({
         }
     }, [assignedWorkloads])
 
-    const runningCount = connections.reduce((n, c) => (c.isRunning ? n + 1 : n), 0)
-    const heavy = runningCount > HEAVY_LINE_LIMIT
-
     return (
         <div
             ref={wrapperRef}
@@ -289,50 +280,6 @@ function WorkloadNodeConnections({
                 className="absolute top-0 left-0 w-full h-full pointer-events-none overflow-visible"
             >
                 <defs>
-                    <filter id="lineGlow" x="-50%" y="-50%" width="200%" height="200%">
-                        <feGaussianBlur in="SourceGraphic" stdDeviation="2" result="blur" />
-                        <feColorMatrix
-                            in="blur"
-                            type="matrix"
-                            values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0.15 0"
-                            result="glow"
-                        />
-                        <feMerge>
-                            <feMergeNode in="glow" />
-                            <feMergeNode in="SourceGraphic" />
-                        </feMerge>
-                    </filter>
-
-                    <filter id="beadGlow" x="-100%" y="-100%" width="300%" height="300%">
-                        <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur1" />
-                        <feColorMatrix
-                            in="blur1"
-                            type="matrix"
-                            values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0.3 0"
-                            result="glow1"
-                        />
-                        <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur2" />
-                        <feColorMatrix
-                            in="blur2"
-                            type="matrix"
-                            values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0.5 0"
-                            result="glow2"
-                        />
-                        <feGaussianBlur in="SourceGraphic" stdDeviation="2" result="blur3" />
-                        <feColorMatrix
-                            in="blur3"
-                            type="matrix"
-                            values="1.2 0 0 0 0  0 1.2 0 0 0  0 0 1.2 0 0  0 0 0 0.8 0"
-                            result="glow3"
-                        />
-                        <feMerge>
-                            <feMergeNode in="glow1" />
-                            <feMergeNode in="glow2" />
-                            <feMergeNode in="glow3" />
-                            <feMergeNode in="SourceGraphic" />
-                        </feMerge>
-                    </filter>
-
                     {/* Vertical-only clip: CSS cannot express overflow-x visible +
                         overflow-y hidden, but this can. Lines may still bridge
                         left/right across the panels, but can never render above the
@@ -347,6 +294,22 @@ function WorkloadNodeConnections({
                 <g clipPath="url(#connClip)">
                     {connections.map(connection => (
                         <g key={`${connection.workloadId}-${connection.nodeId}`}>
+                            {connection.isRunning && (
+                                // Emulates the removed lineGlow blur as a wide translucent
+                                // stroke under the core line. The job-card stack slides
+                                // (react-flip-toolkit) and the lines follow every frame; a
+                                // blur filter re-rasterizes per frame on moving paths, which
+                                // measured as ~70% GPU spikes on job submit, while a stroke
+                                // rasterizes as plain geometry.
+                                <path
+                                    d={connection.path}
+                                    stroke={connection.color}
+                                    strokeWidth="8"
+                                    fill="none"
+                                    opacity="0.15"
+                                    strokeLinecap="round"
+                                />
+                            )}
                             <path
                                 d={connection.path}
                                 stroke={connection.color}
@@ -354,66 +317,12 @@ function WorkloadNodeConnections({
                                 fill="none"
                                 opacity={connection.isRunning ? '0.8' : '0.6'}
                                 strokeLinecap="round"
-                                filter={
-                                    !heavy && connection.isRunning ? 'url(#lineGlow)' : undefined
-                                }
                             />
-
-                            {connection.isRunning &&
-                                (heavy ? (
-                                    // Under heavy load we drop the costly Gaussian-blur
-                                    // glow but keep one plain moving dot so "jobs are
-                                    // running" still reads at a glance.
-                                    <circle r="2.5" fill={connection.color} opacity="0.7">
-                                        <animateMotion
-                                            dur="1s"
-                                            repeatCount="indefinite"
-                                            path={connection.path}
-                                            keyPoints={connection.animateForward ? '0;1' : '1;0'}
-                                            keyTimes="0;1"
-                                        />
-                                    </circle>
-                                ) : (
-                                    <g filter="url(#beadGlow)">
-                                        <circle r="5" fill={connection.color} opacity="0.15">
-                                            <animateMotion
-                                                dur="1s"
-                                                repeatCount="indefinite"
-                                                path={connection.path}
-                                                keyPoints={
-                                                    connection.animateForward ? '0;1' : '1;0'
-                                                }
-                                                keyTimes="0;1"
-                                            />
-                                        </circle>
-                                        <circle r="2.5" fill={connection.color} opacity="0.4">
-                                            <animateMotion
-                                                dur="1s"
-                                                repeatCount="indefinite"
-                                                path={connection.path}
-                                                keyPoints={
-                                                    connection.animateForward ? '0;1' : '1;0'
-                                                }
-                                                keyTimes="0;1"
-                                            />
-                                        </circle>
-                                        <circle r="1" fill="#FFFFFF" opacity="0.5">
-                                            <animateMotion
-                                                dur="1s"
-                                                repeatCount="indefinite"
-                                                path={connection.path}
-                                                keyPoints={
-                                                    connection.animateForward ? '0;1' : '1;0'
-                                                }
-                                                keyTimes="0;1"
-                                            />
-                                        </circle>
-                                    </g>
-                                ))}
                         </g>
                     ))}
                 </g>
             </svg>
+            <WorkloadBeads connections={connections} />
         </div>
     )
 }
