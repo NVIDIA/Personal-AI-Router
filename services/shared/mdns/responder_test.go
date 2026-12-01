@@ -601,13 +601,18 @@ func TestSendGoodbye_SendsOneGoodbyePerInterfaceScopedToItsOwnAddresses(t *testi
 // and a retraction that never left the machine leaves other mDNS caches
 // resolving a dead node for the full record TTL — operational impact, not
 // debug noise. And one dead interface must not suppress the other
-// retractions.
+// retractions. sendGoodbye visits interfaces in map order, which varies from
+// run to run, so the send fails on whichever interface it offers first: a loop
+// that stopped at its first failure then leaves the other interface unsent in
+// every run, not only when the failing interface happens to come first.
 func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails(t *testing.T) {
 	r := testResponder([]string{"v=1"})
 	logs := captureGoodbyeFailureLogs(t)
+	failedIfIndex := 0
 	attempts := captureGoodbyeSends(t, func(ifIndex int) error {
-		if ifIndex == 1 {
-			return errors.New("synthetic send failure on interface 1")
+		if failedIfIndex == 0 {
+			failedIfIndex = ifIndex
+			return errors.New("synthetic send failure")
 		}
 		return nil
 	})
@@ -620,27 +625,30 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails(t *testing.
 	}
 	sort.Ints(attempted)
 	assert.Equal(t, []int{1, 2}, attempted,
-		"a failed send on interface 1 must not suppress interface 2's retraction")
+		"a failed send on interface %d must not suppress the other interface's retraction", failedIfIndex)
 
 	// The interface name is exactly as available to this test as it is to
 	// production: net.InterfaceByIndex is a fact about the host, and a fixture
 	// index that resolves nowhere is logged by index only, with an empty name.
 	wantIface := ""
-	if ifi, err := net.InterfaceByIndex(1); err == nil {
+	if ifi, err := net.InterfaceByIndex(failedIfIndex); err == nil {
 		wantIface = ifi.Name
 	}
 	assert.Equal(t,
-		[]goodbyeFailureLog{{Level: "WARN", Msg: "mdns: goodbye send failed", Iface: wantIface, IfIndex: 1}},
+		[]goodbyeFailureLog{{Level: "WARN", Msg: "mdns: goodbye send failed", Iface: wantIface, IfIndex: failedIfIndex}},
 		logs(),
-		"only interface 1's send failed, so exactly one failure must be logged, at warn, naming that interface by index and name")
+		"only interface %d's send failed, so exactly one failure must be logged, at warn, naming that interface by index and name", failedIfIndex)
 }
 
-// TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
-// covers the other way one interface's retraction can be lost: a malformed
-// address makes dns refuse to serialize that interface's packet. The failure
-// must be logged at Warn like a send failure, and the loop must still reach
-// the interfaces whose packets do build.
-func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked(t *testing.T) {
+// TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenAGoodbyeCannotBePacked
+// covers the other way an interface's retraction can be lost: a malformed
+// address makes dns refuse to serialize that interface's packet. Each such
+// failure must be logged at Warn like a send failure, and the loop must still
+// reach the interface whose packet does build. Two of the three interfaces
+// carry a malformed address, so in whatever order sendGoodbye visits them, a
+// loop that stopped at its first failure would skip either the good
+// interface's send or the other failure's warning.
+func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenAGoodbyeCannotBePacked(t *testing.T) {
 	r := testResponder([]string{"v=1"})
 	// A five-byte net.IP is not valid A rdata: it builds into the message in
 	// memory, but dns.Msg.Pack refuses it — the hazard a silent `continue`
@@ -648,6 +656,7 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
 	r.ifaceAddrs = map[int][]net.IP{
 		1: {net.IP{192, 0, 2, 100, 200}},
 		2: {net.IPv4(10, 0, 0, 5)},
+		3: {net.IP{198, 51, 100, 7, 8}},
 	}
 	logs := captureGoodbyeFailureLogs(t)
 	attempts := captureGoodbyeSends(t, func(int) error { return nil })
@@ -659,13 +668,18 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
 		attempted = append(attempted, a.ifIndex)
 	}
 	assert.Equal(t, []int{2}, attempted,
-		"interface 1's packet cannot be built, so only interface 2's retraction may be offered — and it may not be skipped")
+		"the packets for interfaces 1 and 3 cannot be built, so only interface 2's retraction may be offered — and it may not be skipped")
+	failures := logs()
+	sort.Slice(failures, func(i, j int) bool { return failures[i].IfIndex < failures[j].IfIndex })
 	// The serialize-failure line names the interface by index only, so Iface
 	// stays empty.
 	assert.Equal(t,
-		[]goodbyeFailureLog{{Level: "WARN", Msg: "mdns: goodbye could not be serialized", IfIndex: 1}},
-		logs(),
-		"a goodbye that could not even be serialized is as much a retraction loss as a failed send, so it must be logged once, at warn, naming the interface index")
+		[]goodbyeFailureLog{
+			{Level: "WARN", Msg: "mdns: goodbye could not be serialized", IfIndex: 1},
+			{Level: "WARN", Msg: "mdns: goodbye could not be serialized", IfIndex: 3},
+		},
+		failures,
+		"a goodbye that could not even be serialized is as much a retraction loss as a failed send, so each must be logged once, at warn, naming the interface index")
 }
 
 // TestSortedRecordStrings_DoesNotMutateTheRecordsItRenders pins the helper's
