@@ -93,8 +93,10 @@ const shutdownJoinTimeout = 2 * time.Second
 
 // waitForShutdown waits for done to close, bounded by timeout. A nil done
 // means the responder is disabled and there is nothing to wait for. The
-// timeout logs at Warn because the cost of giving up is every peer holding
-// our dead node's records until the record TTL expires.
+// timeout logs at Warn because giving up can leave other mDNS caches on the
+// network, such as Bonjour or Avahi, holding our dead node's records until the
+// record TTL expires. PAIR peers are not among them: their browsers ignore the
+// goodbye and drop a departed node after missed scans either way.
 func waitForShutdown(done <-chan struct{}, timeout time.Duration, what string) {
 	if done == nil {
 		return
