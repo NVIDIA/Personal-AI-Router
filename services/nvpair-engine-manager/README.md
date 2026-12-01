@@ -275,6 +275,12 @@ first checks that `nvidia-smi` exists, that the driver supports CUDA 13 or newer
 that at least 25 GB of disk is free for the engine. Model downloads need additional space. It fails with a clear message otherwise,
 before downloading anything. The
 download is several GB, because `torch` and the CUDA libraries come with it.
+On Linux and macOS, each install attempt recreates the managed virtual
+environment with `uv venv --clear`. If a package download fails after the
+environment was created, Retry can install again without manual cleanup.
+The installer refuses a symlink at the managed virtual environment path before
+replacement, preserving files in its target.
+Downloaded models remain in their separate cache.
 Explicit downloads and loading an uncached selected model fetch weights from Hugging Face into `~/.cache/huggingface`
 (`HF_HOME`), which no removal this service performs will delete.
 
