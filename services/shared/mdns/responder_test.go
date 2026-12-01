@@ -539,12 +539,16 @@ type goodbyeFailureLog struct {
 // so far, so the goodbye tests compare each field's value rather than search
 // formatted text. The text handler quotes a value containing a space, as in
 // the Windows interface name "Loopback Pseudo-Interface 1", so a search for
-// iface=<name> would fail against a correct log line.
+// iface=<name> would fail against a correct log line. It keeps Warn and above,
+// the level the desktop runs services at by default, so the expected lines
+// hold for the real send path too: a send that fails at the socket also logs
+// "mdns: send failed" at Debug from sendOnInterface, which these tests'
+// goodbyeSend replacement never calls.
 func captureGoodbyeFailureLogs(t *testing.T) func() []goodbyeFailureLog {
 	t.Helper()
 	logs := &bytes.Buffer{}
 	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	return func() []goodbyeFailureLog {
 		t.Helper()
@@ -656,6 +660,8 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
 	}
 	assert.Equal(t, []int{2}, attempted,
 		"interface 1's packet cannot be built, so only interface 2's retraction may be offered — and it may not be skipped")
+	// The serialize-failure line names the interface by index only, so Iface
+	// stays empty.
 	assert.Equal(t,
 		[]goodbyeFailureLog{{Level: "WARN", Msg: "mdns: goodbye could not be serialized", IfIndex: 1}},
 		logs(),
