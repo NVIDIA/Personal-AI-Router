@@ -16,10 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const managedUpdateResult = `{"updateAvailable":{
-	"currentVersion":"0.9.5", "latestVersion":"0.10.0", "installType":"managed",
-	"releaseUrl":"https://github.com/ollama/ollama/releases/tag/v0.10.0"
-}}`
+// The engine manager reports its newest-release finding in each engine's status.
+var managedOffer = &engineUpdateOffer{
+	CurrentVersion: "0.9.5", LatestVersion: "0.10.0", InstallType: "managed",
+}
+
+func ollamaWithOffer(offer *engineUpdateOffer) detailEnginesMsg {
+	return detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", DisplayName: "Ollama", Installed: true, Update: offer}}}
+}
 
 // Each test answers the broker calls made by the detail screen, without running
 // a service or fetching any vendor release.
@@ -58,15 +62,19 @@ func answerUpdateCall(t *testing.T, cmd tea.Cmd, broker *rpc.Codec, method strin
 	}
 }
 
+func engineUpdateClient(t *testing.T) *rpc.Client {
+	t.Helper()
+	client, _ := engineUpdateBroker(t)
+	return client
+}
+
 func TestEngineUpdates_ApplyManagedReleaseOnSelectedNode(t *testing.T) {
-	t.Setenv(disableUpdateCheckEnv, "")
-	test := func(name string, node nodeRow, checkMethod, updateMethod string, wantParams map[string]string, updateResult string) {
+	test := func(name string, node nodeRow, updateMethod string, wantParams map[string]string, updateResult string) {
 		t.Run(name, func(t *testing.T) {
 			client, broker := engineUpdateBroker(t)
 			d := newNodeDetail(client, node)
 			d.SetSize(120, 30)
-			check, _ := d.update(detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", Installed: true}}})
-			d.update(answerUpdateCall(t, check, broker, checkMethod, wantParams, rpc.Message{Result: json.RawMessage(managedUpdateResult)}))
+			d.update(ollamaWithOffer(managedOffer))
 
 			assert.Contains(t, d.View(), "0.9.5")
 			assert.Contains(t, d.View(), "0.10.0")
@@ -74,42 +82,35 @@ func TestEngineUpdates_ApplyManagedReleaseOnSelectedNode(t *testing.T) {
 			assert.Nil(t, d.handleKeyForTest(t, "U"), "repeated key presses must issue only one update")
 			reply := answerUpdateCall(t, apply, broker, updateMethod, wantParams, rpc.Message{Result: json.RawMessage(updateResult)})
 			d.update(reply)
+			d.update(ollamaWithOffer(nil))
 			assert.NotContains(t, d.View(), "0.10.0", "the applied update should leave the engine row")
 		})
 	}
-	test("this machine", nodeRow{key: "self", name: "my-node", self: true, presence: presenceOnline}, "engine:check-updates", "engine:update",
+	test("this machine", nodeRow{key: "self", name: "my-node", self: true, presence: presenceOnline}, "engine:update",
 		map[string]string{"engine": "ollama"}, `{"engine":"ollama","installed":true}`)
 	test("paired peer", nodeRow{key: "peer-id", name: "peer-host", membership: membershipMember, presence: presenceOnline},
-		"engine:remote-check-updates", "engine:remote-update", map[string]string{"engine": "ollama", "node": "peer-id"},
+		"engine:remote-update", map[string]string{"engine": "ollama", "node": "peer-id"},
 		`{"opId":"test-update","status":{"engine":"ollama","installed":true}}`)
 }
 
 func TestEngineUpdates_ShowExternalInstructionsForThePairedNode(t *testing.T) {
-	t.Setenv(disableUpdateCheckEnv, "")
-	client, broker := engineUpdateBroker(t)
 	d := remoteDetail()
-	d.client, d.node.membership = client, membershipMember
-	const external = `{"updateAvailable":{
-		"currentVersion":"0.0.17-4", "latestVersion":"0.1.1-2", "installType":"external",
-		"releaseUrl":"https://lmstudio.ai/changelog",
-		"downloadUrl":"https://lmstudio.ai/docs/cli/daemon/daemon-update"
-	}}`
-	check, _ := d.update(detailEnginesMsg{engines: []engineStatus{{Engine: "lmstudio", Installed: true}}})
-	d.update(answerUpdateCall(t, check, broker, "engine:remote-check-updates", map[string]string{"engine": "lmstudio", "node": "peer"}, rpc.Message{Result: json.RawMessage(external)}))
+	d.client, d.node.membership = engineUpdateClient(t), membershipMember
+	d.update(detailEnginesMsg{engines: []engineStatus{{Engine: "lmstudio", Installed: true, Update: &engineUpdateOffer{
+		CurrentVersion: "0.0.17-4", LatestVersion: "0.1.1-2", InstallType: "external",
+		DownloadURL: "https://lmstudio.ai/docs/cli/daemon/daemon-update",
+	}}}})
 
 	assert.Contains(t, d.View(), "https://lmstudio.ai/docs/cli/daemon/daemon-update")
 	assert.Nil(t, d.handleKeyForTest(t, "U"), "an external installation must stay under its owner's control")
 }
 
 func TestEngineUpdates_KeepThePeersOutcomeWhenTheRequestTimesOut(t *testing.T) {
-	t.Setenv(disableUpdateCheckEnv, "")
 	start := func(t *testing.T) (*nodeDetail, engineUpdateAppliedMsg) {
 		t.Helper()
 		d := remoteDetail()
-		client, broker := engineUpdateBroker(t)
-		d.client, d.node.membership = client, membershipMember
-		check, _ := d.update(detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", DisplayName: "Ollama", Installed: true}}})
-		d.update(answerUpdateCall(t, check, broker, "engine:remote-check-updates", map[string]string{"node": "peer", "engine": "ollama"}, rpc.Message{Result: json.RawMessage(managedUpdateResult)}))
+		d.client, d.node.membership = engineUpdateClient(t), membershipMember
+		d.update(ollamaWithOffer(managedOffer))
 		require.NotNil(t, d.handleKeyForTest(t, "U"))
 		return d, engineUpdateAppliedMsg{engineOpMsg{engine: "ollama", detached: true}, d.engineUpdates["ollama"]}
 	}
@@ -134,95 +135,39 @@ func TestEngineUpdates_KeepThePeersOutcomeWhenTheRequestTimesOut(t *testing.T) {
 	})
 }
 
-func TestEngineUpdates_KeepLastOfferWhenALifecycleCheckFails(t *testing.T) {
-	t.Setenv(disableUpdateCheckEnv, "")
-	client, broker := engineUpdateBroker(t)
+func TestEngineUpdates_OfferFollowsTheLatestEngineStatus(t *testing.T) {
 	d := localDetail()
-	d.client = client
-	params := map[string]string{"engine": "ollama"}
-	engine := engineStatus{Engine: "ollama", Installed: true}
-	inventory := func() tea.Cmd {
-		cmd, _ := d.update(detailEnginesMsg{engines: []engineStatus{engine}})
-		return cmd
-	}
-	d.update(answerUpdateCall(t, inventory(), broker, "engine:check-updates", params, rpc.Message{Result: json.RawMessage(managedUpdateResult)}))
-	require.Nil(t, inventory(), "repeated inventory should reuse the confirmed offer")
+	d.client = engineUpdateClient(t)
 
-	engine.Running = true
-	d.update(answerUpdateCall(t, inventory(), broker, "engine:check-updates", params, rpc.Message{Error: &rpc.RPCError{Code: -32000, Message: "vendor unreachable"}}))
+	d.update(ollamaWithOffer(managedOffer))
 	assert.Contains(t, d.View(), "0.10.0")
-	assert.NotContains(t, d.View(), "vendor unreachable")
-	require.Nil(t, inventory())
 
-	engine.Running = false
-	d.update(answerUpdateCall(t, inventory(), broker, "engine:check-updates", params, rpc.Message{Result: json.RawMessage(`{"updateAvailable":null}`)}))
+	d.update(ollamaWithOffer(nil))
 	assert.NotContains(t, d.View(), "0.10.0")
+	assert.Nil(t, d.handleKeyForTest(t, "U"), "an engine without an offer has nothing to apply")
 }
 
-func TestEngineUpdates_IgnoreOffersFromAPreviousInstallation(t *testing.T) {
-	t.Setenv(disableUpdateCheckEnv, "")
-	d := localDetail()
-	client, broker := engineUpdateBroker(t)
-	d.client = client
-	installed := detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", Installed: true}}}
-	params := map[string]string{"engine": "ollama"}
-	check, _ := d.update(installed)
-	oldOffer := answerUpdateCall(t, check, broker, "engine:check-updates", params, rpc.Message{Result: json.RawMessage(managedUpdateResult)})
+func TestEngineUpdates_IgnoreOffersThatCannotBeShownSafely(t *testing.T) {
+	externalWithoutHTTPS := &engineUpdateOffer{CurrentVersion: "1", LatestVersion: "2", InstallType: "external", DownloadURL: "http://example.com/installer"}
+	escape := &engineUpdateOffer{CurrentVersion: "1\x1b[2J", LatestVersion: "2", InstallType: "managed"}
+	for name, offer := range map[string]*engineUpdateOffer{"plain http download link": externalWithoutHTTPS, "terminal escape in a version": escape} {
+		t.Run(name, func(t *testing.T) {
+			d := localDetail()
+			d.client = engineUpdateClient(t)
 
-	d.update(detailEnginesMsg{})
-	check, _ = d.update(installed)
-	d.update(answerUpdateCall(t, check, broker, "engine:check-updates", params, rpc.Message{Result: json.RawMessage(`{"updateAvailable":null}`)}))
-	d.update(oldOffer)
+			d.update(ollamaWithOffer(offer))
 
-	assert.NotContains(t, d.View(), "0.10.0")
-	assert.Nil(t, d.handleKeyForTest(t, "U"), "the old installation's offer must not enable an update")
-}
-
-func TestEngineUpdates_CheckEachInstalledEngineEverySixHours(t *testing.T) {
-	t.Setenv(disableUpdateCheckEnv, "")
-	d := localDetail()
-	client, calls := removalBroker(t, "")
-	d.client = client
-	checks := func(cmd tea.Cmd) {
-		t.Helper()
-		require.NotNil(t, cmd)
-		batch, ok := cmd().(tea.BatchMsg)
-		require.True(t, ok, "each installed engine should have its own check")
-		var checked []string
-		for _, check := range batch {
-			d.update(check())
-			method, params := receivedCall(t, calls)
-			assert.Equal(t, "engine:check-updates", method)
-			checked = append(checked, params["engine"])
-		}
-		assert.ElementsMatch(t, []string{"ollama", "lmstudio", "llamacpp", "vllm"}, checked)
+			assert.Nil(t, d.engineUpdateOffer("ollama"))
+		})
 	}
-	now := time.Now()
-	initial, _ := d.update(detailEnginesMsg{engines: []engineStatus{
-		{Engine: "ollama", Installed: true}, {Engine: "lmstudio", Installed: true},
-		{Engine: "llamacpp", Installed: true}, {Engine: "vllm", Installed: true},
-	}})
-	checks(initial)
-	early, _ := d.update(TickMsg{Now: now.Add(5 * time.Hour)})
-	assert.Nil(t, early)
-	due, _ := d.update(TickMsg{Now: now.Add(6 * time.Hour)})
-	checks(due)
 }
 
-func TestEngineUpdates_SkipChecksForUnpairedPeersAndWhenDisabled(t *testing.T) {
-	engine := detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", Installed: true}}}
-	t.Run("unpaired peer", func(t *testing.T) {
-		t.Setenv(disableUpdateCheckEnv, "")
-		d := remoteDetail()
-		d.client, _ = engineUpdateBroker(t)
-		cmd, _ := d.update(engine)
-		assert.Nil(t, cmd)
-	})
-	t.Run("disabled on this machine", func(t *testing.T) {
-		t.Setenv(disableUpdateCheckEnv, "1")
-		d := localDetail()
-		d.client, _ = engineUpdateBroker(t)
-		cmd, _ := d.update(engine)
-		assert.Nil(t, cmd)
-	})
+func TestEngineUpdates_NoOfferForAnUnpairedPeer(t *testing.T) {
+	d := remoteDetail()
+	d.client = engineUpdateClient(t)
+
+	d.update(ollamaWithOffer(managedOffer))
+
+	assert.Nil(t, d.engineUpdateOffer("ollama"))
+	assert.Nil(t, d.handleKeyForTest(t, "U"))
 }

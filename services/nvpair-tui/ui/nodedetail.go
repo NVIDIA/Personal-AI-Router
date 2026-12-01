@@ -60,14 +60,13 @@ type nodeDetail struct {
 	client *rpc.Client
 	node   nodeRow
 
-	engines               []engineStatus
-	engineUpdates         map[string]*engineUpdateState
-	nextEngineUpdateCheck time.Time
-	engineTable           table.Model
-	models                modelsResult
-	modelTable            table.Model
-	modelRows             []detailModelRow
-	pane                  detailPane
+	engines       []engineStatus
+	engineUpdates map[string]*engineUpdateState
+	engineTable   table.Model
+	models        modelsResult
+	modelTable    table.Model
+	modelRows     []detailModelRow
+	pane          detailPane
 	// proxy carries the client-facing endpoint ports for this machine, so the
 	// port a client connects to sits beside the engine it reaches. Left nil for
 	// a peer, whose proxies we do not configure.
@@ -278,14 +277,13 @@ func newNodeDetail(client *rpc.Client, node nodeRow) *nodeDetail {
 	ti := textinput.New()
 	detailRefreshes++
 	d := &nodeDetail{
-		client:                client,
-		node:                  node,
-		engineTable:           newTable(detailEngineColumns(defaultTableWidth, !node.self)),
-		modelTable:            newTable(detailModelColumns(defaultTableWidth)),
-		input:                 ti,
-		refreshGen:            detailRefreshes,
-		engineUpdates:         make(map[string]*engineUpdateState),
-		nextEngineUpdateCheck: time.Now().Add(updateCheckInterval),
+		client:        client,
+		node:          node,
+		engineTable:   newTable(detailEngineColumns(defaultTableWidth, !node.self)),
+		modelTable:    newTable(detailModelColumns(defaultTableWidth)),
+		input:         ti,
+		refreshGen:    detailRefreshes,
+		engineUpdates: make(map[string]*engineUpdateState),
 	}
 	if node.self {
 		d.proxy = newProxyTracker()
@@ -632,22 +630,14 @@ func (d *nodeDetail) update(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		d.enginesStale = false
 		d.engines = msg.engines
-		cmd := d.syncEngineUpdates(false)
 		d.refreshEngines()
 		d.SetSize(d.width, d.height)
-		return cmd, true
-
-	case engineUpdateCheckedMsg:
-		return d.receiveEngineUpdateCheck(msg), true
+		return nil, true
 
 	case engineUpdateAppliedMsg:
 		return d.finishEngineUpdate(msg), true
 
 	case TickMsg:
-		if !msg.Now.Before(d.nextEngineUpdateCheck) {
-			d.nextEngineUpdateCheck = msg.Now.Add(updateCheckInterval)
-			return d.syncEngineUpdates(true), true
-		}
 		return nil, true
 
 	case detailModelsMsg:
@@ -780,17 +770,15 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 		for i, existing := range d.engines {
 			if existing.Engine == e.Engine {
 				d.engines[i] = e
-				cmd := d.syncEngineUpdates(false)
 				d.refreshEngines()
-				return cmd
+				return nil
 			}
 		}
 		d.engines = append(d.engines, e)
-		cmd := d.syncEngineUpdates(false)
 		d.refreshEngines()
 		// A new engine row changes the split between the two tables.
 		d.sizeEngineTable()
-		return cmd
+		return nil
 
 	case "engine:settings-changed":
 		// The saved state, from whoever changed it — this screen, the desktop
@@ -862,9 +850,6 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 		// multi-hundred-megabyte download, and between two frames more than six
 		// seconds apart an expiring line leaves the screen looking idle.
 		d.status.busy("install %s: %s%s", d.engineLabel(p.Engine), p.Stage, progressPercent(p.Percent))
-		if entry := d.engineUpdates[p.Engine]; p.Stage == "done" && entry != nil && entry.offer != nil {
-			return d.checkEngineUpdate(p.Engine, entry)
-		}
 
 	case "engine:pull-progress":
 		// Local pulls only. The engine manager emits this for its own downloads
