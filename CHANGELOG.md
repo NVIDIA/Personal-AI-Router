@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.13 — Hide the macOS Dock icon while PAIR runs in the background (#193)
+
+- Add an opt-in setting to hide the Dock icon while the main window is hidden or closed and restore it when reopened.
+
 ## 1.1.12 — Manage engine updates from the terminal (#239)
 
 - The terminal shows installed and available engine versions for the selected node.
