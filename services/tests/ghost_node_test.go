@@ -92,7 +92,7 @@ func TestScanner_EvictsRecordSupersededAtItsAddress(t *testing.T) {
 	// The wipe: the record stops being advertised under the old identity, and
 	// the machine now answers as someone else at the same address and port.
 	require.True(t, unregisterPeer(),
-		"the peer's advertisement never finished unregistering, so grandcat may still be answering for it and the record cannot go missing")
+		"the peer's advertisement never finished unregistering, so grandcat may still be answering for it and the record may never go missing")
 	reported.Store(wipedUUID)
 
 	// Eviction waits on the browser's full miss threshold (12 scans at 5s, a full

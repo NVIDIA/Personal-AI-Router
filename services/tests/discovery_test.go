@@ -116,7 +116,7 @@ func TestDiscovery_RemovesDepartedNode(t *testing.T) {
 
 	// Shut down the service
 	require.True(t, unregister(),
-		"the advertisement never finished unregistering, so grandcat may still be answering for it and the departure this test checks cannot happen")
+		"the advertisement never finished unregistering, so grandcat may still be answering for it and the departure this test checks may never happen")
 	time.Sleep(time.Second)
 
 	// Phase 2: verify no longer discoverable

@@ -282,7 +282,7 @@ func TestWorkloadRelay_FailsActiveWorkWhenNodeDisappears(t *testing.T) {
 	// own inference load, so this deadline has to clear it with room for the
 	// probes and scan jitter.
 	require.True(t, stopPeer(),
-		"the peer's advertisement never finished unregistering, so grandcat may still be answering for it and the scanner keeps a peer it can still discover")
+		"the peer's advertisement never finished unregistering, so grandcat may still be answering for it and the scanner may keep a peer it can still discover")
 	t.Log("peer advertisement and listener stopped; awaiting node eviction + workload failure")
 
 	failed := waitForWorkloadEvent(t, msgs, "workloads:upsert", "wl-nodeloss-1", 2*time.Minute)

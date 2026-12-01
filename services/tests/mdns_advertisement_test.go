@@ -116,11 +116,12 @@ const shutdownDeadline = 5 * time.Second
 // stalls until go test's own timeout dumps it.
 //
 // What this bounds is the wait, not the write: after a timeout the parked
-// goroutine keeps the socket until this binary exits, and the advertisement is
-// retracted only when its records reach their TTL. That residue is always a
+// goroutine keeps grandcat's sockets until this binary exits. grandcat stops
+// answering queries only after its goodbye has gone out, so for that whole time
+// the server can keep answering for the advertisement, which can stay
+// discoverable instead of expiring at its TTL. That residue is always a
 // synthetic label pointing at 127.0.0.1 and never this machine's hostname, so
-// what is left behind is a dead entry a peer drops by itself, not a live node's
-// entry being replaced.
+// what stays behind is a test stub, not a live node's entry being replaced.
 func boundedShutdown(srv *zeroconf.Server) bool {
 	done := make(chan struct{})
 	go func() {
@@ -139,13 +140,14 @@ func boundedShutdown(srv *zeroconf.Server) bool {
 // is a report and not a failure: a host that cannot send a goodbye is an
 // environment this suite cannot fully exercise, and that is worth stating once
 // per advertisement rather than turning every test that advertised anything into
-// a failure. Call it with the test's own *testing.T — a throwaway one discards
-// everything written to it.
+// a failure. Tests that need the advertisement gone require unregister's answer
+// and fail on their own (see registerTestAdvertisement). Call it with the
+// test's own *testing.T — a throwaway one discards everything written to it.
 func logStuckTeardown(t *testing.T, what string) {
 	t.Helper()
 	t.Logf("%s did not finish unregistering within %s: a multicast interface on this host accepts the goodbye "+
-		"write into a queue it never drains, so its records linger until their TTL and grandcat's unregister "+
-		"goroutine stays parked until this binary exits", what, shutdownDeadline)
+		"write into a queue it never drains, so grandcat's unregister goroutine stays parked and its server can "+
+		"keep answering for the advertisement until this binary exits", what, shutdownDeadline)
 }
 
 // registerTestAdvertisement publishes one service advertisement for a test stub
@@ -176,8 +178,8 @@ func logStuckTeardown(t *testing.T, what string) {
 // the first call's answer. A test that needs the stub gone from the network
 // must require that answer: a teardown that did not finish never closed
 // grandcat's sockets, so the stub may still be answering queries and the
-// departure the test checks cannot happen. Failing says so, where a skip would
-// leave that departure untested while the run stays green.
+// departure the test checks may never happen. Failing says so, where a skip
+// would leave that departure untested while the run stays green.
 func registerTestAdvertisement(t *testing.T, instance, service, hostLabel string, port int, txt []string) (unregister func() bool) {
 	t.Helper()
 
@@ -441,8 +443,8 @@ func browseOnce(service, instance string, window time.Duration) (*zeroconf.Servi
 // against the real hostname with the same first-label guard the helper applies
 // — and an explicit 127.0.0.1, and it is unregistered by a bounded defer on
 // every exit path, including the fatal and skip ones, so the diagnosis leaves
-// nothing announced behind and a host that will not take the goodbye cannot
-// stall the package here either.
+// nothing announced behind once grandcat's teardown finishes, and a host that
+// will not take the goodbye cannot stall the package here either.
 func discoverProbeWithMulticastControl(t *testing.T, probeService, probeInstance string) *zeroconf.ServiceEntry {
 	t.Helper()
 
