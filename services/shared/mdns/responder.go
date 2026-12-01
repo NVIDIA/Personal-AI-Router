@@ -569,11 +569,16 @@ func (r *Responder) sendAnnouncement() {
 // record another responder refreshes within it survives.
 //
 // PAIR's own directories do not depend on the goodbye: the shared discovery
-// browser's resolver discards TTL=0 answers without reporting them, so a PAIR
-// peer drops a departed node on its own schedule whether or not it arrives. An
-// unpaired node goes once its discovery expires after missed scans. A paired
-// node goes only after that, when an authenticated read fails and a minute has
-// passed without authenticated inventory or inference activity from it.
+// browser's grandcat resolver discards TTL=0 answers without reporting them,
+// so a PAIR peer drops a departed node on its own schedule whether or not the
+// goodbye arrives. The scanner removes an unpaired node from its live
+// directory once the browser expires the node's discovery after missed scans.
+// A paired node that has shut down stays until that expiry too, and goes at
+// the first failed node-info read after it once a minute has passed in which
+// the scanner accepted no node-info response from the node and the proxies on
+// the scanner's computer saw no inference response bytes from it.
+// Removal does not end cluster membership, so the desktop's Overview and the
+// TUI's Nodes tab keep showing a paired node, as Offline.
 //
 // RFC 6762 §10.1 makes a retraction the announced record with only its RR TTL
 // set to zero, so the records come from the same builders announcementMsg

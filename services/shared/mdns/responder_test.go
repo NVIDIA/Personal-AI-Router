@@ -461,8 +461,9 @@ func TestGoodbye_RetractsEveryRecordTheResponderClaimed(t *testing.T) {
 // hold different addresses, so each goodbye must retract exactly its own
 // interface's announced addresses and the two goodbye sets must differ: if a
 // refactor hard-codes one interface, the goodbye on the other interface
-// retracts the wrong address and this test fails — leaving peers to cache a
-// reachable-looking address on an interface this node no longer serves.
+// retracts the wrong address and this test fails. Such a goodbye leaves mDNS
+// caches on that interface's network, such as Bonjour or Avahi, holding a
+// reachable-looking address this node no longer serves.
 func TestGoodbye_ScopesAddressRetractionsToTheInterfaceTheyAreSentOn(t *testing.T) {
 	r := testResponder([]string{"v=1"})
 
