@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
+    EngineDeployment,
     EngineType,
     EngineSource,
     EngineUpdateAvailable,
@@ -66,6 +67,8 @@ export interface BackendInfo {
     proxyPort: number | null
     /** Installed engine binary version reported by the owning node */
     installedVersion?: string
+    /** The multi-machine group this engine's endpoint spans, when the owning node reports one */
+    deployment?: EngineDeployment
     /** Models on this backend with per-model status */
     models: ModelItem[]
     /**

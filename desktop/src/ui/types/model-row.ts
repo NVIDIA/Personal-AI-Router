@@ -25,6 +25,12 @@ export interface ModelRowProps {
      * store on the superseding push / timeout.
      */
     pendingAction?: EngineCommandType
+    /**
+     * Secondary text naming the machines the engine serving this model spans,
+     * such as "on Spark Cluster (Spark + Spark2)". Undefined for an engine on
+     * one machine.
+     */
+    deploymentLabel?: string
     displayName: (name: string) => string
     onAction: (modelName: string, action: string) => void
     onExpiryChange: (modelName: string, value: ModelExpiry) => void

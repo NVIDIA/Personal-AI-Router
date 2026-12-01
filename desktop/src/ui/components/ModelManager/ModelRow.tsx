@@ -31,6 +31,7 @@ function ModelRowInner({
     capabilities,
     progress,
     pendingAction,
+    deploymentLabel,
     displayName,
     onAction,
     onExpiryChange
@@ -46,11 +47,13 @@ function ModelRowInner({
         // A command is already in flight for this model -- lock the whole menu so
         // the user cannot fire a second conflicting op before it resolves.
         const busy = !isRunning || pendingAction !== undefined
-        items.push({
-            id: 'load',
-            children: 'Load',
-            disabled: busy || isLoaded || !model.downloaded
-        })
+        if (capabilities.hasLoadModel) {
+            items.push({
+                id: 'load',
+                children: 'Load',
+                disabled: busy || isLoaded || !model.downloaded
+            })
+        }
         if (capabilities.hasEject) {
             items.push({
                 id: 'eject',
@@ -72,6 +75,7 @@ function ModelRowInner({
         }
         return items
     }, [
+        capabilities.hasLoadModel,
         capabilities.hasEject,
         capabilities.hasDeleteModel,
         capabilities.deleteBlockedWhileLoaded,
@@ -103,6 +107,7 @@ function ModelRowInner({
                     model={model}
                     progress={progress}
                     busyLabel={busyLabel}
+                    deploymentLabel={deploymentLabel}
                     hasExpiry={capabilities.hasExpiry}
                     disabled={!isRunning}
                     expiryDd={expiryDd}

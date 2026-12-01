@@ -129,6 +129,12 @@ For a peer's llama.cpp engine, each browse/search reads that peer's saved
 A failed read or a peer that does not report its source fails the catalog load
 instead of displaying this machine's source.
 
+TensorFold's manifest declares no model operations: its model is the
+positional argument in its startup arguments (`a`), and its downloads go through
+TensorFold's own CLI. A browse, download, load, eject, or delete on TensorFold
+is still sent to the engine manager, using the engine manager's default action
+names rather than another engine's, and the engine manager refuses it.
+
 Both panes work on remote cluster peers through the engine manager's
 `engine:remote-*` methods. Restart and uninstall need process ownership on the
 target host, so they are hidden on a peer rather than offered and then failed.

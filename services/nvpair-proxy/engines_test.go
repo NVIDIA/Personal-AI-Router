@@ -60,6 +60,8 @@ func TestRoleFor_ClassifiesOnlyDeclaredRoutes(t *testing.T) {
 	require.True(t, ok, "llamacpp profile missing")
 	vllm, ok := profileFor("vllm")
 	require.True(t, ok, "vllm profile missing")
+	tensorFold, ok := profileFor("tensorfold")
+	require.True(t, ok, "tensorfold profile missing")
 
 	accept := func(name string, profile engineProfile, method, path string, wantRole routeRole) {
 		t.Run(name, func(t *testing.T) {
@@ -120,6 +122,18 @@ func TestRoleFor_ClassifiesOnlyDeclaredRoutes(t *testing.T) {
 	reject("vllm health passthrough", vllm, http.MethodGet, "/health")
 	reject("vllm no native routes", vllm, http.MethodPost, "/api/chat")
 	reject("vllm wrong method on list", vllm, http.MethodPost, "/v1/models")
+
+	accept("tensorfold chat", tensorFold, http.MethodPost, "/v1/chat/completions", roleInferencePOST)
+	accept("tensorfold completions", tensorFold, http.MethodPost, "/v1/completions", roleInferencePOST)
+	accept("tensorfold embeddings", tensorFold, http.MethodPost, "/v1/embeddings", roleInferencePOST)
+	accept("tensorfold responses", tensorFold, http.MethodPost, "/v1/responses", roleInferencePOST)
+	accept("tensorfold anthropic messages", tensorFold, http.MethodPost, "/v1/messages", roleInferencePOST)
+	accept("tensorfold list", tensorFold, http.MethodGet, "/v1/models", roleModelListOpenAIGET)
+	// TensorFold's own /health, /tokenize and Ollama-style routes are forwarded
+	// verbatim, not classified.
+	reject("tensorfold health passthrough", tensorFold, http.MethodGet, "/health")
+	reject("tensorfold no native routes", tensorFold, http.MethodPost, "/api/chat")
+	reject("tensorfold wrong method on list", tensorFold, http.MethodPost, "/v1/models")
 }
 
 func TestIsInferenceRequest_FollowsTheProfile(t *testing.T) {

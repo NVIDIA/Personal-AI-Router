@@ -373,6 +373,12 @@ the status line. Downloading needs a running engine, except with vLLM, which
 downloads into the Hugging Face cache without its server: highlight it in the
 Engines pane to download into it while it is stopped.
 
+TensorFold has no model actions in PAIR yet. Browsing, downloading, loading,
+ejecting, and deleting a TensorFold model reach the engine manager, which
+refuses them. Name the model in TensorFold's arguments (`a`) instead, and
+download it with TensorFold's own CLI, as described in
+[TensorFold](engine-lifecycle.mdx#tensorfold).
+
 In the Models pane, while a download is in progress, `c` cancels it. It picks
 the newest download into the engine highlighted in the Engines pane, or, when
 that engine has none, the newest on the machine, and the prompt names the model

@@ -32,6 +32,16 @@ export interface EngineCaps {
     hasCrashAlert: boolean
     /** When true, show the model search/pull dropdown only while the engine process is running. */
     hasModelSearchOnlyWhenRunning: boolean
+    /**
+     * When true, PAIR can download models for this engine, so the model manager
+     * offers Add model. False for an engine whose models are managed outside PAIR.
+     */
+    hasModelDownload: boolean
+    /**
+     * When true, the model action menu offers Load. False for an engine whose
+     * served model is fixed by its launch arguments, with no load action.
+     */
+    hasLoadModel: boolean
     /** When true, show the Delete action in the model action menu. */
     hasDeleteModel: boolean
     /**

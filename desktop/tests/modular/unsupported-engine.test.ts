@@ -118,6 +118,13 @@ describe('engines a node cannot run', () => {
                 processStatus: 'unsupported',
                 enginePort: null,
                 proxyPort: null
+            },
+            {
+                engineType: 'tensorfold',
+                nodeId,
+                processStatus: 'unsupported',
+                enginePort: null,
+                proxyPort: null
             }
         ])
 

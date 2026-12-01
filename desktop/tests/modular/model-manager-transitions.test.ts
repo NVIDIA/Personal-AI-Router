@@ -184,7 +184,11 @@ async function click(label: string) {
     await act(() => button(label).click())
 }
 
-describe.each(EngineTypes)('%s model lifecycle controls', engine => {
+// TensorFold serves the model its launch arguments name, so PAIR offers no
+// downloads or model actions for it; it has its own cases below.
+const EnginesWithManagedModels = EngineTypes.filter(engine => engine !== 'tensorfold')
+
+describe.each(EnginesWithManagedModels)('%s model lifecycle controls', engine => {
     it.each<EngineProcessStatus>(['stopped', 'stopping'])(
         'forgets an open catalog after %s, so restarting does not reopen it',
         async status => {
@@ -253,6 +257,20 @@ describe.each(EngineTypes)('%s model lifecycle controls', engine => {
         )
         expect(host.querySelector('[role="dialog"]')).toBeNull()
     })
+})
+
+describe('TensorFold model controls', () => {
+    it.each<EngineProcessStatus>(['starting', 'running', 'stopping'])(
+        'offers no model actions or downloads while %s',
+        async status => {
+            await render('tensorfold', status, 'loaded')
+
+            // The row stays, under its display name, with no menu or Add model.
+            expect(host.textContent).toContain('cached model')
+            expect(host.querySelectorAll('button')).toHaveLength(0)
+            for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled()
+        }
+    )
 })
 
 describe('LM Studio delete confirmation', () => {

@@ -357,3 +357,16 @@ func TestModelOpResult_ReportsAStoppedLoadAsStopped(t *testing.T) {
 	assert.Contains(t, d.status.render(), "was stopped before it finished")
 	assert.NotContains(t, d.status.render(), "failed")
 }
+
+// A server split across machines reads as its group in the engines table, so
+// the operator sees one endpoint spanning several machines.
+func TestEngineTableLabel_NamesTheDeploymentGroup(t *testing.T) {
+	var grouped engineStatus
+	require.NoError(t, json.Unmarshal([]byte(`{"engine":"tensorfold","display_name":"TensorFold","running":true,"deployment":{"name":"Spark Cluster","nodes":["Spark","Spark2"]}}`), &grouped))
+	assert.Equal(t, "TensorFold · Spark Cluster (2 nodes)", grouped.tableLabel())
+	assert.Equal(t, "TensorFold", grouped.label(), "other messages keep the engine's own name")
+
+	var single engineStatus
+	require.NoError(t, json.Unmarshal([]byte(`{"engine":"tensorfold","display_name":"TensorFold","running":true}`), &single))
+	assert.Equal(t, "TensorFold", single.tableLabel())
+}

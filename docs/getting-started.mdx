@@ -35,9 +35,9 @@ inference. Two or more on the same local network let you try pairing and routing
 
 Nothing else has to be in place first:
 
-- **Engines.** PAIR installs and starts Ollama, LM Studio, llama.cpp, or (on Linux or Apple Silicon macOS) vLLM for you
+- **Engines.** PAIR installs and starts Ollama, LM Studio, llama.cpp, or (on Linux or Apple Silicon macOS) vLLM or TensorFold for you
   in step 4. Existing Ollama and LM Studio installations can also be detected
-  and used.
+  and used, as can a TensorFold server already running on its configured port.
 - **Models.** PAIR downloads models for you in step 4. A request needs only one
   eligible node, so a single node holding the model is enough. Prepare the same
   model on additional nodes when you want any of them to be able to serve it.
@@ -102,8 +102,9 @@ builds and for running the services directly.
 ## 2. Complete First-Run Setup
 
 On first launch, PAIR opens a setup window that can install available inference
-engines on the local system. PAIR preselects Ollama, LM Studio, and llama.cpp when they are
-available for your platform.
+engines on the local system. PAIR preselects Ollama, LM Studio, llama.cpp, and vLLM when they are
+available for your platform. TensorFold is not preselected, because it has
+nothing to serve until you name a model in its engine arguments.
 
 1. Review the available engines.
 2. Select the engines to install, or skip installation if they are already
@@ -213,6 +214,8 @@ engine would normally listen on:
 - `1234` for LM Studio.
 - `8080` for llama.cpp.
 - `8000` for vLLM.
+- `8090` for TensorFold. TensorFold's own default is `8080`, which the llama.cpp
+  proxy already uses, so PAIR gives TensorFold a port of its own.
 
 Tools already pointed at those ports keep working without reconfiguration, and
 the engine moves to the next free port.
@@ -243,6 +246,7 @@ The engine therefore has to understand the style you send.
 | LM Studio | Works | Not available |
 | llama.cpp | Works | Not available |
 | vLLM | Works | Not available |
+| TensorFold | Works | Not available |
 
 **If you are unsure, send the OpenAI-style request.** It works with every
 supported engine, and most tools and SDKs use it. Use the Ollama style
@@ -269,7 +273,7 @@ curl <PAIR_BASE_URL>/chat/completions \
 
 ### Ollama-Style Request (Ollama Endpoint Only)
 
-Sending this to the LM Studio or llama.cpp endpoint fails, because those engines
+Sending this to any endpoint other than Ollama's fails, because the other engines
 do not implement Ollama's API. The `-N` flag tells `curl` not to buffer, so it
 displays the response stream as it is generated.
 
@@ -319,12 +323,16 @@ free port.
 | Ollama-compatible proxy | `11434` |
 | LM Studio / OpenAI-compatible proxy | `1234` |
 | llama.cpp / OpenAI-compatible proxy | `8080` |
+| vLLM / OpenAI-compatible proxy | `8000` |
+| TensorFold / OpenAI-compatible proxy | `8090` |
 
 When PAIR takes one of those ports, the engine behind it moves:
 
 - Ollama moves to `11435` or higher.
 - LM Studio moves to `1235` or higher.
 - PAIR's managed llama.cpp router runs on `8081`.
+- PAIR's managed vLLM runs on `8001`.
+- PAIR's managed TensorFold runs on `8888`.
 
 **Endpoints** is the authoritative source for the URL to use.
 
@@ -420,8 +428,8 @@ official installer: `~/.lmstudio/bin/lms`, or
 port. Otherwise, the CLI connects to `11434`, which is PAIR's proxy, and
 `ollama list` returns the cluster's view instead of the local machine's. Use the
 **Server port** value in the engine's **Settings** section to address the local
-engine directly. It defaults to `11435` for Ollama, `1235` for LM Studio, and
-`8081` for llama.cpp.
+engine directly. It defaults to `11435` for Ollama, `1235` for LM Studio,
+`8081` for llama.cpp, `8001` for vLLM, and `8888` for TensorFold.
 
 Use the proxy port to check what your cluster can serve. Use the engine port to
 check what is installed on the local machine.
@@ -442,6 +450,26 @@ CLI, so query the router over HTTP on its engine port instead:
 curl http://127.0.0.1:8081/models
 ```
 
+**TensorFold** is installed inside PAIR's own data directory as well, on Linux
+and Apple Silicon Macs:
+
+| Platform | Path |
+| --- | --- |
+| Linux | `~/.config/Nvidia Corporation/Personal AI Router/engine-bin/tensorfold/bin/tensorfold-native` |
+| macOS | `~/Library/Application Support/Nvidia Corporation/Personal AI Router/engine-bin/tensorfold/bin/tensorfold-native` |
+
+PAIR does not download or delete TensorFold models, so use this CLI for both.
+It keeps models in the Hugging Face cache, `~/.cache/huggingface`. On Linux:
+
+```bash
+TF="$HOME/.config/Nvidia Corporation/Personal AI Router/engine-bin/tensorfold/bin/tensorfold-native"
+"$TF" pull TensorFold/Qwen3.6-35B-A3B-MLX-4bit-MTP
+"$TF" rm TensorFold/Qwen3.6-35B-A3B-MLX-4bit-MTP
+```
+
+To serve a downloaded model, name it in TensorFold's engine arguments, as
+described in [Managing engines](engine-lifecycle.mdx#tensorfold).
+
 PAIR does not put these binaries on `PATH` yet. Until then, use the full path or
 add an alias yourself.
 
@@ -459,8 +487,10 @@ relative to the proxy URL, before the `/v1` suffix:
 | Ollama | `http://127.0.0.1:11434` | Ollama's own API (`/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, and `/v1/systemone` for decision models), plus the OpenAI-compatible and Anthropic APIs listed below |
 | LM Studio | `http://127.0.0.1:1234` | The OpenAI-compatible and Anthropic APIs listed below |
 | llama.cpp | `http://127.0.0.1:8080` | The OpenAI-compatible API listed below, plus `/models` for model listings |
+| vLLM | `http://127.0.0.1:8000` | The OpenAI-compatible API listed below |
+| TensorFold | `http://127.0.0.1:8090` | The OpenAI-compatible and Anthropic APIs listed below |
 
-All three endpoints expose these OpenAI-compatible paths:
+Every endpoint exposes these OpenAI-compatible paths:
 
 - `POST /v1/chat/completions` — [Conversations](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 - `POST /v1/completions` — [Completions](https://developers.openai.com/api/reference/resources/completions/methods/create)
@@ -468,7 +498,7 @@ All three endpoints expose these OpenAI-compatible paths:
 - `POST /v1/responses` — [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 - `GET /v1/models` — [available models](https://developers.openai.com/api/reference/resources/models/methods/list)
 
-Ollama and LM Studio support the following Anthropic APIs:
+Ollama, LM Studio, and TensorFold support the following Anthropic APIs:
 - `POST /v1/messages` — [Messages](https://platform.claude.com/docs/en/api/messages/create)
 
 **Endpoints** includes `/v1` in the displayed and copied URL, so you can paste it

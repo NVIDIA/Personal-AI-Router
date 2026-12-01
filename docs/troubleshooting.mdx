@@ -82,7 +82,8 @@ If **Endpoints** cannot find a usable engine or model:
 4. Select **Add model**, download a model, and load it if the engine requires
    an explicit load step.
 
-PAIR can adopt an existing local Ollama or LM Studio installation instead of
+PAIR can adopt an existing local Ollama or LM Studio installation, or a
+TensorFold server already running on its configured port, instead of
 installing a new copy. An engine must be running before you can use models.
 
 To test routing across multiple nodes, prepare the same model on each node that
@@ -149,6 +150,11 @@ is on `8080`, which is both its default and the port PAIR's llama.cpp proxy
 uses. PAIR does not adopt an existing llama.cpp, so stop that server, or start
 it on another port, and then quit and reopen PAIR so its proxy takes `8080`
 again.
+
+A TensorFold server started on TensorFold's own default port, `8080`, has the
+same effect. Start it on `8888`, TensorFold's server port in PAIR (or the port
+set as its **Server port** in [Engine Settings](engine-settings.mdx)), so PAIR
+adopts it behind its TensorFold endpoint, then quit and reopen PAIR.
 
 ## Jobs Do Not Show Expected Routing
 

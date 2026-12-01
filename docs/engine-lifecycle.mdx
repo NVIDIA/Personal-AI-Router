@@ -1,6 +1,6 @@
 ---
 title: Managing Engines in NVIDIA PAIR
-description: Install, start, stop, update, and remove Ollama, LM Studio, llama.cpp, and vLLM on a PAIR node.
+description: Install, start, stop, update, and remove Ollama, LM Studio, llama.cpp, vLLM, and TensorFold on a PAIR node.
 ---
 
 {/*
@@ -9,9 +9,9 @@ SPDX-License-Identifier: Apache-2.0
 */}
 
 An **engine** is the local inference runtime NVIDIA PAIR uses to
-run models. Today that means Ollama, LM Studio, llama.cpp, or vLLM on a given machine.
+run models. Today that means Ollama, LM Studio, llama.cpp, vLLM, or TensorFold on a given machine.
 PAIR can install and run those engines for you or use an existing installation
-it recognizes. This page explains what you can
+it recognizes, including a TensorFold server you already run. This page explains what you can
 expect when you install, start, stop, or remove an engine, and how to move one
 to a newer release.
 
@@ -145,6 +145,13 @@ When you install an engine, consider the following:
   a saved selection leaves the enabled engine waiting for another model. vLLM
   does not unload automatically after inactivity. Use **Eject** to release its
   memory.
+- TensorFold is available on Linux, on x64 and arm64, and on Apple Silicon Macs.
+  PAIR downloads the official TensorFold 1.3.7 release archive, checked against
+  a pinned SHA-256, into the `engine-bin/tensorfold` folder of PAIR's data
+  directory. TensorFold publishes no Windows build, so PAIR does not offer it on
+  Windows or on Intel Macs. Those machines can still send requests to TensorFold
+  on a paired machine through their own TensorFold endpoint. PAIR does not
+  download TensorFold models; refer to [TensorFold](#tensorfold).
 
 PAIR-managed llama.cpp models sleep after five minutes without inference work.
 This releases model and KV-cache memory, and the next request wakes the model
@@ -226,6 +233,10 @@ the TUI's engine list.
 | llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
 | vLLM | For a managed install, the version pinned by PAIR for Linux or the matching vLLM and vLLM-Metal versions for Apple Silicon. For an external install, the upstream release for that platform. |
 
+PAIR does not check TensorFold for updates. A managed install uses the
+release pinned by your version of PAIR, and a TensorFold server you run
+yourself is updated through whatever started it.
+
 An update notice requires an identifiable installed version. For a portable
 LM Studio AppImage, open LM Studio if its version is only available while it
 is running. On Apple Silicon, a vLLM check also needs the installed
@@ -266,6 +277,9 @@ controlled:
   the engine in its own application first if you want PAIR to manage it fully.
 - **LM Studio** publishes an official stop command, so PAIR can stop an adopted
   instance that way and restart it on the port you chose.
+- **TensorFold** is managed as a process, like Ollama, so PAIR neither stops nor
+  moves a TensorFold server it adopted. Refer to
+  [A TensorFold Server You Already Run](#a-tensorfold-server-you-already-run).
 
 Refer to [Engines and Ports](architecture.mdx#engines-and-ports) in the
 architecture guide.
@@ -365,6 +379,84 @@ uninstalls every model at once.
 Applications need a **running** engine plus an available model. Copy API URLs
 from **Endpoints** after an engine is running. Do not assume a fixed port such as
 `11434`, `1234`, or `8080`.
+
+## TensorFold
+
+[TensorFold](https://github.com/ashhart/TensorFold) is an Apache-2.0 inference
+server for Metal and CUDA, written in Zig. PAIR installs, starts, and stops it
+like its other engines, but leaves choosing and downloading its models to you
+and to TensorFold's own tools.
+
+**Ports.** PAIR's TensorFold endpoint is `8090`, and PAIR runs TensorFold itself
+on `8888`, the port TensorFold's multi-machine recipes serve on. TensorFold's own
+default, `8080`, is the llama.cpp endpoint, so PAIR does not use it. As with
+llama.cpp and vLLM, PAIR does not take over a compatibility port for TensorFold:
+if `8090` is already in use, the endpoint moves to a free port, and
+**Endpoints** shows where it went.
+
+**Choosing the model.** TensorFold serves one model per process, the one named
+in its launch arguments. PAIR runs `tensorfold-native serve --host <host> --port <port>`,
+and you add the model, TensorFold's positional argument, to the engine arguments
+in [Engine Settings](engine-settings.mdx), for example
+`TensorFold/Qwen3.6-35B-A3B-MLX-4bit-MTP`. Add `--name` to choose the name that
+clients send as the model.
+
+**Downloading and removing models.** Use TensorFold's own CLI.
+`tensorfold-native pull <repository>` downloads a model into the Hugging Face
+cache (`~/.cache/huggingface`), and `tensorfold-native rm <repository>` removes
+it. [Using an engine's own command line](getting-started.mdx#using-an-engines-own-command-line)
+gives the path of the copy PAIR installed. In this version PAIR does not
+download, load, eject, or delete TensorFold models. TensorFold has no
+**Add model**, and its model rows have no **Load**, **Eject**, or **Delete**
+action. The terminal interface passes those requests on to the engine manager,
+which refuses them.
+
+**What PAIR advertises.** Only the names the running server answers for: its
+`--name` and any aliases, as its `/v1/models` lists them. Nothing is listed while
+TensorFold is stopped, so no request is routed to it until it is serving.
+
+**Starting.** PAIR treats TensorFold as started once `GET /health` answers `200`
+with `"status":"ok"`. It allows up to 30 minutes for that, because loading a
+large model takes time, and then repeats the check every 10 seconds.
+
+TensorFold is not preselected in the first-run setup window, because it has
+nothing to serve until you name a model.
+
+### A TensorFold Server You Already Run
+
+A TensorFold server that is already listening on TensorFold's configured server
+port, such as a multi-GB10 deployment that its own scripts or a systemd unit
+start on `8888`, is adopted once its `/health` identifies it as TensorFold. PAIR
+advertises it and routes requests to it, but does not stop it. Neither turning
+the engine off nor quitting PAIR stops a server that PAIR did not start, and
+**Stop** reports that the server is managed elsewhere. The exception is a server
+running the copy of TensorFold that PAIR installed, which PAIR treats as its own.
+
+A server on `8888` is adopted with no setup. For a server on another port, set
+TensorFold's **Server port** in [Engine Settings](engine-settings.mdx) to that
+port while the server is stopped, then start it. While an adopted server runs,
+its settings are locked; change its launch through whatever started it.
+
+### A Server That Spans Several Machines
+
+A TensorFold server split across machines by tensor parallelism, such as
+GLM-5.3-Flash on two DGX Sparks, answers requests on one of them: only that
+machine serves the API, so PAIR shows the model on that machine alone. To show
+the group instead, name it and its machines in TensorFold's per-user override,
+`engines/tensorfold.json` in PAIR's data folder
+(`~/.config/Nvidia Corporation/Personal AI Router/` on Linux):
+
+```json
+{
+  "engine": "tensorfold",
+  "deployment": { "name": "Spark Cluster", "nodes": ["Spark", "Spark2"] }
+}
+```
+
+Keep any keys the file already holds, then quit and reopen PAIR. The node card
+then carries the group's name, on this machine and on every paired device. It
+is a label only: requests still go to the serving machine, and PAIR does not
+start, stop or watch the other machines.
 
 ## Tips
 

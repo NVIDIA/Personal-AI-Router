@@ -35,8 +35,11 @@ export default function NodeEngineSettings({ nodeId }: { nodeId: string }) {
         if (!nodeStatuses) return ''
         const parts: string[] = []
         for (const [type, s] of nodeStatuses) {
+            const deployment = s.deployment
+                ? `${s.deployment.name}=${s.deployment.nodes.join(',')}`
+                : ''
             parts.push(
-                `${type}:${s.processStatus}:${s.enginePort ?? ''}:${s.proxyPort ?? ''}:${s.installedVersion ?? ''}`
+                `${type}:${s.processStatus}:${s.enginePort ?? ''}:${s.proxyPort ?? ''}:${s.installedVersion ?? ''}:${deployment}`
             )
         }
         return parts.join('|')
@@ -92,7 +95,8 @@ export default function NodeEngineSettings({ nodeId }: { nodeId: string }) {
                 modelsKnown: models.inventoryKnown,
                 docsUrl: EngineDefaultLinks[type]?.docsUrl,
                 installUrl: EngineDefaultLinks[type]?.installUrl,
-                installedVersion: status.installedVersion
+                installedVersion: status.installedVersion,
+                deployment: status.deployment
             },
             statusKnown
         }

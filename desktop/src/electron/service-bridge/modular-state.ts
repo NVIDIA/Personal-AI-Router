@@ -3,6 +3,7 @@
 
 import type { EngineInitialState } from '@/shared/types/engine-api'
 import type {
+    EngineDeployment,
     EngineModels,
     EngineProcessStatus,
     EngineProgress,
@@ -77,6 +78,8 @@ interface EngineManagerFacts {
     awaitingModel: boolean
     healthy: boolean
     port: number
+    /** The peer's multi-machine group for this engine; undefined when it reports none. */
+    deployment: EngineDeployment | undefined
 }
 
 function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
@@ -86,7 +89,8 @@ function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
         starting: booleanValue(obj.starting),
         awaitingModel: booleanValue(obj.awaiting_model),
         healthy: booleanValue(obj.healthy),
-        port: numberValue(obj.port)
+        port: numberValue(obj.port),
+        deployment: deploymentValue(obj.deployment)
     }
 }
 
@@ -201,7 +205,8 @@ function emptyEngines(): Record<ProxyEngine, EnginePresence> {
         ollama: emptyPresence(),
         'lm-studio': emptyPresence(),
         'llama-cpp': emptyPresence(),
-        vllm: emptyPresence()
+        vllm: emptyPresence(),
+        tensorfold: emptyPresence()
     }
 }
 
@@ -289,6 +294,28 @@ function booleanValue(value: JsonValue | undefined): boolean {
 function stringArrayValue(value: JsonValue | undefined): string[] {
     if (!Array.isArray(value)) return []
     return value.filter((entry): entry is string => typeof entry === 'string')
+}
+
+/**
+ * Read an `EngineStatus.deployment`: a group name and the two or more machines
+ * the engine's endpoint spans. The engine manager validates it before sending,
+ * but a peer runs its own build, so anything other than a nonempty string name
+ * and a list of at least two nonempty strings is ignored rather than shown in
+ * part. Absent (no group, or a peer too old to report one) reads as undefined.
+ */
+function deploymentValue(value: JsonValue | undefined): EngineDeployment | undefined {
+    const obj = objectValue(value)
+    if (!obj) return undefined
+    const name = obj.name
+    const nodes = obj.nodes
+    if (typeof name !== 'string' || name.trim() === '') return undefined
+    if (!Array.isArray(nodes) || nodes.length < 2) return undefined
+    const names: string[] = []
+    for (const node of nodes) {
+        if (typeof node !== 'string' || node.trim() === '') return undefined
+        names.push(node)
+    }
+    return { name, nodes: names }
 }
 
 /**
@@ -968,7 +995,8 @@ class ModularBridgeState {
         ollama: 0,
         'lm-studio': 0,
         'llama-cpp': 0,
-        vllm: 0
+        vllm: 0,
+        tensorfold: 0
     }
     private selfId: string | null = null
     private engineUpdates = new Map<string, EngineUpdateAvailable>()
@@ -1886,7 +1914,8 @@ class ModularBridgeState {
                 // it for the engine port.
                 enginePort: facts.installed && facts.port > 0 ? facts.port : null,
                 // The peer's promoted proxy port, when its engine is advertised.
-                proxyPort: presence?.up && presence.port > 0 ? presence.port : null
+                proxyPort: presence?.up && presence.port > 0 ? presence.port : null,
+                ...(facts.deployment ? { deployment: facts.deployment } : {})
             }
         } else if (node && presence?.up && !node.clustered && !node.trusted) {
             // A live advertisement means the engine is reachable and serving, so
@@ -2251,7 +2280,8 @@ class ModularBridgeState {
                 nodeId,
                 processStatus: pending,
                 enginePort: facts && facts.running && facts.port > 0 ? facts.port : null,
-                proxyPort: isProxyEngine(engineType) ? this.getProxyPort(engineType) : null
+                proxyPort: isProxyEngine(engineType) ? this.getProxyPort(engineType) : null,
+                ...(facts?.deployment ? { deployment: facts.deployment } : {})
             }
         }
 
@@ -2270,7 +2300,8 @@ class ModularBridgeState {
                 // Each proxy-fronted engine has its own broker proxy
                 // (mapped in proxy-engines.ts); report that engine's bound
                 // proxy port. Loopback-only engines get null.
-                proxyPort: isProxyEngine(engineType) ? this.getProxyPort(engineType) : null
+                proxyPort: isProxyEngine(engineType) ? this.getProxyPort(engineType) : null,
+                ...(facts.deployment ? { deployment: facts.deployment } : {})
             }
         }
 

@@ -32,6 +32,20 @@ export type EngineManagerName = (typeof EngineManagerNames)[EngineType]
 
 export type EngineSource = (typeof EngineSources)[number]
 
+/**
+ * The machines one engine endpoint spans, such as a TensorFold server split
+ * across two GB10s by tensor parallelism, as the owning node's engine manager
+ * reports it in `EngineStatus.deployment`. Only the reporting node runs the
+ * engine for PAIR; the other machines run its workers outside PAIR. It is a
+ * label only: nothing routes or schedules by it.
+ */
+export interface EngineDeployment {
+    /** The group's display name, such as "Spark Cluster". */
+    name: string
+    /** The machines in the group, the reporting node included: always two or more. */
+    nodes: string[]
+}
+
 export interface EngineStatusData {
     engineType: EngineType
     nodeId: string
@@ -49,6 +63,12 @@ export interface EngineStatusData {
      * reported version data or engines that are not installed.
      */
     installedVersion?: string
+    /**
+     * The multi-machine group this engine's endpoint spans, from the owning
+     * node's engine manager. Undefined when the engine declares none, when the
+     * node has not reported engine facts, or for a node too old to report it.
+     */
+    deployment?: EngineDeployment
 }
 
 export type ModelItemStatus = (typeof ModelItemStatuses)[number]

@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## 1. Purpose
 A declarative, config-driven control plane for **local inference engines**
-(currently Ollama, LM Studio, and llama.cpp). It owns an engine's entire
+(currently Ollama, LM Studio, llama.cpp, vLLM, and TensorFold). It owns an engine's entire
 lifecycle *except serving inference* — locate, install, launch, stop, restart,
 health, and config-declared actions — so one uniform API manages any engine
 across OSes with no per-engine code. A third party drops in a JSON manifest and
@@ -83,6 +83,23 @@ vLLM has no serving process and downloads nothing merely because it was enabled.
 Native vLLM's direct engine port retains vLLM's own behavior; request-triggered
 loading is provided by the PAIR proxy endpoint.
 
+### TensorFold
+
+TensorFold runs in process mode as `tensorfold-native serve --host <host> --port <port>`
+on loopback `8888` from a SHA-256-pinned TensorFold 1.3.7 release archive, for
+`linux/arm64`, `linux/amd64` and `darwin/arm64` only, so `engine:get-installed`
+leaves it out on Windows and Intel Macs. The model is TensorFold's positional launch argument, set in the
+engine settings and passed through as written. Readiness (30 minutes) and health
+(every 10 s) require `GET /health` to answer 200 with `"status":"ok"`, so only a
+server identifying as TensorFold is adopted on the configured port. An adopted
+server not running PAIR's installed binary is never stopped: `engine:stop` and
+shutdown decline it, as for any foreign listener. It uses
+`advertised_models: "loaded"` with `loaded_models` (`GET /v1/models` ids) as its
+only action: it advertises only the names the running server answers for and
+nothing while stopped, and the model operations (`pull_model`, `load_model`,
+`unload_model`, `delete_model`) and `engine:catalog` are refused. Models are
+managed with TensorFold's own CLI in `~/.cache/huggingface`.
+
 ## 2. Scope
 **In scope**
 - Broker-coordinated argument/server/proxy settings, literal argument
@@ -113,7 +130,8 @@ loading is provided by the PAIR proxy endpoint.
   `chat`, `unload_model`, and `delete_model` (`remove_path` with
   `lms-disk-path` resolution);
   llama.cpp declares list, loaded-list, pull, load, unload, and native cache
-  delete with exact model ids. `loaded_models` reports
+  delete with exact model ids; TensorFold declares only `loaded_models`
+  (`GET /v1/models`). `loaded_models` reports
   models currently resident in memory, name-extracted via the same declarative
   `result` spec with optional nested-path and row filters: Ollama uses
   `GET /api/ps`, LM Studio filters nonempty `loaded_instances` from

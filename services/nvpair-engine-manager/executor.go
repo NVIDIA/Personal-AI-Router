@@ -47,6 +47,8 @@ type EngineStatus struct {
 	AwaitingModel bool `json:"awaiting_model,omitempty"`
 	Healthy       bool `json:"healthy"`
 	Port          int  `json:"port,omitempty"`
+	// Deployment is the manifest's multi-machine group, when it declares one.
+	Deployment *Deployment `json:"deployment,omitempty"`
 }
 
 // engineState is the per-engine runtime state.

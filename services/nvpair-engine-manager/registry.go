@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ManifestSchemaVersion is the highest manifest_version this binary
@@ -82,6 +84,66 @@ type Manifest struct {
 	// can list many models it has on disk but only answer for the one it is
 	// running, and the proxy sends a request to any node advertising its model.
 	AdvertisedModels string `json:"advertised_models,omitempty"`
+	// Deployment names the machines a single engine endpoint spans, such as a
+	// TensorFold or vLLM server split across two GB10s by tensor parallelism.
+	// Only the node that serves the API runs this engine for PAIR; the others
+	// run its workers outside PAIR, so this is reported, never acted on.
+	Deployment *Deployment `json:"deployment,omitempty"`
+}
+
+// Deployment is a display-only description of an engine endpoint that spans
+// several machines: a group name and the machines it runs on, the serving node
+// included. An engine reports it with its status so every client can show the
+// group; nothing routes, schedules, or manages workers by it.
+type Deployment struct {
+	Name  string   `json:"name"`
+	Nodes []string `json:"nodes"`
+}
+
+// Deployment bounds keep a hand-written override from flooding the status and
+// the cards that show it.
+const (
+	maxDeploymentNameLen = 64
+	maxDeploymentNodes   = 16
+)
+
+func (d *Deployment) validate() error {
+	if d == nil {
+		return nil
+	}
+	if err := validateDeploymentLabel("deployment.name", d.Name); err != nil {
+		return err
+	}
+	if len(d.Nodes) < 2 || len(d.Nodes) > maxDeploymentNodes {
+		return fmt.Errorf("deployment.nodes must name 2 to %d machines", maxDeploymentNodes)
+	}
+	seen := make(map[string]bool, len(d.Nodes))
+	for _, node := range d.Nodes {
+		if err := validateDeploymentLabel("deployment.nodes", node); err != nil {
+			return err
+		}
+		key := strings.ToLower(node)
+		if seen[key] {
+			return fmt.Errorf("deployment.nodes names %q more than once", node)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func validateDeploymentLabel(field, value string) error {
+	if strings.TrimSpace(value) != value || value == "" {
+		return fmt.Errorf("%s entries must be nonempty and carry no surrounding whitespace", field)
+	}
+	if utf8.RuneCountInString(value) > maxDeploymentNameLen {
+		return fmt.Errorf("%s entries must be at most %d characters", field, maxDeploymentNameLen)
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%s entries must not contain control characters", field)
+		}
+	}
+	return nil
 }
 
 // Platform is the per-`<goos>/<goarch>` block. Variance lives here
@@ -873,6 +935,9 @@ func (m *Manifest) Validate() error {
 				}
 			}
 		}
+	}
+	if err := m.Deployment.validate(); err != nil {
+		return err
 	}
 	if m.AdvertisedModels == advertisedModelsAvailable {
 		action, ok := m.Actions["list_models"]

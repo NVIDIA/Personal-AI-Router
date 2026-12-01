@@ -12,7 +12,7 @@ directory through the broker.
 
 Concretely, the daemon:
 
-- **Advertises** this node's one `_nvpair-node._tcp` record, built from a registry of the local services its parent (the broker) registers — `ni`/`ol`/`lm`/`er`/`wl`/`cl`/`em`/`ec` ports plus the node identity (`uuid=`, `cluster-uuid=` when clustered, `ip=`). One record per node covers every service.
+- **Advertises** this node's one `_nvpair-node._tcp` record, built from a registry of the local services its parent (the broker) registers — `ni`/`ol`/`lm`/`lc`/`vl`/`tf`/`er`/`wl`/`cl`/`em`/`ec` ports plus the node identity (`uuid=`, `cluster-uuid=` when clustered, `ip=`). One record per node covers every service.
 - **Browses** `_nvpair-node._tcp` and tracks connection candidates by
   `discoveryRecordId`. Announcements require a nonempty `uuid`. An optional
   `cluster-uuid` remains an unverified claim even when it differs from `uuid`;
