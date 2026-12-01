@@ -11,6 +11,11 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.9 — Check for Ollama updates on the local node (#236)
+
+- The desktop shows installed and available Ollama versions and notifies you once per release in each app session.
+- Update a PAIR-managed Ollama installation from Engine settings or open the vendor’s update instructions for an external installation.
+
 ## 1.1.8 — PAIR no longer claims the computer's hostname on the local network (#235)
 
 - The node scanner advertises a synthetic host record name derived from the node's identity instead of the computer's hostname, so running PAIR no longer makes macOS rename the computer's Local hostname (the `<name>-2` suffix).
