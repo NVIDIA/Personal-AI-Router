@@ -107,16 +107,18 @@ func TestScannerRun_CancelsTheDaemonWhenStdinEOFs(t *testing.T) {
 }
 
 // TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs proves
-// the join itself. The daemon's responder is held inside its goodbye until
-// the test releases it, so a Run that returned in that window would let main
-// exit with the goodbye unsent. Once released, Run must come back on its own,
-// not because a join ran out of time: a give-up warning would mean Run
-// stopped waiting while the daemon was still shutting down.
+// the join itself. The daemon's responder begins its goodbye only once stdin
+// EOF has made Run cancel the daemon, as the real responder does, and is held
+// there until the test releases it, so a Run that returned in that window
+// would let main exit with the goodbye unsent. Once released, Run must come
+// back on its own, and only after the responder has finished: a give-up
+// warning would mean Run stopped waiting while the daemon was still shutting
+// down.
 func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *testing.T) {
 	logs := captureLogs(t)
-	responder := newStalledResponder()
+	responder := newStalledResponder(t)
 	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
-	d.responder = responder
+	d.responder = goodbyeOnCancelResponder{responder}
 	d.browser = neverClosesEventsBrowser{}
 	sc := &Scanner{
 		codec:  NewCodec(&stdioTransport{Reader: strings.NewReader(""), Writer: io.Discard}),
@@ -124,10 +126,16 @@ func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *test
 	}
 
 	var runErr error
+	var responderFinishedFirst bool
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
-		runErr = sc.Run(context.Background())
+		runErr = sc.Run(t.Context())
+		select {
+		case <-responder.finished:
+			responderFinishedFirst = true
+		default:
+		}
 	}()
 	waitUntilSendingGoodbye(t, responder)
 
@@ -138,7 +146,7 @@ func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *test
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	close(responder.release)
+	responder.release()
 
 	select {
 	case <-runDone:
@@ -146,6 +154,19 @@ func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *test
 		require.FailNow(t, "Scanner.Run never returned after the responder finished its goodbye")
 	}
 	require.NoError(t, runErr, "stdin EOF is a clean broker departure, not an error to report to the broker")
+	assert.True(t, responderFinishedFirst,
+		"Scanner.Run returned before the daemon's responder finished its goodbye")
 	assert.NotContains(t, logs.String(), "gave up",
 		"the responder finished well inside the join budget, so Run must have returned because the daemon shut down, not because a join timed out")
+}
+
+// goodbyeOnCancelResponder is a stalledResponder that, like the real
+// responder, begins its goodbye only once its context is cancelled. Scanner.Run
+// cancels the daemon when stdin EOFs, so a wait for the goodbye ends only after
+// that shutdown has begun.
+type goodbyeOnCancelResponder struct{ *stalledResponder }
+
+func (r goodbyeOnCancelResponder) Run(ctx context.Context) error {
+	<-ctx.Done()
+	return r.stalledResponder.Run(ctx)
 }

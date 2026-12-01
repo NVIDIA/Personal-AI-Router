@@ -2160,7 +2160,7 @@ func TestDiscovery_FailedAnnouncementUpdateStillAllowsRemovalOfUnavailablePeer(t
 
 // stalledResponder stands in for mdnsResponder with a shutdown a test
 // controls: Run signals that it has begun its goodbye retraction (RFC 6762
-// §10.1) and stays there until the test closes release, then closes finished
+// §10.1) and stays there until the test calls release, then closes finished
 // as it returns. That is the state the real responder is in while the
 // retraction is being sent — the interval daemon.run must not return ahead
 // of. A test cannot use the real responder here: it sends the retraction in
@@ -2169,16 +2169,25 @@ func TestDiscovery_FailedAnnouncementUpdateStillAllowsRemovalOfUnavailablePeer(t
 // themselves are pinned in nvpair-shared/mdns's goodbye tests).
 type stalledResponder struct {
 	sendingGoodbye chan struct{} // closed when Run begins the retraction
-	release        chan struct{} // the test closes this to finish it
+	released       chan struct{} // closed by release
 	finished       chan struct{} // closed when Run returns
+
+	// release finishes the retraction and may be called more than once. The
+	// test's cleanup calls it too, so a test that fails before releasing does
+	// not leave Run blocked for the rest of the package.
+	release func()
 }
 
-func newStalledResponder() *stalledResponder {
-	return &stalledResponder{
+func newStalledResponder(t *testing.T) *stalledResponder {
+	released := make(chan struct{})
+	r := &stalledResponder{
 		sendingGoodbye: make(chan struct{}),
-		release:        make(chan struct{}),
+		released:       released,
 		finished:       make(chan struct{}),
+		release:        sync.OnceFunc(func() { close(released) }),
 	}
+	t.Cleanup(r.release)
+	return r
 }
 
 // Run stays inside its retraction until released, whatever ctx does, so the
@@ -2186,7 +2195,7 @@ func newStalledResponder() *stalledResponder {
 // multicast send to take long enough to notice.
 func (r *stalledResponder) Run(context.Context) error {
 	close(r.sendingGoodbye)
-	<-r.release
+	<-r.released
 	close(r.finished)
 	return nil
 }
@@ -2253,7 +2262,7 @@ func assertStillWaitsForTheResponder(t *testing.T, runDone <-chan struct{}, resp
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	close(responder.release)
+	responder.release()
 
 	select {
 	case <-runDone:
@@ -2268,7 +2277,7 @@ func assertStillWaitsForTheResponder(t *testing.T, runDone <-chan struct{}, resp
 // timeout, so the scanner cannot reach process exit with the retraction
 // unsent.
 func TestDaemonRun_DoesNotReturnBeforeTheResponderHasShutDownWhenTheContextIsCancelled(t *testing.T) {
-	responder := newStalledResponder()
+	responder := newStalledResponder(t)
 	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
 	d.responder = responder
 	d.browser = neverClosesEventsBrowser{}
@@ -2293,7 +2302,7 @@ func TestDaemonRun_DoesNotReturnBeforeTheResponderHasShutDownWhenTheContextIsCan
 // must not skip the responder's shutdown, because the same retraction is
 // still in progress there.
 func TestDaemonRun_DoesNotReturnBeforeTheResponderHasShutDownWhenTheBrowserClosesItsEvents(t *testing.T) {
-	responder := newStalledResponder()
+	responder := newStalledResponder(t)
 	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
 	d.responder = responder
 	d.browser = closedEventsBrowser{}
