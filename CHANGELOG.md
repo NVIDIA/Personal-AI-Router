@@ -11,6 +11,11 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.12 — Manage engine updates from the terminal (#239)
+
+- The terminal shows installed and available engine versions for the selected node.
+- Press Shift+U to apply a managed engine update, or view the vendor’s update instructions for an external installation.
+
 ## 1.1.11 — Update an inference engine on a paired node (#238)
 
 - Engine settings now shows updates available on a selected paired node.
