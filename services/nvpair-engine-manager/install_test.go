@@ -94,6 +94,7 @@ func TestVLLMInstall_RetriesAfterPackageDownloadFailure(t *testing.T) {
 	test("Linux x64", "linux/amd64", "core")
 	test("Linux arm64", "linux/arm64", "core")
 	test("Apple Silicon core dependency", "darwin/arm64", "core")
+	test("Apple Silicon Metal dependency", "darwin/arm64", "metal")
 }
 
 func TestVLLMInstall_RefusesSymlinkedVirtualEnvironments(t *testing.T) {

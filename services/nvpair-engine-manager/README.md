@@ -278,6 +278,9 @@ download is several GB, because `torch` and the CUDA libraries come with it.
 On Linux and macOS, each install attempt recreates the managed virtual
 environment with `uv venv --clear`. If a package download fails after the
 environment was created, Retry can install again without manual cleanup.
+On macOS, the core and Metal packages are resolved and installed together, so
+a Metal dependency download failure does not leave a core-only executable
+that would make Retry treat the installation as complete.
 The installer refuses a symlink at the managed virtual environment path before
 replacement, preserving files in its target.
 Downloaded models remain in their separate cache.
