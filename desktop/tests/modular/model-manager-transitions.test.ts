@@ -13,6 +13,7 @@ import type { IEngineApi } from '@/ui/api/engine-api'
 import type { ConfirmModal } from '@/ui/components/ConfirmModal'
 import type { ModelHubModal } from '@/ui/components/ModelHub/ModelHubModal'
 import { ModelManager } from '@/ui/components/ModelManager/ModelManager'
+import { EngineCapabilities } from '@/ui/constants/engine-capabilities'
 import { useEngineProgressStore } from '@/ui/stores/engine-progress.store'
 import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
 
@@ -228,19 +229,22 @@ describe.each(EngineTypes)('%s model lifecycle controls', engine => {
         )
     })
 
-    it('keeps Eject available only for a loaded model on a running engine', async () => {
-        await render(engine, 'stopping', 'loaded')
-        expect(button('Eject').disabled).toBe(true)
-        await render(engine, 'running', 'loaded')
-        expect(button('Eject').disabled).toBe(false)
-        expect(button('Load').disabled).toBe(true)
-        await click('Eject')
-        expect(commands.unloadModel).toHaveBeenCalledExactlyOnceWith(
-            engine,
-            'test-node',
-            'org/cached-model'
-        )
-    })
+    it.skipIf(!EngineCapabilities[engine].hasEject)(
+        'keeps Eject available only for a loaded model on a running engine',
+        async () => {
+            await render(engine, 'stopping', 'loaded')
+            expect(button('Eject').disabled).toBe(true)
+            await render(engine, 'running', 'loaded')
+            expect(button('Eject').disabled).toBe(false)
+            expect(button('Load').disabled).toBe(true)
+            await click('Eject')
+            expect(commands.unloadModel).toHaveBeenCalledExactlyOnceWith(
+                engine,
+                'test-node',
+                'org/cached-model'
+            )
+        }
+    )
 
     it('downloads a selected model while running', async () => {
         await render(engine, 'running')
