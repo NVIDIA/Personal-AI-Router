@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"nvpair-shared/applog"
+	"nvpair-shared/clocktest"
 	"nvpair-shared/clustertrust"
 	"nvpair-shared/clustertrusttest"
 	"nvpair-shared/noderec"
@@ -714,7 +715,9 @@ func TestListNodes_PreservesTimeElapsedSinceHardwareProbe(t *testing.T) {
 	second := f.manager.listNodes()
 
 	require.Len(t, second, 1)
-	assert.GreaterOrEqual(t, second[0].MSSince, first[0].MSSince+25)
+	// The age is measured with time.Now, which can read the 25 ms sleep up to
+	// one clock tick short on Windows.
+	assert.GreaterOrEqual(t, second[0].MSSince, first[0].MSSince+25-clocktest.Tick().Milliseconds())
 }
 
 // Probe a mutually pinned peer and check that its hardware and host identity
