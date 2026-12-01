@@ -37,16 +37,16 @@ func TestResolve_PrefersClusterIdentity(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "node-id.json should not exist when cluster identity is present")
 }
 
-func TestResolve_UnwritableConfigDirStillAdvertisesAndWarns(t *testing.T) {
-	// A config directory path that names a regular file cannot hold
-	// node-id.json, so persist's os.MkdirAll fails on every platform and for
-	// every user. A read-only directory would not do: Windows ignores the
-	// read-only attribute when files are created inside a directory, and root
-	// bypasses directory permissions, so the save would succeed and there would
-	// be no failed write to report.
-	base := filepath.Join(t.TempDir(), "not-a-dir")
-	require.NoError(t, os.WriteFile(base, []byte("x"), 0o600))
+func TestResolve_StillReturnsAUUIDAndWarnsWhenTheIdentityCannotBeSaved(t *testing.T) {
+	// The config directory exists, but a directory sits where persist stages
+	// node-id.json.tmp, so writing the identity fails on every platform and for
+	// every user: no file can be written over a directory. A read-only config
+	// directory would not do: Windows ignores the read-only attribute when files
+	// are created inside a directory, and root bypasses directory permissions,
+	// so the save would succeed and there would be no failed write to report.
+	base := t.TempDir()
 	idPath := filepath.Join(base, "node-id.json")
+	require.NoError(t, os.Mkdir(idPath+".tmp", 0o700))
 
 	handler := &capturingHandler{}
 	previousLogger := slog.Default()
