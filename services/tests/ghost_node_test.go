@@ -24,21 +24,23 @@ import (
 	"nvpair-shared/noderec"
 )
 
-// TestScannerEvictsRecordSupersededAtItsAddress is the cross-process regression
-// test for the duplicate ("ghost") node a reset machine leaves behind.
+// TestScanner_EvictsRecordSupersededAtItsAddress is the cross-process
+// regression test for the duplicate ("ghost") node a reset machine leaves
+// behind.
 //
 // A machine whose appdata is wiped mints a fresh hostUuid but keeps its LAN
-// address and re-binds the same fixed service ports. The scanner's
-// evict-on-mDNS-miss guard probes a missing node before dropping it, and a
-// TCP-only probe reached the machine's NEW incarnation on those same ports and
-// reported the OLD record alive — forever. The probe now confirms identity, so
-// this exercises the whole chain in one process tree: mDNS browse -> miss
-// threshold -> liveness probe -> node-info identity mismatch -> node-removed.
+// address and re-binds the same fixed service ports, so its old record stops
+// being advertised while something still answers at the address and ports the
+// record named. The scanner must drop that record once the browser expires its
+// discovery after missed scans: a check that only dialed those ports would
+// reach the machine's NEW incarnation and keep the OLD record alive forever.
+// This exercises the whole chain in one process tree: mDNS browse -> miss
+// threshold -> node-removed.
 //
 // The peer is simulated rather than a second PAIR install: a zeroconf
 // responder publishes the record, and a local HTTP server plays its node-info.
 // Flipping that server's reported hostUuid is exactly the signal a wipe
-// produces, and is what the probe must notice.
+// produces, and the old record must go although the server keeps answering.
 func TestScanner_EvictsRecordSupersededAtItsAddress(t *testing.T) {
 	if testing.Short() {
 		t.Skip("multicast + miss-threshold timing; skipped under -short")
@@ -97,9 +99,9 @@ func TestScanner_EvictsRecordSupersededAtItsAddress(t *testing.T) {
 
 	// Eviction waits on the browser's full miss threshold (12 scans at 5s, a full
 	// minute) — the window is sized to outlast a node saturated by its own
-	// inference load — so this deadline is generous by design. The identity probe
-	// runs on every scan from ~15s in, so the mismatch is detected long before the
-	// eviction it eventually authorizes.
+	// inference load — so this deadline is generous by design. The node-info
+	// server keeps answering under the new identity for that whole time, and its
+	// answers must not keep the record past it.
 	require.True(t, awaitNodeEvent(t, events, noderec.NotifyNodeRemoved, originalUUID, 2*time.Minute))
 }
 
