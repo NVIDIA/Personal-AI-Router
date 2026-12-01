@@ -11,6 +11,11 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.11 — Update an inference engine on a paired node (#238)
+
+- Engine settings now shows updates available on a selected paired node.
+- Apply a managed update on that node and follow its progress, or view the vendor’s instructions for an external installation.
+
 ## 1.1.10 — Show and apply updates for llama.cpp, LM Studio, and vLLM (#237)
 
 - Engine settings shows applicable updates for llama.cpp, LM Studio, and vLLM.
