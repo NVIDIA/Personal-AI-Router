@@ -4,8 +4,11 @@
 package mdns
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"sort"
@@ -122,8 +125,8 @@ func TestNewResponder_NormalizesNames(t *testing.T) {
 	assert.Equal(t, "nvpair-0123456789ab.local.", r.AdvertisedHost(), "trailing dot on the host label")
 }
 
-// TestNewResponder_DoesNotAdvertiseTheOperatingSystemHostname is the red for
-// the real defect: NewResponder used to derive its host record — the SRV target
+// TestNewResponder_DoesNotAdvertiseTheOperatingSystemHostname fails on the
+// defect itself: NewResponder used to derive its host record — the SRV target
 // and the name its A records answer under — from os.Hostname(), so PAIR
 // claimed the machine's name and macOS answered the contention by renaming the
 // computer's Local hostname (issue #229). It runs the constructor for real,
@@ -304,8 +307,9 @@ func TestAppendBrowseRRs_IncludesServiceRecords(t *testing.T) {
 }
 
 func TestAnnouncementMsg_EveryAddressRecordIsOwnedByTheSRVTarget(t *testing.T) {
-	// GUARD, not the red: testResponder injects hostName directly, so this is
-	// green against develop too. It pins the wire consequence of the design
+	// This guards a rule rather than catching the defect: testResponder sets
+	// hostName directly, so this passed even while NewResponder took the host
+	// record from os.Hostname(). It pins the wire consequence of the design
 	// rule that the instance name is only a display name: an A record answering
 	// under "myhost.local." would contend with the host's own mDNS responder
 	// over the machine name even if the SRV pointed somewhere else. It runs with
@@ -369,14 +373,15 @@ func sortedRecordStrings(rrs []dns.RR) []string {
 	return out
 }
 
-// TestGoodbye_RetractsEveryRecordTheResponderClaimed is the D4 red: on
-// shutdown PAIR must retract the SRV, TXT and A records it claimed at TTL 0,
-// not just the PTR. Peers handed only a PTR retraction keep a live SRV target,
-// TXT and A cached for up to the 120s record TTL, resolving and connecting to
-// a node that is already gone for that whole window. It drives goodbyeMsg and
-// announcementMsg through the real wire format with a fixture Responder, so
-// unlike the constructor-path tests it cannot skip on a host without a
-// multicast-capable interface.
+// TestGoodbye_RetractsEveryRecordTheResponderClaimed pins the full retraction:
+// on shutdown PAIR must retract the SRV, TXT and A records it claimed at TTL 0,
+// not just the PTR. An mDNS cache handed only a PTR retraction, such as the
+// operating system's own responder (Bonjour or Avahi), keeps the SRV target,
+// TXT and A for up to the 120s record TTL, and anything resolving through it
+// finds a node that is already gone for that whole window. It drives
+// goodbyeMsg and announcementMsg through the real wire format with a fixture
+// Responder, so unlike the constructor-path tests it cannot skip on a host
+// without a multicast-capable interface.
 func TestGoodbye_RetractsEveryRecordTheResponderClaimed(t *testing.T) {
 	r := testResponder([]string{"v=1"})
 
@@ -517,13 +522,47 @@ func captureGoodbyeSends(t *testing.T, onSend func(ifIndex int) error) *[]goodby
 	return attempts
 }
 
+// goodbyeFailureLog is the part of a logged goodbye failure the tests check.
+type goodbyeFailureLog struct {
+	Level   string `json:"level"`
+	Msg     string `json:"msg"`
+	Iface   string `json:"iface"`
+	IfIndex int    `json:"ifIndex"`
+}
+
+// captureGoodbyeFailureLogs routes slog's default logger through its JSON
+// handler for one test and returns a function that decodes every line logged
+// so far, so the goodbye tests compare each field's value rather than search
+// formatted text. The text handler quotes a value containing a space, as in
+// the Windows interface name "Loopback Pseudo-Interface 1", so a search for
+// iface=<name> would fail against a correct log line.
+func captureGoodbyeFailureLogs(t *testing.T) func() []goodbyeFailureLog {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func() []goodbyeFailureLog {
+		t.Helper()
+		var lines []goodbyeFailureLog
+		decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+		for decoder.More() {
+			var line goodbyeFailureLog
+			require.NoError(t, decoder.Decode(&line), "decode a captured log line")
+			lines = append(lines, line)
+		}
+		return lines
+	}
+}
+
 // TestSendGoodbye_SendsOneGoodbyePerInterfaceScopedToItsOwnAddresses is the
-// send-layer half of D4: on shutdown sendGoodbye must hand the send exactly
-// one packed goodbye per interface the responder knows, and each packet must
-// be that interface's own full retraction. The per-interface address scoping
-// is proven at the send layer — from the bytes offered — not only at message
-// construction, because a shutdown that packs iface 1's addresses into every
-// interface's packet retracts the wrong A records wherever it goes out.
+// send-layer counterpart of TestGoodbye_RetractsEveryRecordTheResponderClaimed:
+// on shutdown sendGoodbye must hand the send exactly one packed goodbye per
+// interface the responder knows, and each packet must be that interface's own
+// full retraction. The per-interface address scoping is proven at the send
+// layer — from the bytes offered — not only at message construction, because
+// a shutdown that packs iface 1's addresses into every interface's packet
+// retracts the wrong A records wherever it goes out.
 func TestSendGoodbye_SendsOneGoodbyePerInterfaceScopedToItsOwnAddresses(t *testing.T) {
 	r := testResponder([]string{"v=1"})
 	attempts := captureGoodbyeSends(t, func(int) error { return nil })
@@ -548,15 +587,16 @@ func TestSendGoodbye_SendsOneGoodbyePerInterfaceScopedToItsOwnAddresses(t *testi
 		"the fixture interfaces hold different addresses, so the two offered packets must differ — identical packets would mean ifIdx was flattened away before the A records reached the wire")
 }
 
-// TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails pins I1
-// and the loop rule together: the desktop runs services at warn by default,
-// so a goodbye failure logged any quieter is invisible, and a retraction
-// that never left the machine costs every peer the full record TTL of
-// resolving a dead node — that is operational impact, not debug noise. One
-// dead interface must still not suppress the other retractions.
+// TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails pins two
+// rules together. A failed goodbye send is logged at Warn: the desktop runs
+// services at warn by default, so a failure logged any quieter is invisible,
+// and a retraction that never left the machine leaves other mDNS caches
+// resolving a dead node for the full record TTL — operational impact, not
+// debug noise. And one dead interface must not suppress the other
+// retractions.
 func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails(t *testing.T) {
 	r := testResponder([]string{"v=1"})
-	logs := captureDebugLogs(t)
+	logs := captureGoodbyeFailureLogs(t)
 	attempts := captureGoodbyeSends(t, func(ifIndex int) error {
 		if ifIndex == 1 {
 			return errors.New("synthetic send failure on interface 1")
@@ -574,21 +614,17 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails(t *testing.
 	assert.Equal(t, []int{1, 2}, attempted,
 		"a failed send on interface 1 must not suppress interface 2's retraction")
 
-	gotLogs := logs.String()
-	assert.Contains(t, gotLogs, "level=WARN",
-		"a goodbye send failure must be visible at the warn level the desktop default configures, which is where a silent 120s stale record becomes discoverable")
-	assert.Contains(t, gotLogs, "ifIndex=1",
-		"the goodbye failure line must name which interface index failed")
-	// The interface name half is exactly as available to this test as it is
-	// to production: net.InterfaceByIndex is a fact about the host, and a
-	// fixture index that resolves nowhere gets logged by index only. The
-	// ifIndex and WARN assertions above hold either way.
+	// The interface name is exactly as available to this test as it is to
+	// production: net.InterfaceByIndex is a fact about the host, and a fixture
+	// index that resolves nowhere is logged by index only, with an empty name.
+	wantIface := ""
 	if ifi, err := net.InterfaceByIndex(1); err == nil {
-		assert.Contains(t, gotLogs, "iface="+ifi.Name,
-			"the goodbye failure line must name the interface, not only its index")
+		wantIface = ifi.Name
 	}
-	assert.NotContains(t, gotLogs, "ifIndex=2",
-		"the interface whose send succeeded must not be reported as failed")
+	assert.Equal(t,
+		[]goodbyeFailureLog{{Level: "WARN", Msg: "mdns: goodbye send failed", Iface: wantIface, IfIndex: 1}},
+		logs(),
+		"only interface 1's send failed, so exactly one failure must be logged, at warn, naming that interface by index and name")
 }
 
 // TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
@@ -605,7 +641,7 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
 		1: {net.IP{192, 0, 2, 100, 200}},
 		2: {net.IPv4(10, 0, 0, 5)},
 	}
-	logs := captureDebugLogs(t)
+	logs := captureGoodbyeFailureLogs(t)
 	attempts := captureGoodbyeSends(t, func(int) error { return nil })
 
 	r.sendGoodbye()
@@ -616,11 +652,10 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked
 	}
 	assert.Equal(t, []int{2}, attempted,
 		"interface 1's packet cannot be built, so only interface 2's retraction may be offered — and it may not be skipped")
-	gotLogs := logs.String()
-	assert.Contains(t, gotLogs, "level=WARN",
-		"a goodbye that could not even be serialized is just as invisible a retraction loss as a failed send")
-	assert.Contains(t, gotLogs, "ifIndex=1",
-		"the unbuildable-goodbye line must name which interface index it happened on")
+	assert.Equal(t,
+		[]goodbyeFailureLog{{Level: "WARN", Msg: "mdns: goodbye could not be serialized", IfIndex: 1}},
+		logs(),
+		"a goodbye that could not even be serialized is as much a retraction loss as a failed send, so it must be logged once, at warn, naming the interface index")
 }
 
 // TestSortedRecordStrings_DoesNotMutateTheRecordsItRenders pins the helper's
