@@ -174,8 +174,10 @@ func logStuckTeardown(t *testing.T, what string) {
 // (see boundedShutdown), reports whether grandcat finished, and runs once: the
 // cleanup registered here calls it too, and every call after the first returns
 // the first call's answer. A test that needs the stub gone from the network
-// must check that answer, because a teardown that did not finish never closed
-// grandcat's sockets and the stub may still be answering queries.
+// must require that answer: a teardown that did not finish never closed
+// grandcat's sockets, so the stub may still be answering queries and the
+// departure the test checks cannot happen. Failing says so, where a skip would
+// leave that departure untested while the run stays green.
 func registerTestAdvertisement(t *testing.T, instance, service, hostLabel string, port int, txt []string) (unregister func() bool) {
 	t.Helper()
 
