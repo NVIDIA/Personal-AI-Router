@@ -89,10 +89,11 @@ func (c *interNodeCluster) clientAsPeer(t *testing.T) *http.Client {
 // authenticate its inventory before workload-manager may use it as a peer, so
 // the host UUID, cluster principal, and certificate identity must agree.
 //
-// It returns received frames and an idempotent stop function for node-loss
-// tests. Cleanup also stops the peer. Its name and pinned UUID keep its record
-// distinct from the node under test's own.
-func (c *interNodeCluster) startStubClusterPeer(t *testing.T, instance string) (<-chan jsonrpc.Message, func()) {
+// It returns received frames and a once-only stop function for node-loss
+// tests, which reports whether the advertisement finished unregistering (see
+// registerTestAdvertisement). Cleanup also stops the peer. Its name and pinned
+// UUID keep its record distinct from the node under test's own.
+func (c *interNodeCluster) startStubClusterPeer(t *testing.T, instance string) (<-chan jsonrpc.Message, func() bool) {
 	t.Helper()
 	addresses := netpick.LocalCandidates(netpick.Evidence{})
 	require.NotEmpty(t, addresses, "stub peer needs a non-loopback address for discovery")
@@ -150,14 +151,15 @@ func (c *interNodeCluster) startStubClusterPeer(t *testing.T, instance string) (
 	txt := []string{"v=1", "uuid=" + c.peerUUID, "ip=" + addresses[0], "ips=" + strings.Join(addresses, ","),
 		fmt.Sprintf("ni=%d", port), fmt.Sprintf("wl=%d", port),
 		clustertrust.ClusterUUIDTXTKey + "=" + c.peerUUID}
-	adv := registerTestAdvertisement(t, instance, nodeRecordService, testHostFive, port, txt)
-	stop := sync.OnceFunc(func() {
-		adv.Shutdown()
+	unregister := registerTestAdvertisement(t, instance, nodeRecordService, testHostFive, port, txt)
+	stop := sync.OnceValue(func() bool {
+		unregistered := unregister()
 		if err := srv.Close(); err != nil {
 			t.Errorf("close stub peer: %v", err)
 		}
+		return unregistered
 	})
-	t.Cleanup(stop)
+	t.Cleanup(func() { stop() })
 	t.Logf("stub cluster peer advertising %s (ni=%d, wl=%d, cluster-uuid=%s, host=%s)",
 		nodeRecordService, port, port, c.peerUUID, testHostFive)
 	return received, stop

@@ -16,10 +16,8 @@
 // a synthetic label and the loopback address, so no machine-chosen address can
 // appear in them. What it does not cover is the TXT payload, which every call
 // site passes through untouched: the cluster-stub sites still publish their
-// real routable address in their ip=/ips= keys (159 such records in the
-// post-conversion capture against 167 at baseline — the same pre-existing
-// channel, deliberately left alone by this conversion). Closing that TXT
-// channel is a known, separate follow-up.
+// real routable address in their ip=/ips= keys. Closing that TXT channel is a
+// known, separate follow-up.
 package tests
 
 import (
@@ -27,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,10 +166,17 @@ func logStuckTeardown(t *testing.T, what string) {
 // call site cannot reintroduce the conflict by passing os.Hostname(); every
 // converted site passes one of the synthetic labels above and can never reach
 // that check. ifaces stays nil, so the announcement reaches every interface and
-// same-process discovery keeps working exactly as before the conversion. The
-// cleanup it registers bounds grandcat's teardown, so an interface that will not
-// take the goodbye cannot stall the rest of the package — see boundedShutdown.
-func registerTestAdvertisement(t *testing.T, instance, service, hostLabel string, port int, txt []string) *zeroconf.Server {
+// same-process discovery keeps working exactly as before the conversion.
+//
+// It returns unregister rather than the *zeroconf.Server, so no call site can
+// reach grandcat's unbounded Shutdown and stall the package on an interface
+// that will not take the goodbye. unregister waits at most shutdownDeadline
+// (see boundedShutdown), reports whether grandcat finished, and runs once: the
+// cleanup registered here calls it too, and every call after the first returns
+// the first call's answer. A test that needs the stub gone from the network
+// must check that answer, because a teardown that did not finish never closed
+// grandcat's sockets and the stub may still be answering queries.
+func registerTestAdvertisement(t *testing.T, instance, service, hostLabel string, port int, txt []string) (unregister func() bool) {
 	t.Helper()
 
 	hostname, err := os.Hostname()
@@ -183,12 +189,15 @@ func registerTestAdvertisement(t *testing.T, instance, service, hostLabel string
 
 	srv, err := zeroconf.RegisterProxy(instance, service, testDomain, port, hostLabel, []string{"127.0.0.1"}, txt, nil)
 	require.NoErrorf(t, err, "register test advertisement %s under %s", instance, hostLabel)
-	t.Cleanup(func() {
-		if !boundedShutdown(srv) {
-			logStuckTeardown(t, "the test advertisement "+instance+" under "+hostLabel)
+	unregister = sync.OnceValue(func() bool {
+		if boundedShutdown(srv) {
+			return true
 		}
+		logStuckTeardown(t, "the test advertisement "+instance+" under "+hostLabel)
+		return false
 	})
-	return srv
+	t.Cleanup(func() { unregister() })
+	return unregister
 }
 
 // TestClaimsMachineHostname_FlagsOnlyTheMachineName pins the guard's boundary:
@@ -313,15 +322,12 @@ func TestRegisterTestAdvertisement_RejectsAClaimOfTheMachineName(t *testing.T) {
 	// because a throwaway *testing.T discards everything written to it.
 	controlUnregistered := true
 	control := runOnThrowawayT(t, func(ft *testing.T) {
-		srv := registerTestAdvertisement(ft, "nvpair-guard-control-probe", "_t5guard._tcp", testHostOne, 59911, nil)
-		if srv != nil {
-			// The throwaway *testing.T never runs its cleanups, so the
-			// helper's bounded teardown can never fire: unregister the
-			// server on this goroutine instead, deferred right where it is
-			// created so it leaves the wire even if the closure unwinds
-			// before returning normally.
-			defer func() { controlUnregistered = boundedShutdown(srv) }()
-		}
+		unregister := registerTestAdvertisement(ft, "nvpair-guard-control-probe", "_t5guard._tcp", testHostOne, 59911, nil)
+		// The throwaway *testing.T never runs its cleanups, so the helper's
+		// own cleanup can never fire: unregister on this goroutine instead,
+		// deferred right where the advertisement is created so it leaves the
+		// wire even if the closure unwinds before returning normally.
+		defer func() { controlUnregistered = unregister() }()
 	})
 	require.Nilf(t, control.crash, "the helper crashed on a synthetic label: %v", control.crash)
 	require.Truef(t, control.reachedEnd,

@@ -79,16 +79,7 @@ func TestScanner_EvictsRecordSupersededAtItsAddress(t *testing.T) {
 		"ip=127.0.0.1",
 		fmt.Sprintf("%s=%d", noderec.ServiceNodeInfo, niPort),
 	}
-	responder := registerTestAdvertisement(t, peerInstance, noderec.ServiceType, testHostSix, noderec.SRVPort, txt)
-	responderDown := false
-	// Safety net for an early return; the normal path shuts the responder down
-	// deliberately below, and the helper's own cleanup is then a no-op because
-	// grandcat's Shutdown is idempotent.
-	defer func() {
-		if !responderDown {
-			responder.Shutdown()
-		}
-	}()
+	unregisterPeer := registerTestAdvertisement(t, peerInstance, noderec.ServiceType, testHostSix, noderec.SRVPort, txt)
 
 	events := startScannerForGhostTest(t)
 
@@ -100,8 +91,9 @@ func TestScanner_EvictsRecordSupersededAtItsAddress(t *testing.T) {
 
 	// The wipe: the record stops being advertised under the old identity, and
 	// the machine now answers as someone else at the same address and port.
-	responder.Shutdown()
-	responderDown = true
+	if !unregisterPeer() {
+		t.Skip("the peer's advertisement never finished unregistering on this host, so grandcat may still be answering for it and the record never goes missing")
+	}
 	reported.Store(wipedUUID)
 
 	// Eviction waits on the browser's full miss threshold (12 scans at 5s, a full
