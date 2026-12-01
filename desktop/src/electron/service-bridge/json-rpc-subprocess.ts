@@ -20,7 +20,14 @@ interface JsonRpcError {
     data?: JsonValue
 }
 
-export class JsonRpcResponseError extends Error {}
+export class JsonRpcResponseError extends Error {
+    constructor(
+        readonly code: number,
+        message: string
+    ) {
+        super(`${code}: ${message}`)
+    }
+}
 
 /**
  * The request's own budget elapsed. The backend has not answered and has not
@@ -353,9 +360,7 @@ export class JsonRpcSubprocess extends EventEmitter<JsonRpcSubprocessEvents> {
         if (pending.timeout) clearTimeout(pending.timeout)
 
         if (message.error) {
-            pending.reject(
-                new JsonRpcResponseError(`${message.error.code}: ${message.error.message}`)
-            )
+            pending.reject(new JsonRpcResponseError(message.error.code, message.error.message))
             return
         }
 

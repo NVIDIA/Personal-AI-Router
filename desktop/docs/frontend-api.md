@@ -95,8 +95,9 @@ They do not imply a WebSocket connection. Browser clients are not supported.
 - `getInitialState()` returns engine statuses, models, active progress, and available
   updates.
 - `toggle`, `install`, and `uninstall` manage engine lifecycle. `update` applies
-  an available release to a PAIR-managed engine on the local node. For an external
-  installation, the engine row links to the vendor's update instructions or release.
+  an available release to a PAIR-managed engine on the selected local or
+  paired node. For an external installation, the engine row links to the
+  vendor instructions or release reported by that node.
 - `pullModel`, `cancelModelPull`, `loadModel`, `unloadModel`, `deleteModel`, and
   `setModelExpiry` manage models.
 - `searchHub(engineType, nodeId)` returns the curated model catalog for a
@@ -196,6 +197,11 @@ Canceling.
 - `getInitial()` returns active service errors.
 - `clear(id)` dismisses an error.
 - `onUpdate(callback)` reports the complete current error list.
+
+Remote install and update request failures belong to the controller. Retry on
+that controller uses the target node recorded in the error ID. A successful
+request clears the controller's error, even before the next peer snapshot.
+Errors originating on the peer are cleared by that peer.
 
 ### `pairApi.metrics`
 
