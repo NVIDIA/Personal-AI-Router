@@ -7,7 +7,6 @@ import { JsonRpcResponseError } from '@/electron/service-bridge/json-rpc-subproc
 import { getModularBridgeState } from '@/electron/service-bridge/modular-state'
 import { getModularSupervisor } from '@/electron/service-bridge/modular-supervisor'
 import { subscribePush } from '@/electron/service-bridge/push-bus'
-import type { EngineType } from '@/shared/types/engines'
 
 vi.mock('electron', () => ({
     app: { isPackaged: false, getAppPath: () => process.cwd() },
@@ -25,6 +24,7 @@ describe('applying a managed update on a peer', () => {
         releaseUrl: 'https://lmstudio.ai/changelog/lmstudio'
     }
     const status = { engine: 'lmstudio', installed: true, running: true, port: 1235 }
+    const statusWithOffer = { ...status, update: offer }
     const peerStatus = () =>
         state
             .getEngineInitialState()
@@ -49,20 +49,16 @@ describe('applying a managed update on a peer', () => {
                 ]
             }
         })
-        state.applyRemoteEngineFacts('peer', { engines: [status] })
-        state.applyEngineUpdateCheck('peer', 'lm-studio', { updateAvailable: offer })
+        state.applyRemoteEngineFacts('peer', { engines: [statusWithOffer] })
     })
 
     afterEach(() => {
-        state.setEngineUpdateRefresher(undefined)
         state.setClusterPeerIds(new Set())
         state.replaceErrors([])
         vi.restoreAllMocks()
     })
 
-    it('sends the update to the peer and rechecks its offer after completion', async () => {
-        const refresh = vi.fn<(engineType?: EngineType, nodeId?: string) => void>()
-        state.setEngineUpdateRefresher(refresh)
+    it('sends the update to the peer and drops its offer once the peer reports it applied', async () => {
         const reply = Promise.withResolvers<JsonValue>()
         const call = vi.spyOn(supervisor, 'callProcess').mockReturnValue(reply.promise)
         vi.spyOn(supervisor, 'hasProcess').mockReturnValue(true)
@@ -85,7 +81,6 @@ describe('applying a managed update on a peer', () => {
         await applying
         expect(peerStatus()).toBe('stopped')
         expect(state.getEngineInitialState().updateAvailable).toEqual([])
-        expect(refresh).toHaveBeenCalledWith('lm-studio', 'peer')
         expect(call).toHaveBeenCalledWith('broker', 'errors:clear', {
             id: 'pair-ui:remote-update:lm-studio:peer'
         })
@@ -99,7 +94,7 @@ describe('applying a managed update on a peer', () => {
         const call = vi
             .spyOn(supervisor, 'callProcess')
             .mockRejectedValueOnce(new JsonRpcResponseError(-32000, 'response timed out'))
-            .mockResolvedValue({ status })
+            .mockResolvedValue({ status: statusWithOffer })
         const peerFailure = {
             id: 'engine-manager:update-failed:lmstudio',
             nodeId: 'peer',
