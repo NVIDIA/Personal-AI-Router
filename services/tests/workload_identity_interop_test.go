@@ -155,6 +155,7 @@ func TestWorkloadIdentity_DistinguishesEnginesAcrossProcesses(t *testing.T) {
 // hear the running workload AGAIN from the restarted manager — which only
 // happens if the broker rehydrated the fresh process's active set.
 func TestWorkloadManager_RehydratesActiveWorkloadOnRestart(t *testing.T) {
+	requireMulticastLoopback(t)
 	if portBusy(11435) {
 		t.Skip("ollama-proxy default port 11435 already in use; skipping")
 	}
@@ -283,6 +284,7 @@ func TestWorkloadManager_RehydratesActiveWorkloadOnRestart(t *testing.T) {
 // state — otherwise a peer's wrongly-inferred "failed" (or a missed terminal)
 // can never be repaired after a restart.
 func TestWorkloadManager_RehydratesRecentTerminalOnRestart(t *testing.T) {
+	requireMulticastLoopback(t)
 	if portBusy(11435) {
 		t.Skip("ollama-proxy default port 11435 already in use; skipping")
 	}
