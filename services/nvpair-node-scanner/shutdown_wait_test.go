@@ -18,12 +18,14 @@ import (
 
 // These pin the shutdown waits that let the mDNS responder's goodbye
 // retraction (RFC 6762 §10.1) leave the machine before the process exits:
-// Scanner.Run joins the daemon, and daemon.run joins responder.Run. The
-// Scanner.Run half is exercised end-to-end by
-// TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs; the
-// per-interface send it is waiting for is pinned in the shared mdns
-// package's goodbye tests, and live SIGTERM wire capture is a Task 7
-// deliverable.
+// Scanner.Run joins the daemon, and daemon.run joins responder.Run. A join is
+// only observable while the responder is held inside its goodbye, because the
+// real responder sends it in microseconds and returns as fast whether or not
+// anyone waited. TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs
+// holds it there to prove the Scanner.Run join, and the TestDaemonRun_ cases
+// in daemon_test.go do the same for the daemon.run join. The per-interface
+// send both joins wait for is pinned in the shared mdns package's goodbye
+// tests.
 
 func TestWaitForShutdown_ReturnsImmediatelyWhenNothingToJoin(t *testing.T) {
 	// A daemon built without an mDNS responder hands down a nil done
@@ -54,8 +56,9 @@ func TestWaitForShutdown_ReturnsAsSoonAsDoneCloses(t *testing.T) {
 }
 
 func TestWaitForShutdown_WarnsNamingTheComponentWhenTheWaitExpires(t *testing.T) {
-	// Giving up means peers keep our dead node's records until the record
-	// TTL expires, so the wait that expired has to be visible at the warn
+	// Giving up can leave other mDNS caches on the network, such as Bonjour
+	// or Avahi, holding our dead node's records until the record TTL
+	// expires, so the wait that expired has to be visible at the warn
 	// level the desktop configures by default, and name the component that
 	// never came back — without the name, a give-up line says only that
 	// some anonymous join lost, not which retraction was lost.
@@ -72,15 +75,17 @@ func TestWaitForShutdown_WarnsNamingTheComponentWhenTheWaitExpires(t *testing.T)
 		"the give-up line must name which component never returned, i.e. whose retraction was lost")
 }
 
-// TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs pins
-// the deadlock trap and the join together on the real code path: broker
-// gone means stdin EOFs while ctx is still live, so Scanner.Run must cancel
-// the daemon's context itself before joining it. Forget that cancel and the
-// daemon sits in its ctx.Done select until the join times out — Run still
-// returns, but two seconds late and with a give-up warning, which is what
-// this test fails on. (A permanent hang cannot survive the test binary's
-// own timeout, and the 5s wait here is far below go test's default 10m.)
-func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *testing.T) {
+// TestScannerRun_CancelsTheDaemonWhenStdinEOFs pins the deadlock trap on the
+// real daemon, with its real responder and browser: broker gone means stdin
+// EOFs while ctx is still live, so Scanner.Run must cancel the daemon's
+// context itself before joining it. Forget that cancel and the daemon sits in
+// its ctx.Done select until the join times out — Run still returns, but two
+// seconds late and with a give-up warning, which is what this test fails on.
+// (A permanent hang cannot survive the test binary's own timeout, and the 5s
+// wait here is far below go test's default 10m.) It cannot show that Run
+// waits for the daemon at all: the real responder finishes its goodbye in
+// microseconds, so a Run that skipped the join would pass here too.
+func TestScannerRun_CancelsTheDaemonWhenStdinEOFs(t *testing.T) {
 	logs := captureLogs(t)
 	clusterDir := t.TempDir()
 	sc := NewScanner(
@@ -99,4 +104,48 @@ func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *test
 
 	assert.NotContains(t, logs.String(), "gave up",
 		"Scanner.Run reached its daemon join only through its own cancel; if the daemon had to wait out the join timeout the explicit cancel before the wait is missing")
+}
+
+// TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs proves
+// the join itself. The daemon's responder is held inside its goodbye until
+// the test releases it, so a Run that returned in that window would let main
+// exit with the goodbye unsent. Once released, Run must come back on its own,
+// not because a join ran out of time: a give-up warning would mean Run
+// stopped waiting while the daemon was still shutting down.
+func TestScannerRun_DoesNotReturnBeforeTheDaemonHasShutDownWhenStdinEOFs(t *testing.T) {
+	logs := captureLogs(t)
+	responder := newStalledResponder()
+	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
+	d.responder = responder
+	d.browser = neverClosesEventsBrowser{}
+	sc := &Scanner{
+		codec:  NewCodec(&stdioTransport{Reader: strings.NewReader(""), Writer: io.Discard}),
+		daemon: d,
+	}
+
+	var runErr error
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		runErr = sc.Run(context.Background())
+	}()
+	waitUntilSendingGoodbye(t, responder)
+
+	select {
+	case <-runDone:
+		require.FailNow(t, "Scanner.Run returned while the daemon's responder was still sending its goodbye",
+			"main could then exit before the goodbye leaves the machine")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(responder.release)
+
+	select {
+	case <-runDone:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Scanner.Run never returned after the responder finished its goodbye")
+	}
+	require.NoError(t, runErr, "stdin EOF is a clean broker departure, not an error to report to the broker")
+	assert.NotContains(t, logs.String(), "gave up",
+		"the responder finished well inside the join budget, so Run must have returned because the daemon shut down, not because a join timed out")
 }

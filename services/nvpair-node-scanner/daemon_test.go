@@ -205,8 +205,8 @@ func TestNewDaemon_WarnsWhenTheHostLabelIsHostnameDerived(t *testing.T) {
 	assert.Contains(t, logs.String(), "level=WARN", "the warning must be visible at default log level")
 }
 
-// TestNewDaemon_AdvertisesNothingWhenNoHostLabelCanBeDerived pins the branch
-// D6 forbids any fallback into: when HostLabel finds no entropy at all,
+// TestNewDaemon_AdvertisesNothingWhenNoHostLabelCanBeDerived pins the one
+// branch with no fallback by design: when HostLabel finds no entropy at all,
 // newDaemon must start no responder, claim no label, and name why in the
 // operational log — never fall back to the machine's hostname. hostLabelOf
 // stands in for the real derivation only because os.Hostname() never fails
@@ -670,10 +670,11 @@ func TestDiscovery_ReplacesUnverifiedDiscoveryWithVerifiedPeer(t *testing.T) {
 
 // A promoted peer's record ID comes from the local certificate pin
 // (Mesh.PeerRecordID), never from the observation hash, so the SRV target stays
-// out of a verified identity on both sides of promotion. This test is a guard and
-// not the red: it passes whether or not raw.Host is a hash input, because nothing
-// on the pinning path reads that field. The tests that do fail while the SRV
-// target is hashed are TestToDirectoryNode_DoesNotHashTheSRVTarget and
+// out of a verified identity on both sides of promotion. This test guards that
+// rule rather than reproducing the defect: it passes whether or not raw.Host is
+// a hash input, because nothing on the pinning path reads that field. The tests
+// that do fail while the SRV target is hashed are
+// TestToDirectoryNode_DoesNotHashTheSRVTarget and
 // TestNodeDiscoveryRecordID_IgnoresTheSRVTarget in directory_test.go.
 func TestDiscovery_PinnedPeerRecordIDIgnoresTheSRVTarget(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "peer-uuid")
