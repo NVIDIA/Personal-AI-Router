@@ -119,6 +119,174 @@ func TestLlamaUpdateRelease_RequiresEveryCompatibleCUDAArchive(t *testing.T) {
 	})
 }
 
+// llama.cpp names each CUDA archive after the CUDA toolkit that built it. The
+// arm64 builds moved from CUDA 13.4 to 13.5 without changing anything else in
+// the archive names, so an exact name lookup found no update.
+func TestLlamaUpdateRelease_OffersArm64BuildsMovedToANewerCUDAMinorVersion(t *testing.T) {
+	pinURL := llamaReleasesURL + "/download/b99/"
+	tests := []struct {
+		name          string
+		pinnedServer  string
+		pinnedRuntime string
+		newServer     string
+		newRuntime    string
+	}{
+		{
+			name:          "Windows arm64",
+			pinnedServer:  "llama-b99-bin-win-cuda-13.4-arm64.zip",
+			pinnedRuntime: "cudart-llama-bin-win-cuda-13.4-arm64.zip",
+			newServer:     "llama-b100-bin-win-cuda-13.5-arm64.zip",
+			newRuntime:    "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+		},
+		{
+			name:          "Linux arm64",
+			pinnedServer:  "llama-b99-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+			pinnedRuntime: "cudart-llama-b99-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+			newServer:     "llama-b100-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+			newRuntime:    "cudart-llama-b100-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pinned := &Install{
+				Artifacts: []InstallArtifact{
+					pinnedArtifact("server", pinURL+test.pinnedServer, nil),
+					pinnedArtifact("cudart", pinURL+test.pinnedRuntime, nil),
+				},
+				Run: []string{"unpack"},
+			}
+			server := llamaTestAsset("b100", test.newServer, []byte("server"))
+			cudart := llamaTestAsset("b100", test.newRuntime, []byte("cudart"))
+			e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+			mockLlamaRelease(t, e, "b100", []githubReleaseAsset{
+				llamaTestAsset("b100", "llama-b100-bin-win-cuda-12.4-x64.zip", []byte("x64 server")),
+				server,
+				llamaTestAsset("b100", "llama-b100-bin-win-vulkan-arm64.zip", []byte("vulkan server")),
+				cudart,
+			}, nil)
+
+			target, inst, err := e.llamaUpdateRelease(t.Context(), 98, pinned)
+
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(100), target)
+			require.Len(t, inst.Artifacts, 2)
+			assert.Equal(t, server.BrowserDownloadURL, inst.Artifacts[0].URL)
+			assert.Equal(t, strings.TrimPrefix(server.Digest, "sha256:"), inst.Artifacts[0].SHA256)
+			assert.Equal(t, cudart.BrowserDownloadURL, inst.Artifacts[1].URL)
+			assert.Equal(t, strings.TrimPrefix(cudart.Digest, "sha256:"), inst.Artifacts[1].SHA256)
+		})
+	}
+}
+
+// The bundled Windows arm64 recipe pins build b99, built with CUDA 13.4.
+func llamaWindowsArm64Pin() *Install {
+	pinURL := llamaReleasesURL + "/download/b99/"
+	return &Install{
+		Artifacts: []InstallArtifact{
+			pinnedArtifact("server", pinURL+"llama-b99-bin-win-cuda-13.4-arm64.zip", nil),
+			pinnedArtifact("cudart", pinURL+"cudart-llama-bin-win-cuda-13.4-arm64.zip", nil),
+		},
+		Run: []string{"unpack"},
+	}
+}
+
+// The server loads the CUDA runtime unpacked beside it, so both archives must
+// come from the same CUDA toolkit.
+func TestLlamaUpdateRelease_UsesTheNewestCUDAVersionPublishedForBothArchives(t *testing.T) {
+	tests := []struct {
+		name        string
+		assets      []string
+		wantServer  string
+		wantRuntime string
+	}{
+		{
+			name: "newest version with both archives",
+			assets: []string{
+				"llama-b100-bin-win-cuda-13.5-arm64.zip", "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+				"llama-b100-bin-win-cuda-13.6-arm64.zip", "cudart-llama-bin-win-cuda-13.6-arm64.zip",
+			},
+			wantServer:  "llama-b100-bin-win-cuda-13.6-arm64.zip",
+			wantRuntime: "cudart-llama-bin-win-cuda-13.6-arm64.zip",
+		},
+		{
+			name: "skips a newer server without its runtime",
+			assets: []string{
+				"llama-b100-bin-win-cuda-13.5-arm64.zip", "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+				"llama-b100-bin-win-cuda-13.6-arm64.zip",
+			},
+			wantServer:  "llama-b100-bin-win-cuda-13.5-arm64.zip",
+			wantRuntime: "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+		},
+		{
+			name: "keeps the pinned version while it is still published",
+			assets: []string{
+				"llama-b100-bin-win-cuda-13.4-arm64.zip", "cudart-llama-bin-win-cuda-13.4-arm64.zip",
+				"cudart-llama-bin-win-cuda-13.6-arm64.zip",
+			},
+			wantServer:  "llama-b100-bin-win-cuda-13.4-arm64.zip",
+			wantRuntime: "cudart-llama-bin-win-cuda-13.4-arm64.zip",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var assets []githubReleaseAsset
+			for _, name := range test.assets {
+				assets = append(assets, llamaTestAsset("b100", name, []byte(name)))
+			}
+			e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+			mockLlamaRelease(t, e, "b100", assets, nil)
+
+			target, inst, err := e.llamaUpdateRelease(t.Context(), 98, llamaWindowsArm64Pin())
+
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(100), target)
+			require.Len(t, inst.Artifacts, 2)
+			assert.Equal(t, llamaReleasesURL+"/download/b100/"+test.wantServer, inst.Artifacts[0].URL)
+			assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(test.wantServer))), inst.Artifacts[0].SHA256)
+			assert.Equal(t, llamaReleasesURL+"/download/b100/"+test.wantRuntime, inst.Artifacts[1].URL)
+			assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(test.wantRuntime))), inst.Artifacts[1].SHA256)
+		})
+	}
+}
+
+func TestLlamaUpdateRelease_KeepsTheBundledBuildWithoutACompatibleCUDAPair(t *testing.T) {
+	server := func(version string) githubReleaseAsset {
+		return llamaTestAsset("b100", "llama-b100-bin-win-cuda-"+version+"-arm64.zip", []byte("server"))
+	}
+	runtime := func(version string) githubReleaseAsset {
+		return llamaTestAsset("b100", "cudart-llama-bin-win-cuda-"+version+"-arm64.zip", []byte("cudart"))
+	}
+	unverifiedRuntime := runtime("13.5")
+	unverifiedRuntime.Digest = ""
+	tests := []struct {
+		name   string
+		assets []githubReleaseAsset
+	}{
+		// A new major CUDA version can require a newer GPU driver.
+		{name: "only a newer major CUDA version", assets: []githubReleaseAsset{server("14.0"), runtime("14.0")}},
+		{name: "only an older CUDA version", assets: []githubReleaseAsset{server("13.1"), runtime("13.1")}},
+		{name: "server and runtime from different CUDA versions", assets: []githubReleaseAsset{server("13.5"), runtime("13.6")}},
+		{name: "runtime without a checksum", assets: []githubReleaseAsset{server("13.5"), unverifiedRuntime}},
+		{name: "another architecture", assets: []githubReleaseAsset{
+			llamaTestAsset("b100", "llama-b100-bin-win-cuda-13.5-x64.zip", []byte("server")),
+			llamaTestAsset("b100", "cudart-llama-bin-win-cuda-13.5-x64.zip", []byte("cudart")),
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+			mockLlamaRelease(t, e, "b100", test.assets, nil)
+			pinned := llamaWindowsArm64Pin()
+
+			target, inst, err := e.llamaUpdateRelease(t.Context(), 98, pinned)
+
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(99), target)
+			assert.Equal(t, pinned, inst)
+		})
+	}
+}
+
 func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string) {
 	t.Helper()
 	name := "llama-server" + filepath.Ext(fakeEngineBin)
