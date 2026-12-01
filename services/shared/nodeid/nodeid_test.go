@@ -38,7 +38,14 @@ func TestResolve_PrefersClusterIdentity(t *testing.T) {
 }
 
 func TestResolve_UnwritableConfigDirStillAdvertisesAndWarns(t *testing.T) {
-	base := t.TempDir()
+	// A config directory path that names a regular file cannot hold
+	// node-id.json, so persist's os.MkdirAll fails on every platform and for
+	// every user. A read-only directory would not do: Windows ignores the
+	// read-only attribute when files are created inside a directory, and root
+	// bypasses directory permissions, so the save would succeed and there would
+	// be no failed write to report.
+	base := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(base, []byte("x"), 0o600))
 	idPath := filepath.Join(base, "node-id.json")
 
 	handler := &capturingHandler{}
@@ -46,26 +53,7 @@ func TestResolve_UnwritableConfigDirStillAdvertisesAndWarns(t *testing.T) {
 	slog.SetDefault(slog.New(handler))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
-	t.Cleanup(func() {
-		// t.TempDir's own teardown cannot delete a directory that is not
-		// writable, so hand the mode back before that teardown runs.
-		if err := os.Chmod(base, 0o700); err != nil {
-			t.Errorf("restore mode on %s: %v", base, err)
-		}
-	})
-	// A read-only config directory is the case the warning exists for. Inside
-	// persist, os.MkdirAll reports success for the directory that already exists,
-	// so the tight mode is not silently widened, and the write that then fails is
-	// node-id.json.tmp beside the file it was staging.
-	require.NoError(t, os.Chmod(base, 0o500))
-
 	uuid := Resolve(base)
-
-	// Running as root bypasses the directory mode, so the save succeeds and there
-	// is no failed write to report; skip rather than fail such an environment.
-	if _, err := os.Stat(idPath); err == nil {
-		t.Skipf("%s was written although %s is read-only, so this process bypasses directory permissions", idPath, base)
-	}
 
 	assert.NotEqual(t, "", uuid, "a UUID that could not be saved is still usable for this run")
 
