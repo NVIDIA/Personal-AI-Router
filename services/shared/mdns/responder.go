@@ -563,11 +563,17 @@ func (r *Responder) sendAnnouncement() {
 
 // goodbyeMsg builds the TTL=0 PTR+SRV+TXT+A that tells mDNS caches on the
 // network, such as the operating system's own responder (Bonjour or Avahi),
-// to evict our records at once instead of keeping them for the record TTL.
-// PAIR's own directories do not depend on it: the shared discovery browser's
-// resolver discards TTL=0 answers without reporting them, so a PAIR peer drops
-// a departed node on its own schedule — after missed scans, or after failed
-// authenticated reads for a paired node — whether or not the goodbye arrives.
+// to drop our records about a second after it arrives instead of keeping them
+// for the record TTL. That second is §10.1's hold on a TTL=0 record, explained
+// below: a cache may keep answering from the record until it ends, and a
+// record another responder refreshes within it survives.
+//
+// PAIR's own directories do not depend on the goodbye: the shared discovery
+// browser's resolver discards TTL=0 answers without reporting them, so a PAIR
+// peer drops a departed node on its own schedule whether or not it arrives. An
+// unpaired node goes once its discovery expires after missed scans. A paired
+// node goes only after that, when an authenticated read fails and a minute has
+// passed without authenticated inventory or inference activity from it.
 //
 // RFC 6762 §10.1 makes a retraction the announced record with only its RR TTL
 // set to zero, so the records come from the same builders announcementMsg
@@ -632,10 +638,10 @@ var goodbyeSend = func(r *Responder, buf []byte, ifIndex int) error {
 }
 
 // sendGoodbye multicasts goodbyeMsg on every interface so mDNS caches on the
-// network evict us at once on shutdown instead of keeping our records for the
-// record TTL; PAIR peers do not depend on it (see goodbyeMsg). A lost
-// retraction is operational impact — those caches then keep resolving this
-// dead node until the record TTL expires — so a goodbye that cannot be
+// network drop our records about a second after shutdown instead of keeping
+// them for the record TTL; PAIR peers do not depend on it (see goodbyeMsg). A
+// lost retraction is operational impact — those caches then keep resolving
+// this dead node until the record TTL expires — so a goodbye that cannot be
 // serialized or sent on one interface is logged at Warn, the level the
 // desktop configures services at by default, and the other interfaces still
 // retract.

@@ -96,7 +96,7 @@ const shutdownJoinTimeout = 2 * time.Second
 // timeout logs at Warn because giving up can leave other mDNS caches on the
 // network, such as Bonjour or Avahi, holding our dead node's records until the
 // record TTL expires. PAIR peers are not among them: their browsers ignore the
-// goodbye and drop a departed node after missed scans either way.
+// goodbye, so it does not change when they drop a departed node.
 func waitForShutdown(done <-chan struct{}, timeout time.Duration, what string) {
 	if done == nil {
 		return
