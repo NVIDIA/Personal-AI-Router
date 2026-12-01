@@ -47,6 +47,9 @@ type EngineStatus struct {
 	AwaitingModel bool `json:"awaiting_model,omitempty"`
 	Healthy       bool `json:"healthy"`
 	Port          int  `json:"port,omitempty"`
+	// Update is the newer release the update watcher last found for an
+	// installed engine. Clients render it; they never schedule the check.
+	Update *EngineUpdateInfo `json:"update,omitempty"`
 }
 
 // engineState is the per-engine runtime state.
@@ -61,6 +64,10 @@ type engineState struct {
 	// An orphan was still listening during recovery. Start or Stop retries
 	// the interrupted swap while holding opMu after initialization.
 	retryUpdateRecovery bool
+	// update is the last offer from the update watcher or an explicit check.
+	// updateDue is when the watcher next asks the vendor; zero means unscheduled.
+	update    *EngineUpdateInfo
+	updateDue time.Time
 	// modelsDir is the resolved {models_dir}: the engine's model store, which no
 	// removal this service performs may delete. Empty when the manifest declares
 	// none, in which case uninstall has nothing to preserve.

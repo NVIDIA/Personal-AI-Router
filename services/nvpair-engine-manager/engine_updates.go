@@ -50,7 +50,11 @@ func (e *Executor) CheckEngineUpdate(ctx context.Context, engine string) (*Engin
 	if !ok {
 		return nil, fmt.Errorf("update checks are not supported for engine %q", engine)
 	}
-	return provider.check(e, ctx)
+	info, err := provider.check(e, ctx)
+	if err == nil {
+		e.recordUpdate(engine, info)
+	}
+	return info, err
 }
 
 func (e *Executor) UpdateEngine(ctx context.Context, engine string) error {
@@ -291,6 +295,10 @@ func (e *Executor) withEngineUpdate(ctx context.Context, engine string, op func(
 		}
 		e.reporter.clear("engine-manager:update-failed:" + engine)
 		e.emitInstallProgress(engine, "done", 100)
+		// The installed release changed, so the old offer is stale.
+		st.mu.Lock()
+		st.update, st.updateDue = nil, time.Time{}
+		st.mu.Unlock()
 		e.emitState(engine)
 	}()
 	if e.shuttingDown.Load() || e.stopWaiting(st) {

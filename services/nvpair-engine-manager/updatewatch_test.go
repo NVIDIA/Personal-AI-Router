@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type stateChanges struct {
+	mu     sync.Mutex
+	states []EngineStatus
+}
+
+func (c *stateChanges) record(method string, params any) {
+	if status, ok := params.(EngineStatus); ok && method == "engine:state-changed" {
+		c.mu.Lock()
+		c.states = append(c.states, status)
+		c.mu.Unlock()
+	}
+}
+
+func (c *stateChanges) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.states)
+}
+
+func dueNow(t *testing.T, e *Executor, engine string) {
+	t.Helper()
+	st, err := e.state(engine)
+	require.NoError(t, err)
+	st.mu.Lock()
+	st.updateDue = time.Now().Add(-time.Second)
+	st.mu.Unlock()
+}
+
+func TestUpdateWatcher_PublishesAnOfferOnceAndReschedulesTheNextCheck(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	changes := &stateChanges{}
+	e.emit = changes.record
+	dueNow(t, e, "ollama")
+
+	e.sweepUpdates(t.Context())
+
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	require.NotNil(t, status.Update)
+	assert.Equal(t, "1.1.0", status.Update.LatestVersion)
+	assert.Equal(t, 1, changes.count())
+	st, err := e.state("ollama")
+	require.NoError(t, err)
+	st.mu.Lock()
+	next := time.Until(st.updateDue)
+	st.mu.Unlock()
+	assert.Greater(t, next, 5*time.Hour, "a successful check waits about six hours")
+
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+	assert.Equal(t, 1, changes.count(), "an unchanged offer is not pushed again")
+}
+
+func TestUpdateWatcher_SchedulesAFirstCheckInsteadOfRunningItAtOnce(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+
+	e.sweepUpdates(t.Context())
+
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	assert.Nil(t, status.Update, "the first check waits out the startup delay")
+	st, err := e.state("ollama")
+	require.NoError(t, err)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	assert.False(t, st.updateDue.IsZero())
+}
+
+func TestUpdateWatcher_DropsTheOfferWhenTheUpdateIsApplied(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	require.NotNil(t, status.Update)
+
+	require.NoError(t, e.UpdateEngine(t.Context(), "ollama"))
+
+	status, err = e.Status("ollama")
+	require.NoError(t, err)
+	assert.Nil(t, status.Update)
+}
+
+func TestExplicitCheck_UpdatesTheOfferClientsSee(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+
+	_, err := e.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	require.NotNil(t, status.Update)
+	assert.Equal(t, "1.1.0", status.Update.LatestVersion)
+}
+
+func TestUpdateWatcher_DoesNothingWhenDisabledByEnvironment(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	t.Setenv(disableUpdateCheckEnv, "1")
+	dueNow(t, e, "ollama")
+	done := make(chan struct{})
+
+	go func() {
+		e.watchUpdates(t.Context())
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher kept running although update checks are disabled")
+	}
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	assert.Nil(t, status.Update)
+}
