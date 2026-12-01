@@ -358,10 +358,10 @@ func packUnpack(t *testing.T, msg *dns.Msg, label string) *dns.Msg {
 // Each record's TTL is zeroed before rendering because the caller asserts TTL
 // separately and RFC 6762 §10.1 makes TTL the only field allowed to differ
 // between an announcement and its retraction — so a zeroed render pins that
-// name, rrtype, class and rdata are exactly the announced ones. The zeroing
-// happens on a deep copy: callers routinely assert TTL on the very records
-// they render, and zeroing in place would turn each later assertion into a
-// check against this helper's own side effect.
+// name, rrtype, rrclass (cache-flush bit included) and rdata are exactly the
+// announced ones. The zeroing happens on a deep copy: callers routinely assert
+// TTL on the very records they render, and zeroing in place would turn each
+// later assertion into a check against this helper's own side effect.
 func sortedRecordStrings(rrs []dns.RR) []string {
 	out := make([]string, 0, len(rrs))
 	for _, rr := range rrs {
@@ -440,11 +440,14 @@ func TestGoodbye_RetractsEveryRecordTheResponderClaimed(t *testing.T) {
 	}
 
 	// Same name, rrtype, class and rdata as the announcement — under §10.1
-	// only the TTL may differ. A retraction record differing in any other
-	// field does not match what the peer cached, so it retracts nothing.
-	// Comparing the announced set against the goodbye set also pins A rdata:
-	// goodbyeMsg(1) must retract exactly the addresses announcementMsg(1)
-	// published on that same interface.
+	// only the TTL may differ, and a retraction that differs in any of those
+	// does not match what a cache holds, so it retracts nothing. The rendered
+	// rrclass also carries the cache-flush bit, which is not part of the class
+	// and plays no part in that match, so this comparison checks one thing
+	// more: that every record keeps the bit exactly as announced, which §10.2
+	// requires (asserted above). Comparing the announced set against the
+	// goodbye set also pins A rdata: goodbyeMsg(1) must retract exactly the
+	// addresses announcementMsg(1) published on that same interface.
 	assert.Equal(t, sortedRecordStrings(announced.Answer), sortedRecordStrings(goodbye.Answer),
 		"the goodbye must retract the very records the announcement published")
 
