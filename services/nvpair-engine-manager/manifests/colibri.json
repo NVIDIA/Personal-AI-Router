@@ -27,8 +27,8 @@
       "detect": ["{install_dir}\\coli.cmd"],
       "install": {
         "artifacts": [
-          { "name": "base", "url": "https://github.com/JustVugg/colibri/releases/download/v2.1.0/colibri-v2.1.0-windows-x86_64.zip", "sha256": "195ee0be129d563789f1ade2383e023bde5519230d6fb508516e63767ee85465" },
-          { "name": "cuda", "url": "https://github.com/JustVugg/colibri/releases/download/v2.1.0/colibri-v2.1.0-windows-x86_64-cuda.zip", "sha256": "69fb93c20f671533eea8d2c18c5c1f6bd1db12dd79c9e570068b9950db58f3fe" }
+          { "name": "base", "url": "https://github.com/JustVugg/colibri/releases/download/v2.2.0/colibri-v2.2.0-windows-x86_64.zip", "sha256": "e0591f374bbfd95c181cf0212d494edd09660455d0677288232853f00ba063e1" },
+          { "name": "cuda", "url": "https://github.com/JustVugg/colibri/releases/download/v2.2.0/colibri-v2.2.0-windows-x86_64-cuda.zip", "sha256": "6ed0067ae581be754d347572c32a3bd6986cb6b30812023de4c2902fdf5a5227" }
         ],
         "run": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "& { $ErrorActionPreference = 'Continue'; $check = 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; $found = $false; foreach ($launcher in @('py', 'python', 'python3')) { if (Get-Command $launcher -CommandType Application -ErrorAction SilentlyContinue) { if ($launcher -eq 'py') { & $launcher -3 -c $check 2>$null | Out-Null } else { & $launcher -c $check 2>$null | Out-Null }; if ($LASTEXITCODE -eq 0) { $found = $true; break } } }; if (-not $found) { [Console]::Error.WriteLine('Colibri needs Python 3.10 or newer. Install it from https://www.python.org/downloads/ with Add python.exe to PATH ticked, then install Colibri again.'); exit 1 }; $ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:NVPAIR_INSTALL_DOWNLOAD_BASE -DestinationPath $env:NVPAIR_INSTALL_DIR -Force; Expand-Archive -LiteralPath $env:NVPAIR_INSTALL_DOWNLOAD_CUDA -DestinationPath $env:NVPAIR_INSTALL_DIR -Force }"]
       },
@@ -37,7 +37,7 @@
     "linux/amd64": {
       "detect": ["{install_dir}/coli"],
       "install": {
-        "fetch": { "url": "https://github.com/JustVugg/colibri/releases/download/v2.1.0/colibri-v2.1.0-linux-x86_64.tar.gz", "sha256": "d54b4c57c12417fc9e784b649249ac1aa3480eec44ece2777d4cbc639a25e66a" },
+        "fetch": { "url": "https://github.com/JustVugg/colibri/releases/download/v2.2.0/colibri-v2.2.0-linux-x86_64.tar.gz", "sha256": "b1e2bc8a650b2b216e17357614cfcb4355a83fb9d3077d61f8e1d63beea14d72" },
         "run": ["sh", "-c", "python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || { echo 'Colibri needs Python 3.10 or newer as python3 on PATH; install it, then install Colibri again.' >&2; exit 1; }; tar -xzf \"$1\" -C \"$2\" && chmod +x \"$2/coli\"", "colibri-install", "{download}", "{install_dir}"]
       },
       "runtime": { "bin": "{install_dir}/coli" }
@@ -45,7 +45,7 @@
     "darwin/arm64": {
       "detect": ["{install_dir}/coli"],
       "install": {
-        "fetch": { "url": "https://github.com/JustVugg/colibri/releases/download/v2.1.0/colibri-v2.1.0-macos-arm64.tar.gz", "sha256": "58320c9d92f84873820ced439c5dfe30afec64ebfc5ae7255ed8f34414d9e202" },
+        "fetch": { "url": "https://github.com/JustVugg/colibri/releases/download/v2.2.0/colibri-v2.2.0-macos-arm64.tar.gz", "sha256": "6fce6e344131e527f904d012e2701044345e615be5a2ca3611f6b2f905d864d9" },
         "run": ["sh", "-c", "python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || { echo 'Colibri needs Python 3.10 or newer as python3 on PATH; install it, then install Colibri again.' >&2; exit 1; }; tar -xzf \"$1\" -C \"$2\" && chmod +x \"$2/coli\"", "colibri-install", "{download}", "{install_dir}"]
       },
       "runtime": { "bin": "{install_dir}/coli", "env": { "COLI_METAL": "1" } }
@@ -99,11 +99,16 @@
     {
       "repo": "moonshotai/Kimi-K3", "name": "Kimi K3", "parameters": "2.8T", "size_gb": 1561.0,
       "after_download": [{ "python": "tools/k3_tokenizer.py", "creates": "tokenizer.json" }]
+    },
+    {
+      "repo": "moonshotai/Kimi-K3.1-Pro", "name": "Kimi K3.1 Pro", "parameters": "2.8T", "size_gb": 1561.3,
+      "after_download": [{ "python": "tools/k3_tokenizer.py", "creates": "tokenizer.json" }]
     }
   ],
   "model_types": [
     "glm5_next", "glm5_next_text", "glm_moe_dsa", "glm5_moe", "glm", "mistral_large4",
-    "inkling_mm_model", "inkling", "kimi_k3", "kimi_linear", "olmoe", "qwen3_5_moe",
+    "inkling_mm_model", "inkling", "inkling2", "inkling2_text", "inkling2_loop",
+    "inkling2_loop_text", "kimi_k3", "kimi_k31", "kimi_linear", "olmoe", "qwen3_5_moe",
     "qwen3_5_moe_text", "qwen3_5", "qwen3_5_text", "qwen3_moe", "qwen3", "flint",
     "muse_spark", "lfm3", "lfm3_vl", "qwen4_exp", "qwen4_exp_text", "deepseek_v4",
     "deepseek_v41", "deepseek_v41_text", "mimo_v2"

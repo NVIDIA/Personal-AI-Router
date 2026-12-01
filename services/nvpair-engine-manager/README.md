@@ -58,7 +58,7 @@ claim GPU activation.
 ### Colibri backend checkpoint
 
 The `colibri` manifest installs [Colibri](https://github.com/JustVugg/colibri)
-v2.1.0, a mixture-of-experts engine that streams expert weights from disk, from
+v2.2.0, a mixture-of-experts engine that streams expert weights from disk, from
 its checksum-pinned release archives: Windows x64 (the base archive with the
 CUDA archive unpacked over it), Linux x64 (Vulkan) and Apple silicon (Metal,
 `COLI_METAL=1`). Colibri's launcher is a Python script, so the install first
@@ -76,8 +76,8 @@ is refused with "no model is downloaded". Readiness requires `/health` to
 answer `{"status":"ok"}`, which Colibri sends only once the model has loaded,
 so the ready budget is 600 seconds.
 
-Models are Hugging Face repositories tagged `colibri`, plus the eleven text
-models of Colibri v2.1.0's own `coli setup` list, which the manifest's
+Models are Hugging Face repositories tagged `colibri`, plus the twelve text
+models of Colibri v2.2.0's own `coli setup` list, which the manifest's
 `catalog` names by repository. Several of those are vendors' original
 checkpoints that carry no tag, among them DeepSeek V4 Flash, MiMo-V2.6 and
 Kimi K3. Models are stored as `~/colibri-models/<owner>/<repository>`. Models
@@ -94,7 +94,7 @@ that Colibri's own `coli setup` placed one level down, such as
   rules: Qwen3.8-Flash-Next is pinned to a commit, MiMo skips the files its
   engine never loads, and Kimi K3 runs Colibri's `tools/k3_tokenizer.py` to
   write the `tokenizer.json` its engine reads, which needs Colibri installed.
-- Only models Colibri v2.1.0 can run are offered or downloaded: the manifest's
+- Only models Colibri v2.2.0 can run are offered or downloaded: the manifest's
   `model_types` lists the `config.json` `model_type` values of its chat
   engines, and a tagged repository naming another (Hy3, Laguna, MiniMax,
   Nemotron) is neither listed nor pulled. Containers built for ports of

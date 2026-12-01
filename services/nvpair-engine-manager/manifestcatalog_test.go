@@ -294,14 +294,23 @@ func TestBundledColibriRunsItsOwnCatalog(t *testing.T) {
 		"mastouri/GLM-5.2-colibri-int4-g64-with-int8-mtp": "glm_moe_dsa",
 		"nbeerbower/Inkling-colibri-int4":                 "inkling_mm_model",
 		"moonshotai/Kimi-K3":                              "kimi_k3",
+		"moonshotai/Kimi-K3.1-Pro":                        "kimi_k31",
 	} {
 		if !m.servesModelType(modelType) {
 			t.Errorf("%s is a %s model, which the list does not run", repo, modelType)
 		}
 	}
+	// The Inkling-2 engines need no catalog entry (the setup downloads unsloth's
+	// GGUFs, which the list does not pin), but their model_type values are still
+	// ones the engine runs.
+	for _, modelType := range []string{"inkling2", "inkling2_text", "inkling2_loop", "inkling2_loop_text"} {
+		if !m.servesModelType(modelType) {
+			t.Errorf("model_type %q of the Inkling-2 engines is not in the list", modelType)
+		}
+	}
 	for _, modelType := range []string{"hy_v3", "laguna", "minimax_m2", "nemotron_h", "qwenimage21pipeline", "laya_modernbert", ""} {
 		if m.servesModelType(modelType) {
-			t.Errorf("model_type %q is listed, but Colibri v2.1.0 has no chat engine for it", modelType)
+			t.Errorf("model_type %q is listed, but Colibri v2.2.0 has no chat engine for it", modelType)
 		}
 	}
 	if !m.servesModelType(" Qwen3_MoE ") {
