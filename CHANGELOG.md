@@ -11,6 +11,11 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.10 — Show and apply updates for llama.cpp, LM Studio, and vLLM (#237)
+
+- Engine settings shows applicable updates for llama.cpp, LM Studio, and vLLM.
+- Apply eligible managed updates in PAIR or open the vendor’s instructions for an external installation.
+
 ## 1.1.9 — Check for Ollama updates on the local node (#236)
 
 - The desktop shows installed and available Ollama versions and notifies you once per release in each app session.
