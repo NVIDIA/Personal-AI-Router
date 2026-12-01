@@ -4,6 +4,7 @@
 import { createStructuredLogger } from '@/shared/utils/log'
 import getErrorString from '@/shared/utils/get-error-string'
 import type { EngineType } from '@/shared/types/engines'
+import { EngineTypes } from '@/shared/constants/engines'
 import type { JsonValue } from './json-rpc-subprocess'
 import { getModularBridgeState } from './modular-state'
 
@@ -45,8 +46,9 @@ export function watchEngineUpdates(check: (engine: EngineType) => Promise<JsonVa
         }
     }
 
-    async function refresh(engine: EngineType = 'ollama'): Promise<void> {
-        if (engine === 'ollama') await checkEngine(engine)
+    async function refresh(engine?: EngineType): Promise<void> {
+        if (engine) await checkEngine(engine)
+        else await Promise.all(EngineTypes.map(checkEngine))
     }
 
     const timer = setInterval(() => void refresh(), CHECK_INTERVAL_MS)

@@ -1,6 +1,6 @@
 ---
 title: Managing Engines in NVIDIA PAIR
-description: Install, start, stop, and remove engines on a PAIR node, and check the local Ollama installation for updates.
+description: Install, start, stop, update, and remove Ollama, LM Studio, llama.cpp, and vLLM on a PAIR node.
 ---
 
 {/*
@@ -190,18 +190,19 @@ first.
 
 ## Updating and Uninstalling an Engine
 
-The desktop checks the local Ollama installation at startup, every six hours,
-and when Ollama starts or stops. If the release service is unreachable, Ollama
-continues normally and PAIR keeps any previously reported offer. When PAIR
-finds a newer stable release, **Overview** shows a message once per release in
-that desktop session. Select **Open engine settings** to see the installed and
+PAIR checks for updates at startup and every six hours. It also checks an
+individual engine in the background when it starts or stops. If the release
+service is unreachable, the engine continues normally and PAIR keeps any
+previously reported offer for that installation. When PAIR identifies a newer
+release, **Overview** shows a message once per engine and release in that
+desktop session. Select **Open engine settings** to see the installed and
 available versions.
 
-- **Update** lets PAIR update the copy it installed in its standard folder when
-  the official package is available for this platform. PAIR keeps downloaded
-  models and settings and restores the previous running or stopped state.
-- **Get update** opens Ollama's download page for a user-installed copy or an
-  installation whose ownership PAIR cannot confirm.
+- **Update** lets PAIR update the copy it installed and controls. PAIR keeps
+  downloaded models and engine settings and restores the previous running or
+  stopped state.
+- **Get update** opens the vendor's release page or instructions for a
+  user-installed copy or an installation whose ownership PAIR cannot confirm.
 
 When PAIR replaces a managed engine from an archive, it keeps the previous
 installation until the replacement passes its readiness check. If the engine
@@ -213,8 +214,17 @@ PAIR keeps both copies until the port is free.
 If GitHub rate-limits a release lookup, wait until the time in the error
 message, then select **Retry** in the desktop app.
 
-Use the vendor's installer to update an existing LM Studio installation.
-PAIR installs the llama.cpp and vLLM builds pinned for the platform.
+| Engine | Release PAIR checks |
+| --- | --- |
+| Ollama | The latest stable Ollama release. PAIR updates a managed copy in its standard install folder when the official package is available for this platform. |
+| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation when it controls the daemon or the daemon is stopped. |
+| llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
+| vLLM | For a managed install, the version pinned by PAIR for Linux or the matching vLLM and vLLM-Metal versions for Apple Silicon. For an external install, the upstream release for that platform. |
+
+An update notice requires an identifiable installed version. For a portable
+LM Studio AppImage, open LM Studio if its version is only available while it
+is running. On Apple Silicon, a vLLM check also needs the installed
+vLLM-Metal package version.
 
 **Uninstall** removes the NVPAIR-installed copy of an engine, and applies only to
 an engine PAIR installed. Use it when you no longer want PAIR to own that engine
