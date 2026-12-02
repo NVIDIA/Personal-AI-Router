@@ -58,6 +58,9 @@ const engine: BackendInfo = {
     proxyPort: null,
     models: [],
     modelsKnown: true,
+    // No row is deleted in these cases, and false is the safe answer: it says the
+    // engine never reported what it holds, not that it holds nothing.
+    residencyKnown: false,
     updateAvailable: update
 }
 

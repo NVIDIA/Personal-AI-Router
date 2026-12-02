@@ -141,10 +141,14 @@ describe('remote engine update command', () => {
         })
 
         expect(mocks.supervisor.installOrUpdateEngineRemote).not.toHaveBeenCalled()
+        // The refusal has to name the peer it was aimed at. reportError stamps this
+        // machine's id when given no context, which would attach a peer's failure to
+        // the wrong card.
         expect(mocks.supervisor.reportError).toHaveBeenCalledWith(
             'Updating requires a connected, paired node with this engine installed.',
             'warning',
-            'engine-cmd:remote:update'
+            'engine-cmd:remote:update',
+            { nodeId: 'peer', engineType: 'lm-studio' }
         )
     })
 })
