@@ -4,14 +4,11 @@
 package ui
 
 import (
-	"encoding/json"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"nvpair-shared/engines"
 	"nvpair-tui/rpc"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -24,77 +21,18 @@ type engineUpdateOffer struct {
 	DownloadURL    string `json:"downloadUrl"`
 }
 
-// A new screen or installation gets a new state. An outstanding check or
-// apply reply carries that pointer so it can only change the original row.
+// The engine manager decides when to ask the vendor and reports the result in
+// each engine's status. This screen only remembers an apply it started. A new
+// screen or installation gets a new state, and an outstanding apply reply
+// carries that pointer so it can only change the original row.
 type engineUpdateState struct {
-	offer                            *engineUpdateOffer
-	running, starting, awaitingModel bool
-	checking, checkAgain             bool
-	apply                            *engineUpdateOperation
+	apply *engineUpdateOperation
 }
 
 // The terminal progress frame and the RPC reply can arrive in either order.
 type engineUpdateOperation struct {
 	terminal string
 	detached bool
-}
-
-// The node's inventory can arrive every five seconds. Ask the vendor when
-// installation or lifecycle state changes and on the six-hour refresh.
-func (d *nodeDetail) syncEngineUpdates(periodic bool) tea.Cmd {
-	if d.enginesStale || !d.enginesQueryable() || strings.TrimSpace(os.Getenv(disableUpdateCheckEnv)) != "" {
-		return nil
-	}
-	for id := range d.engineUpdates {
-		if !slices.ContainsFunc(d.engines, func(e engineStatus) bool { return e.Engine == id && e.Installed }) {
-			delete(d.engineUpdates, id)
-		}
-	}
-	var cmds []tea.Cmd
-	for _, e := range d.engines {
-		if _, supported := engines.ByName(e.Engine); !supported || !e.Installed {
-			continue
-		}
-		entry := d.engineUpdates[e.Engine]
-		changed := entry == nil || entry.running != e.Running || entry.starting != e.Starting || entry.awaitingModel != e.AwaitingModel
-		if entry == nil {
-			entry = &engineUpdateState{}
-			d.engineUpdates[e.Engine] = entry
-		}
-		entry.running, entry.starting, entry.awaitingModel = e.Running, e.Starting, e.AwaitingModel
-		if !e.Starting && (changed || periodic) {
-			cmds = append(cmds, d.checkEngineUpdate(e.Engine, entry))
-		}
-	}
-	return tea.Batch(cmds...)
-}
-
-type engineUpdateCheckedMsg struct {
-	engine string
-	entry  *engineUpdateState
-	offer  *engineUpdateOffer
-	ok     bool
-}
-
-func (d *nodeDetail) checkEngineUpdate(engine string, entry *engineUpdateState) tea.Cmd {
-	if entry.apply != nil || !d.enginesQueryable() || d.enginesStale {
-		return nil
-	}
-	if entry.checking {
-		entry.checkAgain = true
-		return nil
-	}
-	entry.checking = true
-	return d.own(callEngine(d.client, d.nodeArg(), engine, "engine:check-updates", callTimeout, func(reply *rpc.Message, err error) tea.Msg {
-		msg := engineUpdateCheckedMsg{engine: engine, entry: entry}
-		var result struct {
-			Offer json.RawMessage `json:"updateAvailable"`
-		}
-		if err == nil && json.Unmarshal(reply.Result, &result) == nil && json.Unmarshal(result.Offer, &msg.offer) == nil {
-			msg.ok = msg.offer == nil || msg.offer.valid()
-		}
-		return msg
-	}))
 }
 
 func (offer *engineUpdateOffer) valid() bool {
@@ -115,30 +53,40 @@ func (offer *engineUpdateOffer) valid() bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
 }
 
-func (d *nodeDetail) receiveEngineUpdateCheck(msg engineUpdateCheckedMsg) tea.Cmd {
-	entry := msg.entry
-	if d.engineUpdates[msg.engine] != entry {
+func (d *nodeDetail) engineUpdateOffer(engine string) *engineUpdateOffer {
+	if entry := d.engineUpdates[engine]; entry != nil && entry.apply != nil {
 		return nil
 	}
-	entry.checking = false
-	if entry.checkAgain {
-		entry.checkAgain = false
-		return d.checkEngineUpdate(msg.engine, entry)
+	if d.enginesStale || !d.enginesQueryable() {
+		return nil
 	}
-	// A failed or unavailable check leaves the last confirmed offer on screen.
-	if msg.ok && entry.apply == nil {
-		entry.offer = msg.offer
-		d.refreshEngines()
+	for _, e := range d.engines {
+		if e.Engine == engine && e.Installed && e.Update != nil && e.Update.valid() {
+			return e.Update
+		}
 	}
 	return nil
 }
 
-func (d *nodeDetail) engineUpdateOffer(engine string) *engineUpdateOffer {
-	entry := d.engineUpdates[engine]
-	if entry == nil || entry.apply != nil || d.enginesStale || !d.enginesQueryable() {
-		return nil
+// An engine that is gone from the inventory takes its pending apply with it, so
+// a replacement installation starts clean. The entry-pointer guard still stops
+// a late result for the old installation from touching the new one.
+func (d *nodeDetail) dropRemovedEngineUpdates() {
+	for id := range d.engineUpdates {
+		if !slices.ContainsFunc(d.engines, func(e engineStatus) bool { return e.Engine == id && e.Installed }) {
+			delete(d.engineUpdates, id)
+		}
 	}
-	return entry.offer
+}
+
+// The applied release is no longer an offer. The engine manager's next status
+// confirms it; until then the screen must not offer the same update again.
+func (d *nodeDetail) dropEngineOffer(engine string) {
+	for i := range d.engines {
+		if d.engines[i].Engine == engine {
+			d.engines[i].Update = nil
+		}
+	}
 }
 
 type engineUpdateAppliedMsg struct {
@@ -155,6 +103,10 @@ func (d *nodeDetail) applyEngineUpdate(e *engineStatus) tea.Cmd {
 		return nil
 	}
 	entry := d.engineUpdates[e.Engine]
+	if entry == nil {
+		entry = &engineUpdateState{}
+		d.engineUpdates[e.Engine] = entry
+	}
 	entry.apply = &engineUpdateOperation{}
 	d.refreshEngines()
 	d.status.busy("updating %s on %s...", e.label(), d.node.name)
@@ -183,21 +135,21 @@ func (d *nodeDetail) finishEngineUpdate(msg engineUpdateAppliedMsg) tea.Cmd {
 	case msg.detached:
 		// The terminal frame already reported the outcome.
 		if entry.apply.terminal == "done" {
-			entry.offer = nil
+			d.dropEngineOffer(msg.engine)
 		}
 	case msg.err != nil:
 		if !d.promptArmed() {
 			d.status.error("update %s on %s failed: %s", d.engineLabel(msg.engine), d.node.name, msg.err)
 		}
 	default:
-		entry.offer = nil
+		d.dropEngineOffer(msg.engine)
 		if !d.promptArmed() {
 			d.status.ok("updated %s on %s", d.engineLabel(msg.engine), d.node.name)
 		}
 	}
 	entry.apply = nil
 	d.refreshEngines()
-	return d.checkEngineUpdate(msg.engine, entry)
+	return nil
 }
 
 func (d *nodeDetail) showEngineUpdateProgress(engine, stage string, percent *int, failure string) tea.Cmd {
@@ -211,21 +163,13 @@ func (d *nodeDetail) showEngineUpdateProgress(engine, stage string, percent *int
 			d.status.busy("update %s on %s: %s%s", d.engineLabel(engine), d.node.name, stage, progressPercent(percent))
 		}
 	}
-	// Another console may have started this update. Our own update reply
-	// schedules the check even if its last progress frame never reaches us.
 	entry := d.engineUpdates[engine]
-	if entry == nil || (stage != "done" && stage != "failed") {
+	if entry == nil || entry.apply == nil || (stage != "done" && stage != "failed") {
 		return nil
 	}
-	if entry.apply != nil {
-		entry.apply.terminal = stage
-		if entry.apply.detached {
-			return d.finishEngineUpdate(engineUpdateAppliedMsg{engineOpMsg{engine: engine, detached: true}, entry})
-		}
-	} else if stage == "done" && entry.offer != nil {
-		entry.offer = nil
-		d.refreshEngines()
-		return d.checkEngineUpdate(engine, entry)
+	entry.apply.terminal = stage
+	if entry.apply.detached {
+		return d.finishEngineUpdate(engineUpdateAppliedMsg{engineOpMsg{engine: engine, detached: true}, entry})
 	}
 	return nil
 }

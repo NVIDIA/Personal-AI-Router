@@ -32,6 +32,9 @@ type engineStatus struct {
 	AwaitingModel bool `json:"awaiting_model"`
 	Healthy       bool `json:"healthy"`
 	Port          int  `json:"port"`
+	// Update is the newer release the engine manager last found. Clients render
+	// it and never schedule the check.
+	Update *engineUpdateOffer `json:"update"`
 }
 
 func (e engineStatus) label() string {
