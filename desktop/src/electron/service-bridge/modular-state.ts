@@ -1202,6 +1202,9 @@ class ModularBridgeState {
             this.clearEngineUpdate(nodeId, engineType)
             return
         }
+        // A status that was in flight when its peer left the cluster must not
+        // bring the peer's offer back.
+        if (nodeId !== this.selfId && !this.clusterPeerIds.has(nodeId)) return
         const info = objectValue(value)
         if (!info) return
         const currentVersion = stringValue(info.currentVersion)

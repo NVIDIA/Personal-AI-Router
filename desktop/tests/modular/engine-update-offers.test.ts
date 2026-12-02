@@ -94,6 +94,22 @@ describe('engine update offers reported by an engine manager', () => {
         expect(state.getEngineInitialState().updateAvailable).toEqual([])
     })
 
+    it('ignores an offer from a status that arrives after its peer left the cluster', () => {
+        state.setClusterPeerIds(new Set(['peer']))
+        state.setClusterPeerIds(new Set())
+
+        state.applyRemoteEngineFacts('peer', {
+            engines: [{ engine: 'ollama', installed: true, update: available }]
+        })
+        state.applyRemoteEngineStatusResult('peer', 'ollama', {
+            engine: 'ollama',
+            installed: true,
+            update: available
+        })
+
+        expect(state.getEngineInitialState().updateAvailable).toEqual([])
+    })
+
     it('requires a valid vendor download link for external installations', () => {
         const external = { ...available, installType: 'external' }
         state.applyEngineManagerStatus({ engine: 'ollama', installed: true, update: external })
