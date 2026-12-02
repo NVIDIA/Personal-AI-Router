@@ -399,7 +399,8 @@ const config: Configuration = {
         // what makes it `NVIDIA PAIR.app`; see packagingProductName.
         executableName: APP_DISPLAY_NAME,
         extendInfo: {
-            CFBundleDisplayName: APP_DISPLAY_NAME
+            CFBundleDisplayName: APP_DISPLAY_NAME,
+            LSUIElement: true
         },
         icon: './resources/icons/logo.icns',
         // SMAppService (the privileged firewall helper) requires macOS 13+.
