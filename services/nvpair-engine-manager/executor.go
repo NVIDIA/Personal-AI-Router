@@ -68,6 +68,10 @@ type engineState struct {
 	// updateDue is when the watcher next asks the vendor; zero means unscheduled.
 	update    *EngineUpdateInfo
 	updateDue time.Time
+	// installGen changes whenever an install, uninstall or update replaces the
+	// release an offer was measured against, so a check that started before the
+	// change cannot publish its result afterwards.
+	installGen uint64
 	// modelsDir is the resolved {models_dir}: the engine's model store, which no
 	// removal this service performs may delete. Empty when the manifest declares
 	// none, in which case uninstall has nothing to preserve.

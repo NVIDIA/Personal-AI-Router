@@ -4,6 +4,8 @@
 package main
 
 import (
+	"errors"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -126,4 +128,63 @@ func TestUpdateWatcher_DoesNothingWhenDisabledByEnvironment(t *testing.T) {
 	status, err := e.Status("ollama")
 	require.NoError(t, err)
 	assert.Nil(t, status.Update)
+}
+
+func cachedOffer(t *testing.T, e *Executor, engine string) (*EngineUpdateInfo, time.Time) {
+	t.Helper()
+	st, err := e.state(engine)
+	require.NoError(t, err)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.update, st.updateDue
+}
+
+func TestUninstall_DropsTheCachedOfferSoAReinstallIsNotAdvertisedTheOldRelease(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	_, err := e.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+	offer, _ := cachedOffer(t, e, "ollama")
+	require.NotNil(t, offer)
+
+	require.NoError(t, e.Uninstall(t.Context(), "ollama"))
+
+	offer, due := cachedOffer(t, e, "ollama")
+	assert.Nil(t, offer, "a reinstall before the next sweep must not inherit the old offer")
+	assert.True(t, due.IsZero(), "the replacement is checked afresh")
+}
+
+func TestRecordUpdate_DropsAResultMeasuredAgainstAReplacedInstallation(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	st, err := e.state("ollama")
+	require.NoError(t, err)
+	st.mu.Lock()
+	startedAt := st.installGen
+	st.mu.Unlock()
+
+	retireUpdateOffer(st)
+	e.recordUpdate("ollama", st, startedAt, &EngineUpdateInfo{LatestVersion: "1.1.0"})
+
+	offer, _ := cachedOffer(t, e, "ollama")
+	assert.Nil(t, offer, "a check that began before the replacement must not publish afterwards")
+}
+
+func TestUpdateWatcher_KeepsTheOfferWhenALaterCheckFails(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+	offer, _ := cachedOffer(t, e, "ollama")
+	require.NotNil(t, offer)
+
+	e.mu.Lock()
+	clear(e.githubReleases) // the release cache would otherwise answer without a request
+	e.mu.Unlock()
+	e.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("offline")
+	})
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+
+	kept, due := cachedOffer(t, e, "ollama")
+	assert.Equal(t, offer, kept, "a transient failure keeps the last confirmed offer")
+	assert.Less(t, time.Until(due), time.Hour, "a failed check is retried soon")
 }

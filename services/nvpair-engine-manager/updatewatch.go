@@ -79,6 +79,9 @@ func (e *Executor) sweepUpdates(ctx context.Context) {
 			continue
 		}
 		next := updateCheckInterval
+		st.mu.Lock()
+		gen := st.installGen
+		st.mu.Unlock()
 		if _, err := e.CheckEngineUpdate(ctx, engine); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -87,7 +90,9 @@ func (e *Executor) sweepUpdates(ctx context.Context) {
 			next = updateRetryInterval
 		}
 		st.mu.Lock()
-		st.updateDue = time.Now().Add(jitter(next))
+		if st.installGen == gen {
+			st.updateDue = time.Now().Add(jitter(next))
+		}
 		st.mu.Unlock()
 	}
 }
@@ -98,16 +103,27 @@ func jitter(d time.Duration) time.Duration {
 }
 
 // recordUpdate stores an engine's latest offer and tells clients when it differs.
-func (e *Executor) recordUpdate(engine string, info *EngineUpdateInfo) {
-	st, err := e.state(engine)
-	if err != nil {
+// A result measured against an installation that has since been replaced is dropped.
+func (e *Executor) recordUpdate(engine string, st *engineState, gen uint64, info *EngineUpdateInfo) {
+	st.mu.Lock()
+	if st.installGen != gen {
+		st.mu.Unlock()
 		return
 	}
-	st.mu.Lock()
 	changed := !reflect.DeepEqual(st.update, info)
 	st.update = info
 	st.mu.Unlock()
 	if changed {
 		e.emitState(engine)
 	}
+}
+
+// retireUpdateOffer forgets the offer and its schedule when an install,
+// uninstall or update replaces the installation it was measured against. The
+// watcher then checks the replacement afresh.
+func retireUpdateOffer(st *engineState) {
+	st.mu.Lock()
+	st.update, st.updateDue = nil, time.Time{}
+	st.installGen++
+	st.mu.Unlock()
 }
