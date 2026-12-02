@@ -225,9 +225,23 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	}
 	// An engine whose model is a launch argument cannot start without one. vLLM
 	// would serve, and first download, a default model of its own instead.
-	if flag := modelLaunchFlag(st.manifest); flag != "" {
-		tokens, err := parseLaunchText(e.launchStateLocked(engine, st).LaunchText)
-		if model, _ := launchFlagValue(tokens, flag); err == nil && model == "" {
+	if action := launchModelAction(st.manifest); action != nil {
+		var missingModel bool
+		if action.Positional {
+			args := rt.LaunchArgs
+			if args == nil {
+				args = rt.Args
+				if policy := rt.EditableLaunch; policy != nil {
+					args = args[min(len(policy.FixedArgs), len(args)):]
+				}
+			}
+			missingModel = positionalModel(args) == ""
+		} else {
+			tokens, err := parseLaunchText(e.launchStateLocked(engine, st).LaunchText)
+			model, _ := launchFlagValue(tokens, action.Flag)
+			missingModel = err == nil && model == ""
+		}
+		if missingModel {
 			if rt.WaitForModel {
 				st.mu.Lock()
 				st.awaitingModel = true

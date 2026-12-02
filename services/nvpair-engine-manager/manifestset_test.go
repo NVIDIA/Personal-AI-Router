@@ -21,11 +21,9 @@ import (
 // never imports engines, so adding an engine to the table without a manifest
 // (or the reverse) still compiles.
 //
-// The failure that produces is the one the package comment describes — an
-// engine that discovers and advertises but never resolves a model owner —
-// which is invisible until inference is attempted. The existing manifest tests
-// validate content, not the set, so this closes the last gap.
-func TestBundledManifestSet_MatchesEngineTable(t *testing.T) {
+// The engine table registers routed engines. Keep manager-only engines explicit
+// so an accidental missing routing entry still fails this check.
+func TestBundledManifestSet_MatchesRoutedAndManagerOnlyEngines(t *testing.T) {
 	entries, err := fs.ReadDir(bundledManifests, "manifests")
 	require.NoError(t, err)
 
@@ -38,5 +36,5 @@ func TestBundledManifestSet_MatchesEngineTable(t *testing.T) {
 		assert.Contains(t, have, engine.Name, "engine table entry has no bundled manifest")
 		delete(have, engine.Name)
 	}
-	assert.Empty(t, have, "bundled manifests have no entry in nvpair-shared/engines")
+	assert.Equal(t, map[string]bool{"rapidmlx": true}, have, "unexpected manager-only manifests")
 }
