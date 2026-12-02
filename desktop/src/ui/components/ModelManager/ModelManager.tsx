@@ -6,6 +6,7 @@ import { Banner, Button, Flex, Stack, Text } from '@nvidia/foundations-react-cor
 import type { BackendInfo } from '@/ui/types/engine-info'
 import { EngineCapabilities } from '@/ui/constants/engine-capabilities'
 import { formatModelDisplayName } from '@/ui/utils/format-model-display-name'
+import { modelDeploymentLabel } from '@/ui/utils/engine-deployment'
 import { ModelExpiry } from '@/shared/types/engines'
 
 import { ConfirmModal } from '@/ui/components/ConfirmModal'
@@ -40,6 +41,9 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
         )
     )
     const caps = EngineCapabilities[backend.type]
+    const deploymentLabel = backend.deployment
+        ? modelDeploymentLabel(backend.deployment)
+        : undefined
 
     const backendType = backend.type
     const getProgress = useEngineProgressStore(state => state.getProgress)
@@ -172,7 +176,10 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
         [caps?.hasModelSearchOnlyWhenRunning]
     )
     const supportsSearch = useMemo(
-        () => caps !== undefined && (!hasModelSearchOnlyWhenRunning || canManageModels),
+        () =>
+            caps !== undefined &&
+            caps.hasModelDownload &&
+            (!hasModelSearchOnlyWhenRunning || canManageModels),
         [caps, hasModelSearchOnlyWhenRunning, canManageModels]
     )
 
@@ -270,6 +277,7 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
                                     pendingAction={usePendingActionsStore
                                         .getState()
                                         .getModelPending(nodeId, backendType, model.name)}
+                                    deploymentLabel={deploymentLabel}
                                     displayName={displayName}
                                     onAction={handleAction}
                                     onExpiryChange={handleExpiryChange}

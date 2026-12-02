@@ -131,10 +131,11 @@ func (e Engine) ComponentName() string { return e.Name + "-proxy" }
 // The engine ids, for a caller that has to treat one engine differently from
 // another. Each is the Name of its entry below.
 const (
-	NameOllama   = "ollama"
-	NameLMStudio = "lmstudio"
-	NameLlamaCPP = "llamacpp"
-	NameVLLM     = "vllm"
+	NameOllama     = "ollama"
+	NameLMStudio   = "lmstudio"
+	NameLlamaCPP   = "llamacpp"
+	NameVLLM       = "vllm"
+	NameTensorFold = "tensorfold"
 )
 
 // all is the ordered engine set. Ollama is first; see the package comment.
@@ -171,6 +172,19 @@ var all = []Engine{
 		FacadePort:       8000,
 		EnginePortBase:   8001,
 		PortFile:         "vllm-proxy-port.json",
+	},
+	{
+		// TensorFold's own default, 8080, is llama.cpp's facade, so the
+		// facade takes 8090. The engine runs on 8888, where TensorFold's
+		// multi-machine recipes serve: a server one of them started is then
+		// adopted as it stands, since a settings change refuses a port that
+		// is already in use.
+		Name:             NameTensorFold,
+		DisplayName:      "TensorFold",
+		DiscoveryService: noderec.ServiceTensorFold,
+		FacadePort:       8090,
+		EnginePortBase:   8888,
+		PortFile:         "tensorfold-proxy-port.json",
 	},
 }
 

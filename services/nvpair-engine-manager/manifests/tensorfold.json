@@ -1,0 +1,77 @@
+{
+  "$schema": "../manifest.schema.json",
+  "engine": "tensorfold",
+  "display_name": "TensorFold",
+  "manifest_version": 1,
+  "advertised_models": "loaded",
+  "detect": ["{install_dir}/bin/tensorfold-native"],
+  "install": {
+    "mode": "user",
+    "run": [
+      "sh", "-c",
+      "set -eu; tar -xzf \"$1\" -C \"$2\" --strip-components=1; [ -x \"$2/bin/tensorfold-native\" ] || { echo 'The TensorFold archive did not contain bin/tensorfold-native' >&2; exit 1; }",
+      "tensorfold-install", "{download}", "{install_dir}"
+    ]
+  },
+  "models_dir": "~/.cache/huggingface",
+  "uninstall": { "remove": ["{install_dir}"] },
+  "runtime": {
+    "bin": "{install_dir}/bin/tensorfold-native",
+    "editable_launch": {
+      "fixed_args": ["serve"],
+      "controls": [
+        { "flags": ["--host"], "value": "{server.host}" },
+        { "flags": ["--port"], "value": "{server.port}" }
+      ]
+    },
+    "args": ["serve", "--host", "{host}", "--port", "{port}"],
+    "bind": "127.0.0.1",
+    "port": 8888,
+    "ready": {
+      "http": "http://127.0.0.1:{port}/health",
+      "status": 200,
+      "timeout_s": 1800,
+      "json_match": { "field": "status", "value": "ok" }
+    },
+    "stop": { "signal": "term", "grace_s": 15 },
+    "health": {
+      "http": "http://127.0.0.1:{port}/health",
+      "status": 200,
+      "interval_s": 10,
+      "json_match": { "field": "status", "value": "ok" }
+    }
+  },
+  "platforms": {
+    "linux/arm64": {
+      "install": {
+        "fetch": {
+          "url": "https://github.com/ashhart/TensorFold/releases/download/v1.3.7/tensorfold-1.3.7-linux-aarch64.tar.gz",
+          "sha256": "9487e83d63cc5c12cf86994dffa72960ecdb2b3060516ac4926603a141f39ce3"
+        }
+      }
+    },
+    "linux/amd64": {
+      "install": {
+        "fetch": {
+          "url": "https://github.com/ashhart/TensorFold/releases/download/v1.3.7/tensorfold-1.3.7-linux-x86_64.tar.gz",
+          "sha256": "3693872fadf625d9ef4527e48b13dd279448f6292ae97e06dcd8407a853469af"
+        }
+      }
+    },
+    "darwin/arm64": {
+      "install": {
+        "fetch": {
+          "url": "https://github.com/ashhart/TensorFold/releases/download/v1.3.7/tensorfold-1.3.7-macos-arm64.tar.gz",
+          "sha256": "cdf5b840451d3b64303d41c3911170e5a92677f5287cdbcd351fc5670474adb6"
+        }
+      }
+    }
+  },
+  "actions": {
+    "loaded_models": {
+      "description": "List the model this TensorFold server is serving (its --name, then each --alias). TensorFold serves one model per process, chosen by the positional model in its launch arguments; peers and the proxy are told it can answer for these names.",
+      "http": { "method": "GET", "path": "/v1/models" },
+      "result": { "array": "data", "field": "id" }
+    }
+  }
+}

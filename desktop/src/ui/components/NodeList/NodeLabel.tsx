@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Flex, Text } from '@nvidia/foundations-react-core'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode
+} from 'react'
 import { LocalBadge } from '@/ui/components/LocalBadge'
 import { buildNodeLabelSegments } from '@/ui/utils/node-label-segments'
 
@@ -10,12 +18,15 @@ export default function NodeLabel({
     name,
     ipAddress,
     gpuLabels,
-    isLocal
+    isLocal,
+    badges
 }: {
     name: string
     ipAddress: string
     gpuLabels: string[]
     isLocal?: boolean
+    /** Further pills shown after the node name, beside the Local badge. */
+    badges?: ReactNode
 }) {
     const segmentRefs = useRef<(HTMLDivElement | null)[]>([])
     const containerRef = useRef<HTMLDivElement | null>(null)
@@ -93,6 +104,7 @@ export default function NodeLabel({
                             {segment.text}
                         </Text>
                         {isPrimary && isLocal && <LocalBadge />}
+                        {isPrimary && badges}
                         {separatorAfter[index] && (
                             <Text
                                 kind="body/regular/lg"

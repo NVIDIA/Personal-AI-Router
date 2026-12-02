@@ -18,6 +18,8 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasPreferredNode: false,
         hasCrashAlert: false,
         hasModelSearchOnlyWhenRunning: true,
+        hasModelDownload: true,
+        hasLoadModel: true,
         hasDeleteModel: true,
         engineHub: { label: 'Ollama', url: 'https://ollama.com/library' }
     },
@@ -35,6 +37,8 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasPreferredNode: false,
         hasCrashAlert: false,
         hasModelSearchOnlyWhenRunning: true,
+        hasModelDownload: true,
+        hasLoadModel: true,
         hasDeleteModel: true,
         // LM Studio answers /v1/models from an index it builds at startup and
         // exposes no rescan, so nvpair-engine-manager's delete_model restarts the
@@ -52,6 +56,8 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasPreferredNode: false,
         hasCrashAlert: false,
         hasModelSearchOnlyWhenRunning: true,
+        hasModelDownload: true,
+        hasLoadModel: true,
         // The router removes cached models in-process via DELETE /models.
         hasDeleteModel: true,
         engineHub: {
@@ -75,6 +81,8 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasCrashAlert: false,
         // Enabled vLLM can browse its disk cache before a serving model is selected.
         hasModelSearchOnlyWhenRunning: false,
+        hasModelDownload: true,
+        hasLoadModel: true,
         // delete_model removes a model from the shared Hugging Face cache. The
         // loaded model is refused, so Delete is disabled on it until Eject.
         // Deleting the model an ejected or stopped vLLM is set to serve leaves it
@@ -87,5 +95,25 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
             label: 'vLLM',
             url: 'https://huggingface.co/models?pipeline_tag=text-generation&library=safetensors&sort=trending'
         }
+    },
+    tensorfold: {
+        hasExpiry: false,
+        // TensorFold serves the model named in its launch arguments, one per
+        // process. PAIR has no load, eject, download or delete action for it:
+        // the model is chosen in Engine Settings and managed with TensorFold's
+        // own CLI, so the model manager only lists what the server serves.
+        hasEject: false,
+        // The release archives cover Linux (NVIDIA) and Apple Silicon macOS.
+        // Windows has no prebuilt release.
+        hasInstall: ['linux', 'darwin'],
+        hasEnginePort: true,
+        hasInstallPath: false,
+        hasProxyWebUI: false,
+        hasPreferredNode: false,
+        hasCrashAlert: false,
+        hasModelSearchOnlyWhenRunning: true,
+        hasModelDownload: false,
+        hasLoadModel: false,
+        hasDeleteModel: false
     }
 }

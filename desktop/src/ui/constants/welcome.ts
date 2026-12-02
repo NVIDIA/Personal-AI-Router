@@ -15,7 +15,10 @@ export const WELCOME_ENGINE_DEFAULT_SELECTED: Record<EngineType, boolean> = {
     ollama: true,
     'lm-studio': true,
     'llama-cpp': true,
-    vllm: true
+    vllm: true,
+    // TensorFold serves only the model its launch arguments name, so a fresh
+    // install has nothing to serve until one is set. Leave it for the user to pick.
+    tensorfold: false
 }
 
 export function getWelcomeEngineCandidates(os: PlatformDisplayName): EngineType[] {

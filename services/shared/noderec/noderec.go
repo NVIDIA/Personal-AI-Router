@@ -100,6 +100,11 @@ const (
 	ServiceErrors   ServiceKey = "er"
 	ServiceWorkload ServiceKey = "wl"
 	ServiceCluster  ServiceKey = "cl"
+
+	// ServiceTensorFold is the TensorFold facade. A peer that predates it
+	// has no TensorFold facade to subscribe with, so it never uses the key.
+	ServiceTensorFold ServiceKey = "tf"
+
 	// ServiceEngineManager is nvpair-engine-manager's LAN HTTP endpoint (the model
 	// list, and future remote engine operations). Its /v1/models is how a peer's
 	// discovery daemon learns a node's models now that the list is off the
@@ -115,7 +120,7 @@ const (
 // serviceKeyOrder is the deterministic emit order for service ports in TXT.
 var serviceKeyOrder = []ServiceKey{
 	ServiceNodeInfo, ServiceOllama, ServiceLMStudio, ServiceLlamaCPP, ServiceVLLM,
-	ServiceErrors, ServiceWorkload, ServiceCluster, ServiceEngineManager,
+	ServiceTensorFold, ServiceErrors, ServiceWorkload, ServiceCluster, ServiceEngineManager,
 	ServiceEngineControl,
 }
 

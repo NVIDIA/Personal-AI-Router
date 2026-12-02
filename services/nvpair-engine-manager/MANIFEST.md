@@ -124,6 +124,7 @@ and recovery. Editing `args`/`start` directly remains trusted manifest authoring
 | `manifest_version` | int | yes | Must be `1`. A higher value is rejected (asks for behavior this binary lacks). Unknown optional fields within a supported version are ignored, so the schema can grow additively. |
 | `platforms` | object | yes | Map of `"<goos>/<goarch>"` → platform block (e.g. `"windows/amd64"`, `"darwin/arm64"`, `"linux/amd64"`). At least one entry. The runner selects the block matching the host. |
 | `actions` | object | no | Map of action name → action (see below). |
+| `deployment` | object | no | Display-only group for an engine endpoint that spans several machines, such as a TensorFold or vLLM server split across two GB10s by tensor parallelism: `{"name": "Spark Cluster", "nodes": ["Spark", "Spark2"]}`. `name` is 1–64 characters; `nodes` names 2–16 distinct machines (1–64 characters each), the serving node included. It is reported as `deployment` on every `engine:status` and `engine:get-installed` entry, so a paired peer shows the group too. Nothing routes, schedules or manages workers by it. Normally written into the per-user override beside the saved settings. |
 | `install_dir` / `detect` / `install` / `uninstall` / `models_dir` / `runtime` | — | no | Optional **shared defaults** inherited by every platform (see below). |
 
 **Shared defaults & per-platform overrides.** The platform-level fields `install_dir`, `detect`, `install`, `uninstall`, `models_dir`, and `runtime` may also be given once at the top level as shared defaults; each `platforms` entry is then merged onto them. Nested objects (e.g. `runtime`, `runtime.env`) merge key-by-key with the platform value winning, while arrays and scalars are replaced wholesale. So a runtime that's identical across platforms except `cli` is declared once at the top level, and each platform sets only `"runtime": { "cli": "…" }`. Omitting a key inherits the default; setting it (even to a zero value like `"port": 0`) overrides it. A manifest that fully specifies each platform with no top-level defaults behaves exactly as before.
@@ -375,7 +376,8 @@ two parts:
   are on disk but not being served. It is read whenever the engine is installed,
   running or not, so its `list_models` must not need a running server (vLLM's
   `hf_cache` list reads the cache). An empty list means the inventory was read
-  and is empty; a missing key means it was not read.
+  and is empty; a missing key means it was not read. An engine with no
+  `list_models`, such as the bundled TensorFold, has no key here.
 
 Its `loaded_models` `result` may also set **`inventory_field`**, the element field
 that names each loaded model the way `list_models` does. vLLM's `/v1/models`
@@ -663,6 +665,7 @@ GPU selection, and auth.
 | **llama.cpp** | strong (env+flags) — **reference design** | `llama-server --host 127.0.0.1 --port {port}` (foreground) | flags + `LLAMA_ARG_*` (host/port, ctx-size, n-parallel, cont-batching, flash-attn, device, n-gpu-layers, tensor-split, main-gpu, api-key, models-dir/max) | HTTP `/v1/models`, `/models` download/delete, `/models/load`, `/models/unload`, `/health`, `/slots` |
 | **LM Studio** | command / daemon | `lms daemon up` → `lms server start --port {port}` | small env (`LMS_SERVER_HOST`, `LM_API_TOKEN`); most config is flags/API/settings (`lms load --context-length/--gpu/--ttl`) | HTTP `/api/v1/models[/download\|load\|unload]`; CLI `lms ls/get/load/unload/ps` |
 | **vLLM** | flags-first — **Linux/WSL and Apple Silicon macOS** | `vllm serve <model> --host 127.0.0.1 --port {port}` | flags (host/port/api-key); `HF_HOME` for cache. `VLLM_PORT`/`VLLM_HOST_IP` are **not** the API bind | OpenAI `/v1/models`; one model per process (unload = restart) |
+| **TensorFold** | flags-first — **Linux and Apple Silicon macOS** (no Windows build) | `tensorfold-native serve <model> --host 127.0.0.1 --port {port}` | flags (host/port, `--name` for the served name); models in the Hugging Face cache | HTTP `/health` (`"status":"ok"`), OpenAI `/v1/models`; CLI `tensorfold-native pull/rm`; one model per process |
 | **Jan** | hybrid (on llama.cpp router) | `jan serve <model> --port {port}` (CLI) | forwards `LLAMA_ARG_*`; perf settings are router-preset-driven | `jan serve` auto-downloads HF repos |
 | **GPT4All** | weak (GUI app) | none (Local API Server toggled in the GUI, `:4891`) | desktop settings / Python SDK — not env | OpenAI `/v1` once enabled in-app |
 
@@ -671,6 +674,7 @@ Caveats worth encoding when authoring these:
 - **llama.cpp** ships prebuilt archives with **published SHA-256s**, so it's an ideal checksum-pinned `fetch`+`run` target (no placeholder SHA needed).
 - **LM Studio** model dir is settings-controlled (no documented relocation env); surface its config as flags/API, not env.
 - **vLLM**: native Windows is unsupported (WSL only), and macOS is Apple Silicon only through the vLLM-Metal plugin (`darwin/arm64`); the bind is a flag, not env. The bundled `vllm.json` is the reference: it passes the model as `--model`, since manifest `runtime.args` have no `{model}` token, and installs through a sha256-pinned `uv` bootstrap with a detect-first path.
+- **TensorFold**: the bundled `tensorfold.json` installs SHA-256-pinned release archives for `linux/arm64`, `linux/amd64` and `darwin/arm64` only. The model is a positional argument after `serve`, left to the launch arguments rather than templated, and the manifest declares only `loaded_models` with `advertised_models: "loaded"`, so PAIR neither downloads nor switches its models. Its readiness probe uses `json_match` on `status` so that only a TensorFold server is adopted on its port. It defaults to port `8888` behind an `8090` facade, because TensorFold's own `8080` is llama.cpp's facade.
 - **GPT4All**: no first-class headless CLI today — out of scope for a config-only manager unless targeting its Python SDK.
 
 ### Waiting for explicit model selection

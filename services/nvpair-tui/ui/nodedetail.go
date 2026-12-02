@@ -1983,7 +1983,7 @@ func (d *nodeDetail) refreshEngines() {
 		if d.engineUpdateOffer(e.Engine) != nil {
 			installed = "update"
 		}
-		row := table.Row{e.label(), installed, running, yesNo(e.Healthy), port}
+		row := table.Row{e.tableLabel(), installed, running, yesNo(e.Healthy), port}
 		if d.proxy != nil {
 			row = append(row, d.proxyPortCell(e.Engine))
 		}

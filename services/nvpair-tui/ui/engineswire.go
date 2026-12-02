@@ -32,6 +32,15 @@ type engineStatus struct {
 	AwaitingModel bool `json:"awaiting_model"`
 	Healthy       bool `json:"healthy"`
 	Port          int  `json:"port"`
+	// Deployment names the machines this engine's endpoint spans, when its
+	// manifest declares a group. It is a label only.
+	Deployment *engineDeployment `json:"deployment,omitempty"`
+}
+
+// engineDeployment mirrors nvpair-engine-manager's Deployment.
+type engineDeployment struct {
+	Name  string   `json:"name"`
+	Nodes []string `json:"nodes"`
 }
 
 func (e engineStatus) label() string {
@@ -39,6 +48,15 @@ func (e engineStatus) label() string {
 		return e.DisplayName
 	}
 	return e.Engine
+}
+
+// tableLabel is the engine's name in the engines table, followed by the group
+// its endpoint spans, so a server split across machines reads as one.
+func (e engineStatus) tableLabel() string {
+	if e.Deployment == nil || e.Deployment.Name == "" {
+		return e.label()
+	}
+	return fmt.Sprintf("%s · %s (%d nodes)", e.label(), e.Deployment.Name, len(e.Deployment.Nodes))
 }
 
 // modelsResult mirrors nvpair-engine-manager's ModelsResult, the engine:models
@@ -156,6 +174,16 @@ var modelWires = map[string]modelWire{
 		"delete": modelOnly("delete_model"),
 		"pull":   modelOnly("pull_model"),
 	},
+	// TensorFold's manifest declares none of these yet: its model is a launch
+	// argument and its downloads go through its own CLI. The spelling is the
+	// engine manager's default, so a request reaches it and is refused there by
+	// name rather than being sent another engine's vocabulary.
+	engines.NameTensorFold: {
+		"load":   modelOnly("load_model"),
+		"unload": modelOnly("unload_model"),
+		"delete": modelOnly("delete_model"),
+		"pull":   modelOnly("pull_model"),
+	},
 }
 
 // pullsWhileStopped are the engines whose download does not go through their
@@ -169,10 +197,11 @@ var pullsWhileStopped = map[string]bool{
 // engines spell them very differently: an Ollama tag, a Hugging Face repo, and
 // a repo with its quantization after a colon.
 var downloadExamples = map[string]string{
-	engines.NameOllama:   "llama3.2",
-	engines.NameLMStudio: "lmstudio-community/Qwen3-8B-GGUF",
-	engines.NameLlamaCPP: "ggml-org/gemma-3-1b-it-GGUF:Q4_K_M",
-	engines.NameVLLM:     "Qwen/Qwen3.5-4B",
+	engines.NameOllama:     "llama3.2",
+	engines.NameLMStudio:   "lmstudio-community/Qwen3-8B-GGUF",
+	engines.NameLlamaCPP:   "ggml-org/gemma-3-1b-it-GGUF:Q4_K_M",
+	engines.NameVLLM:       "Qwen/Qwen3.5-4B",
+	engines.NameTensorFold: "TensorFold/Qwen3.6-35B-A3B-MLX-4bit-MTP",
 }
 
 // downloadPrompt is the placeholder for the download-by-name field, with an

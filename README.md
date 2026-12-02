@@ -38,7 +38,7 @@ one, and both report live GPU and memory use throughout.
 | **Architectures** | x64 and arm64 on all three. Windows on ARM is experimental. |
 | **Installers** | Windows `.exe`; Linux `.deb`; macOS `.dmg`. On other Linux distributions, [build from source](docs/building.mdx). |
 | **Mixing nodes** | Windows, Linux, and macOS nodes can all be paired with each other |
-| **Inference engines** | Ollama, LM Studio, llama.cpp, and vLLM (Linux with an NVIDIA GPU, or Apple Silicon macOS) |
+| **Inference engines** | Ollama, LM Studio, llama.cpp, vLLM (Linux with an NVIDIA GPU, or Apple Silicon macOS), and TensorFold (Linux or Apple Silicon macOS) |
 
 **PAIR running on a machine does not mean an engine will.** PAIR itself runs on
 any supported Windows, Linux, or macOS machine. Each engine sets its own requirements
@@ -100,7 +100,7 @@ you want by its full filename instead.
   **Settings → Service** and read the status there.
 
 - **Get an engine running.** On the node's card, open **Engine settings** and
-  select **Install** next to Ollama, LM Studio, llama.cpp, or (on Linux or Apple Silicon macOS) vLLM. PAIR downloads and
+  select **Install** next to Ollama, LM Studio, llama.cpp, or (on Linux or Apple Silicon macOS) vLLM or TensorFold. PAIR downloads and
   sets the engine up for you, so nothing needs to be in place beforehand.
 
   ![The Install engines dialog with Ollama downloading, reporting progress as it installs.](docs/assets/onboarding/engine-lifecycle/01-engine-installing.png)
@@ -113,6 +113,9 @@ you want by its full filename instead.
   as `ggml-org/gemma-3-1b-it-GGUF:Q4_K_M`.
   When installing or turning on vLLM without a saved model, choose a downloaded
   model in the picker or select **Add model**. Canceling the picker turns vLLM off.
+  TensorFold has no **Add model**: name its model in the engine's launch
+  arguments and download it with TensorFold's own CLI, as described in
+  [Managing engines](docs/engine-lifecycle.mdx#tensorfold).
 
   ![A node card with its engine expanded, one model pulling and the Add model button beside the list.](docs/assets/onboarding/getting-started/07-add-model.png)
 

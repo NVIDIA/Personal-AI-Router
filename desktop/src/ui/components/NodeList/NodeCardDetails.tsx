@@ -23,6 +23,7 @@ import NodeChartLegend from './NodeChartLegend'
 import { buildRadialChartMetrics } from '@/ui/utils/build-radial-chart-metrics'
 import { hasInferenceReadyGpu, isGpuInferenceReady } from '@/ui/utils/gpu-inference'
 import NodeEnginesInline from './NodeEnginesInline'
+import NodeDeploymentBadges from './NodeDeploymentBadges'
 import NodeEngineSettings from './NodeEngineSettings'
 
 const MAX_CHART_SIZE = 60
@@ -280,6 +281,7 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
                                 ipAddress={node.ipAddress}
                                 gpuLabels={gpuLabels}
                                 isLocal={isLocal}
+                                badges={<NodeDeploymentBadges nodeId={node.id} />}
                             />
                         </div>
                         <Flex

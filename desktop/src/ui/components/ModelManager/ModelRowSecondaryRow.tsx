@@ -16,6 +16,7 @@ export function ModelRowSecondaryRow({
     model,
     progress,
     busyLabel,
+    deploymentLabel,
     hasExpiry,
     disabled,
     expiryDd,
@@ -25,6 +26,8 @@ export function ModelRowSecondaryRow({
     progress?: EngineProgress
     /** Optimistic "working" label (load/eject/delete in flight) shown with a spinner. */
     busyLabel?: string | null
+    /** The machines the serving engine spans, shown after the size when set. */
+    deploymentLabel?: string
     hasExpiry: boolean
     disabled: boolean
     expiryDd: ModelRowDropdownControl
@@ -71,6 +74,21 @@ export function ModelRowSecondaryRow({
                             {busyLabel}
                         </Text>
                     </Flex>
+                </Flex>
+            ) : deploymentLabel ? (
+                <Flex align="center" gap="2" className="min-w-0 shrink whitespace-nowrap">
+                    {model.size > 0 && (
+                        <Text kind="body/regular/sm" className="shrink-0 text-subtle-color">
+                            {formatBytes(model.size)}
+                        </Text>
+                    )}
+                    <Text
+                        kind="body/regular/sm"
+                        className="min-w-0 truncate text-subtle-color"
+                        title={deploymentLabel}
+                    >
+                        {deploymentLabel}
+                    </Text>
                 </Flex>
             ) : model.size > 0 ? (
                 <Text

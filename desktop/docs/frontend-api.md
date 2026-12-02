@@ -103,6 +103,9 @@ They do not imply a WebSocket connection. Browser clients are not supported.
 - `searchHub(engineType, nodeId)` returns the curated model catalog for a
   node's engine.
 - `onStateChanged`, `onProgress`, and `onProgressRemove` expose backend truth.
+  A status carries `deployment` (`{ name, nodes }`) when the owning node's
+  engine manager reports that the engine's endpoint spans several machines; it
+  is display-only, and absent for a single-machine engine or an older peer.
 - `getSettings(target)` reads the owning node's authoritative settings snapshot
   (server port, proxy port, engine arguments) for one engine.
 - `previewSettings(request)` validates a draft against the owner without
@@ -120,7 +123,7 @@ They do not imply a WebSocket connection. Browser clients are not supported.
 - `onSettingsDisconnected(callback)` reports that a node's settings authority
   became unreachable, so its cached snapshot is stale.
 
-`EngineType` currently includes `ollama`, `lm-studio`, `llama-cpp`, and `vllm`.
+`EngineType` currently includes `ollama`, `lm-studio`, `llama-cpp`, `vllm`, and `tensorfold`.
 vLLM serves one model per process, so `unloadModel` (Eject) stops the engine,
 which frees its GPU memory, and `loadModel` on a stopped engine starts it. Its model
 list is the Hugging Face cache, which stays available while the engine is stopped, `deleteModel` removes a cached model (not the one

@@ -168,9 +168,10 @@ func buildEngineProxyProfiles() []engineProxyProfile {
 		"ollama": {Ownership: adoptedEngine, HealthProbePath: "/"},
 		// LM Studio's command-mode runtime has an official stop command;
 		// llama.cpp's managed process is stopped directly by engine-manager.
-		"lmstudio": {Ownership: managedEngine, HealthProbePath: "/v1/models"},
-		"llamacpp": {Ownership: managedEngine, HealthProbePath: "/health"},
-		"vllm":     {Ownership: managedEngine, HealthProbePath: "/health"},
+		"lmstudio":   {Ownership: managedEngine, HealthProbePath: "/v1/models"},
+		"llamacpp":   {Ownership: managedEngine, HealthProbePath: "/health"},
+		"vllm":       {Ownership: managedEngine, HealthProbePath: "/health"},
+		"tensorfold": {Ownership: managedEngine, HealthProbePath: "/health"},
 	}
 	out := make([]engineProxyProfile, 0, len(engines.All()))
 	for _, e := range engines.All() {

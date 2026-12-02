@@ -50,6 +50,10 @@ afterEach(() => {
     usePendingActionsStore.getState().cleanup()
 })
 
+// TensorFold serves the model its launch arguments name, so PAIR offers no
+// downloads or model actions for it; it has its own cases below.
+const EnginesWithManagedModels = EngineTypes.filter(engine => engine !== 'tensorfold')
+
 describe.each(EngineTypes)('%s model visibility', engineType => {
     it('shows unavailable guidance for an unknown running inventory', () => {
         const html = renderToStaticMarkup(
@@ -89,7 +93,9 @@ describe.each(EngineTypes)('%s model visibility', engineType => {
             expect(html).not.toContain('Add model')
         }
     )
+})
 
+describe.each(EnginesWithManagedModels)('%s running model controls', engineType => {
     it.each(['local-node', 'peer-node'])(
         'shows the empty inventory and Add model when running on %s',
         nodeId => {
@@ -126,6 +132,23 @@ describe.each(EngineTypes)('%s model visibility', engineType => {
             expect(html).not.toContain('No model/weight files downloaded')
         }
     )
+})
+
+describe.each(['local-node', 'peer-node'])('TensorFold served model on %s', nodeId => {
+    it('lists the served model without download or model actions', () => {
+        const served: ModelItem = { ...cachedModel(), name: 'GLM-5.3-Flash-EXL3', status: 'loaded' }
+        const html = renderToStaticMarkup(
+            createElement(ModelManager, {
+                backend: engineInfo('tensorfold', { processStatus: 'running', models: [served] }),
+                nodeId
+            })
+        )
+
+        expect(html).toContain('GLM-5.3-Flash-EXL3')
+        expect(html).not.toContain('Add model')
+        expect(html).not.toContain('actions')
+        expect(html).not.toContain('Start engine to see models')
+    })
 })
 
 describe.each(['local-node', 'peer-node'])('vLLM state details on %s', nodeId => {

@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # nvpair-engine-manager
 
 A config-driven control plane for local inference engines. The bundled
-manifests support Ollama, LM Studio, llama.cpp, and vLLM. It manages everything about
+manifests support Ollama, LM Studio, llama.cpp, vLLM, and TensorFold. It manages everything about
 an engine **except serving inference**: detect, user-mode install,
 start/stop/restart, health, and config-declared actions. Adding an engine
 is a JSON manifest, not code.
@@ -303,6 +303,48 @@ an existing user's selection. Stop turns enabled intent off; normal shutdown
 preserves it, including waiting for a choice. A failed first Load restores the
 previous model-free enabled state. Eject retains its existing behavior of stopping
 vLLM and releasing its model memory. This change adds no inactivity unload policy.
+
+### TensorFold
+
+The `tensorfold` manifest installs the official
+[TensorFold](https://github.com/ashhart/TensorFold) 1.3.7 release archive for
+`linux/arm64`, `linux/amd64` and `darwin/arm64`, each pinned by SHA-256, and
+extracts it into `{install_dir}` (`engine-bin/tensorfold` under the app data
+root); the install fails if the archive holds no `bin/tensorfold-native`.
+TensorFold publishes no Windows build, so on Windows and Intel Macs
+`engine:get-installed` leaves TensorFold out, and those nodes reach a peer's
+TensorFold through their own facade. It runs in process mode as
+`tensorfold-native serve --host {host} --port {port}` on loopback `8888`, and
+the proxy facade owns `8090`. TensorFold's own default, `8080`, is llama.cpp's
+facade; `8888` is where its multi-machine recipes serve. The editable launch fixes
+`serve` and manages `--host` and `--port`; the model to serve is TensorFold's
+positional argument in the launch arguments (for example
+`TensorFold/Qwen3.6-35B-A3B-MLX-4bit-MTP --name qwen`) and passes through as
+written.
+
+Readiness and health both require `GET /health` to answer 200 with the JSON
+string `"status":"ok"`. Readiness allows 30 minutes; health runs every 10 s.
+That identity is what lets start and status checks adopt a TensorFold server
+already serving the configured port — for example a multi-GB10 deployment on
+`8888`, started by its own scripts or a systemd unit, with no settings change —
+while vLLM's empty `/health` reply or another service's JSON on that port is not
+adopted. While an adopted server runs, its settings stay locked: change its
+launch through whatever started it. `engine:stop` and shutdown decline an adopted server
+unless it is running the binary PAIR installed (see Adoption below). A
+PAIR-started server is stopped with SIGTERM and a 15-second grace.
+
+TensorFold serves one model per process. The manifest sets
+`advertised_models: "loaded"` and declares one action, `loaded_models`
+(`GET /v1/models`, each `data[].id`: the server's `--name` and its aliases), so
+`modelsByEngine` holds only the names the running server answers for and has no
+TensorFold key while it is stopped. With no `list_models`, `downloadedByEngine`
+has no TensorFold key either. The manifest declares no `pull_model`,
+`load_model`, `unload_model` or `delete_model`, so those `engine:action` calls
+are refused (`engine "tensorfold" has no action …`), and `engine:catalog` has no
+catalog for it. Models are downloaded and removed with TensorFold's own CLI
+(`tensorfold-native pull REPO`, `tensorfold-native rm REPO`) into the Hugging
+Face cache, `~/.cache/huggingface`, which is the manifest's `models_dir` and
+which no removal this service performs will delete.
 
 
 ## Communication

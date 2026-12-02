@@ -8,6 +8,7 @@ import { useConnectionStore } from '@/ui/stores/connection.store'
 import { useNodesStore } from '@/ui/stores/nodes.store'
 import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
 import { getEnginesForNode } from '@/ui/utils/get-engines-for-node'
+import { engineDeploymentTitle } from '@/ui/utils/engine-deployment'
 import { Button, Flex, Switch, Text } from '@nvidia/foundations-react-core'
 import { Download } from '@/ui/components/icons'
 import { useCallback, useMemo } from 'react'
@@ -32,7 +33,8 @@ export default function NodeEnginesInline({ nodeId }: { nodeId: string }) {
                 .map(status => ({
                     type: status.engineType,
                     name: EngineDisplayNames[status.engineType],
-                    status: status.processStatus
+                    status: status.processStatus,
+                    deployment: status.deployment
                 })),
         [nodeId, statusByNode]
     )
@@ -145,6 +147,7 @@ export default function NodeEnginesInline({ nodeId }: { nodeId: string }) {
                         <Text
                             kind="body/regular/sm"
                             className="cursor-pointer"
+                            title={b.deployment ? engineDeploymentTitle(b.deployment) : undefined}
                             onClick={() => (!isTransitioning ? handleToggle(b.type) : undefined)}
                         >
                             {b.name}
