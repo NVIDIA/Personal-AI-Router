@@ -171,3 +171,47 @@ func TestEngineUpdates_NoOfferForAnUnpairedPeer(t *testing.T) {
 	assert.Nil(t, d.engineUpdateOffer("ollama"))
 	assert.Nil(t, d.handleKeyForTest(t, "U"))
 }
+
+func TestEngineUpdates_ReplacementInstallationIsNotHeldByAnApplyThatLostItsOutcome(t *testing.T) {
+	apply := func(t *testing.T) (*nodeDetail, engineUpdateAppliedMsg) {
+		t.Helper()
+		d := remoteDetail()
+		d.client, d.node.membership = engineUpdateClient(t), membershipMember
+		d.update(ollamaWithOffer(managedOffer))
+		require.NotNil(t, d.handleKeyForTest(t, "U"))
+		timeout := engineUpdateAppliedMsg{engineOpMsg{engine: "ollama", detached: true}, d.engineUpdates["ollama"]}
+		d.update(timeout)
+		return d, timeout
+	}
+	t.Run("inventory that reports the uninstall", func(t *testing.T) {
+		d, _ := apply(t)
+
+		d.update(detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", Installed: false}}})
+		d.update(ollamaWithOffer(managedOffer))
+
+		assert.NotNil(t, d.engineUpdateOffer("ollama"), "the replacement's offer is shown")
+		assert.NotNil(t, d.handleKeyForTest(t, "U"), "the replacement can be updated")
+	})
+	t.Run("state notification that reports the uninstall", func(t *testing.T) {
+		d := localDetail()
+		d.client = engineUpdateClient(t)
+		d.update(ollamaWithOffer(managedOffer))
+		require.NotNil(t, d.handleKeyForTest(t, "U"))
+		stale := d.engineUpdates["ollama"]
+
+		d.handleNotification(&rpc.Message{Method: "engine:state-changed", Params: json.RawMessage(`{"engine":"ollama","installed":false}`)})
+		d.handleNotification(&rpc.Message{Method: "engine:state-changed", Params: json.RawMessage(`{"engine":"ollama","installed":true,"update":{"currentVersion":"0.9.5","latestVersion":"0.10.0","installType":"managed"}}`)})
+
+		assert.NotNil(t, d.engineUpdateOffer("ollama"))
+		assert.NotSame(t, stale, d.engineUpdates["ollama"], "the old apply state is gone")
+	})
+	t.Run("a late result for the old installation does not touch the replacement", func(t *testing.T) {
+		d, timeout := apply(t)
+		d.update(detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", Installed: false}}})
+		d.update(ollamaWithOffer(managedOffer))
+
+		d.update(timeout)
+
+		assert.NotNil(t, d.engineUpdateOffer("ollama"))
+	})
+}

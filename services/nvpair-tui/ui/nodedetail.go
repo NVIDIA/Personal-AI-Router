@@ -630,6 +630,7 @@ func (d *nodeDetail) update(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		d.enginesStale = false
 		d.engines = msg.engines
+		d.dropRemovedEngineUpdates()
 		d.refreshEngines()
 		d.SetSize(d.width, d.height)
 		return nil, true
@@ -770,6 +771,7 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 		for i, existing := range d.engines {
 			if existing.Engine == e.Engine {
 				d.engines[i] = e
+				d.dropRemovedEngineUpdates()
 				d.refreshEngines()
 				return nil
 			}

@@ -5,6 +5,7 @@ package ui
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +66,17 @@ func (d *nodeDetail) engineUpdateOffer(engine string) *engineUpdateOffer {
 		}
 	}
 	return nil
+}
+
+// An engine that is gone from the inventory takes its pending apply with it, so
+// a replacement installation starts clean. The entry-pointer guard still stops
+// a late result for the old installation from touching the new one.
+func (d *nodeDetail) dropRemovedEngineUpdates() {
+	for id := range d.engineUpdates {
+		if !slices.ContainsFunc(d.engines, func(e engineStatus) bool { return e.Engine == id && e.Installed }) {
+			delete(d.engineUpdates, id)
+		}
+	}
 }
 
 // The applied release is no longer an offer. The engine manager's next status
