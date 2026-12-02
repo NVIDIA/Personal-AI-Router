@@ -95,9 +95,10 @@ func ssPID(port int) (int, bool) {
 	return 0, false
 }
 
-// procImage resolves a PID's executable path via /proc (Linux). macOS has no
-// /proc, so it returns "" there and the image check is skipped — reclamation
-// on macOS relies on the caller declining when the image can't be confirmed.
+// procImage resolves a PID's executable path via /proc on Linux, and via
+// execImage where there is no /proc (macOS). It returns "" when neither can
+// tell, and the caller then declines rather than terminate an unconfirmed
+// process.
 func procImage(pid int) string {
 	if pid <= 0 {
 		return ""
@@ -105,7 +106,7 @@ func procImage(pid int) string {
 	if path, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe"); err == nil {
 		return path
 	}
-	return ""
+	return execImage(pid)
 }
 
 // procRunsScript reports whether pid was started as an interpreter running the

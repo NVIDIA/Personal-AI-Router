@@ -493,19 +493,19 @@ func TestHandleHTTP_EmitsTerminalEventWhenUpstreamDiesMidStream(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
-				br := bufio.NewReader(c)
-				for {
-					line, err := br.ReadString('\n')
-					if err != nil {
-						c.Close()
-						return
-					}
-					if line == "\r\n" {
-						break
-					}
+				// Read the whole request, body included, as an engine has by
+				// the time it generates. Closing with request bytes still
+				// unread sends a reset instead of a clean close, and Windows
+				// then discards the response the proxy has not read yet.
+				req, err := http.ReadRequest(bufio.NewReader(c))
+				if err != nil {
+					c.Close()
+					return
 				}
+				_, err = io.Copy(io.Discard, req.Body)
+				assert.NoError(t, err)
 				chunk := `{"response":"partial tokens","done":false}`
-				_, err := io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n")
+				_, err = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n")
 				assert.NoError(t, err)
 				_, err = fmt.Fprintf(c, "%x\r\n%s\r\n", len(chunk), chunk)
 				assert.NoError(t, err)
