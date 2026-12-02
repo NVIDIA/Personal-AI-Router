@@ -37,35 +37,23 @@ func TestResolve_PrefersClusterIdentity(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "node-id.json should not exist when cluster identity is present")
 }
 
-func TestResolve_UnwritableConfigDirStillAdvertisesAndWarns(t *testing.T) {
+func TestResolve_StillReturnsAUUIDAndWarnsWhenTheIdentityCannotBeSaved(t *testing.T) {
+	// The config directory exists, but a directory sits where persist stages
+	// node-id.json.tmp, so writing the identity fails on every platform and for
+	// every user: no file can be written over a directory. A read-only config
+	// directory would not do: Windows ignores the read-only attribute when files
+	// are created inside a directory, and root bypasses directory permissions,
+	// so the save would succeed and there would be no failed write to report.
 	base := t.TempDir()
 	idPath := filepath.Join(base, "node-id.json")
+	require.NoError(t, os.Mkdir(idPath+".tmp", 0o700))
 
 	handler := &capturingHandler{}
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(handler))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
-	t.Cleanup(func() {
-		// t.TempDir's own teardown cannot delete a directory that is not
-		// writable, so hand the mode back before that teardown runs.
-		if err := os.Chmod(base, 0o700); err != nil {
-			t.Errorf("restore mode on %s: %v", base, err)
-		}
-	})
-	// A read-only config directory is the case the warning exists for. Inside
-	// persist, os.MkdirAll reports success for the directory that already exists,
-	// so the tight mode is not silently widened, and the write that then fails is
-	// node-id.json.tmp beside the file it was staging.
-	require.NoError(t, os.Chmod(base, 0o500))
-
 	uuid := Resolve(base)
-
-	// Running as root bypasses the directory mode, so the save succeeds and there
-	// is no failed write to report; skip rather than fail such an environment.
-	if _, err := os.Stat(idPath); err == nil {
-		t.Skipf("%s was written although %s is read-only, so this process bypasses directory permissions", idPath, base)
-	}
 
 	assert.NotEqual(t, "", uuid, "a UUID that could not be saved is still usable for this run")
 

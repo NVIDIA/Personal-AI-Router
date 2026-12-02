@@ -107,7 +107,7 @@ func TestDiscovery_RemovesDepartedNode(t *testing.T) {
 		port     = 55556
 	)
 
-	server := registerTestAdvertisement(t, instance, service, testHostThree, port, nil)
+	unregister := registerTestAdvertisement(t, instance, service, testHostThree, port, nil)
 
 	// Phase 1: verify discoverable
 	entry := browseForInstance(t, service, instance, 5*time.Second)
@@ -115,7 +115,8 @@ func TestDiscovery_RemovesDepartedNode(t *testing.T) {
 	t.Log("phase 1: service discovered")
 
 	// Shut down the service
-	server.Shutdown()
+	require.True(t, unregister(),
+		"the advertisement never finished unregistering, so grandcat may still be answering for it and the departure this test checks may never happen")
 	time.Sleep(time.Second)
 
 	// Phase 2: verify no longer discoverable
