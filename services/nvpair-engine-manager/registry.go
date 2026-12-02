@@ -236,6 +236,23 @@ type Runtime struct {
 	// only nominate ports; adoption still requires the Ready probe's
 	// json_match to positively identify each listener.
 	AdoptPortFiles *AdoptPortFiles `json:"adopt_port_files,omitempty"`
+	// BlockStartFiles refuses a start while one of these engine-written
+	// marker JSON files still records a live process: the engine is already
+	// serving under another owner (a desktop app, another launcher), and a
+	// second instance would collide with it. Markers whose process died are
+	// ignored, and PAIR never deletes one.
+	BlockStartFiles *BlockStartFiles `json:"block_start_files,omitempty"`
+}
+
+// BlockStartFiles names JSON markers whose recorded process gates a start.
+// Globs expand with the same path rules as other manifest paths; PidField
+// (default "pid") selects the integer PID, and StartedField optionally
+// names the PID's recorded creation time (Windows FILETIME ticks), which
+// tells the recorded process from a later one that reused the number.
+type BlockStartFiles struct {
+	Globs        []string `json:"globs"`
+	PidField     string   `json:"pid_field,omitempty"`
+	StartedField string   `json:"started_field,omitempty"`
 }
 
 // AdoptPortFiles points at engine-written JSON files whose named port field
@@ -967,6 +984,28 @@ func (p *Platform) validate(key string) error {
 		}
 		if ii := apf.InstanceInfo; ii != nil && strings.TrimSpace(ii.ConfigDir) == "" {
 			return fmt.Errorf("platform %q: adopt_port_files.instance_info needs config_dir", key)
+		}
+	}
+	if bsf := p.Runtime.BlockStartFiles; bsf != nil && len(bsf.Globs) > 0 {
+		// Empty globs are legal like the sibling above: a user override
+		// deep-merges, so replacing the list with [] disables the block.
+		for _, g := range bsf.Globs {
+			if strings.TrimSpace(g) == "" {
+				return fmt.Errorf("platform %q: block_start_files glob cannot be blank", key)
+			}
+			// A malformed pattern makes filepath.Glob skip it silently at
+			// scan time, switching the block off without a word. Match on
+			// an empty name only parses the pattern, touching no filesystem.
+			if _, err := filepath.Match(g, ""); errors.Is(err, filepath.ErrBadPattern) {
+				return fmt.Errorf("platform %q: block_start_files glob %q is not a valid glob pattern", key, g)
+			}
+		}
+		// Field names address one object key each; a dotted name would
+		// silently never match and reads like a path.
+		for name, field := range map[string]string{"pid_field": bsf.PidField, "started_field": bsf.StartedField} {
+			if strings.ContainsRune(field, '.') {
+				return fmt.Errorf("platform %q: block_start_files %s must be a plain object key, not a path", key, name)
+			}
 		}
 	}
 	if p.InstallDir != "" {

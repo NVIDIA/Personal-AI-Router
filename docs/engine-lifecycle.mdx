@@ -151,9 +151,15 @@ When you install an engine, consider the following:
   does not unload automatically after inactivity. Use **Eject** to release its
   memory.
 
-- Strata is detected on Linux when a `strata` CLI is already installed at
-  a known location (`~/.local/bin/strata`); PAIR does not install or uninstall
-  it yet. `strata launch` starts the server detached, so PAIR drives it through
+- Strata is detected when a `strata` CLI is already installed at a known
+  location: `~/.local/bin/strata` on Linux, and on Windows the terminal
+  install's `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`, which the
+  PowerShell one-line installer creates; PAIR does not install or uninstall
+  it yet. A Strata kept in another place stays reachable through a user
+  manifest in the per-user `engines/` directory that points the CLI at that
+  copy. While Strata already serves under its desktop app or another launcher,
+  PAIR refuses **Start** until that owner stops it; PAIR never deletes another
+  launcher's state files. `strata launch` starts the server detached, so PAIR drives it through
   its CLI and follows the server's health endpoint instead of owning the
   process, and stop and **Eject** go through `strata launch --stop`. Strata
   serves one model per instance, named by a family and quantization pair from

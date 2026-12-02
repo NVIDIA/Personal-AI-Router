@@ -12,6 +12,14 @@
     "linux/arm64": {
       "detect": ["~/.local/bin/strata"],
       "runtime": { "cli": "~/.local/bin/strata" }
+    },
+    "windows/amd64": {
+      "detect": ["%LOCALAPPDATA%\\Strata\\terminal\\current\\bin\\strata.cmd"],
+      "runtime": {
+        "cli": "%LOCALAPPDATA%\\Strata\\terminal\\current\\bin\\strata.cmd",
+        "adopt_port_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json"], "instance_info": { "config_dir": "%LOCALAPPDATA%\\Strata\\launch" } },
+        "block_start_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.child.json", "%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json"], "pid_field": "pid", "started_field": "started" }
+      }
     }
   },
   "runtime": {
@@ -31,6 +39,7 @@
     "bind": "127.0.0.1",
     "port": 8091,
     "adopt_port_files": { "globs": ["~/.local/state/strata/runtime/*.ready.json"], "port_field": "bound_port", "instance_info": { "config_dir": "~/.local/state/strata/launch", "strip_prefix": "launch-", "args_field": "args_written", "model_field": "model_name" } },
+    "block_start_files": { "globs": ["~/.local/state/strata/runtime/*.child.json", "~/.local/state/strata/runtime/*.ready.json"] },
     "ready": { "http": "http://127.0.0.1:{port}/health", "status": 200, "timeout_s": 1800, "json_match": { "field": "service", "value": "strata" } },
     "health": { "http": "http://127.0.0.1:{port}/health", "status": 200, "interval_s": 10, "json_match": { "field": "service", "value": "strata" } }
   },
