@@ -16,6 +16,7 @@ import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
 import { useDiscoveredNodesStore } from '@/ui/stores/discovered-nodes.store'
 import { useClusterInvitationsStore } from '@/ui/stores/cluster-invitations.store'
 import { useInferenceDemoStore } from '@/ui/stores/inference-demo.store'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import { useServiceStatusStore } from '@/ui/stores/service-status.store'
 
 let unsubStateRefresh: (() => void) | null = null
@@ -27,6 +28,17 @@ export async function connectAndInitialize(): Promise<void> {
     // `cleanupAllStores` — those cycle with the cluster connection, and a
     // node-local demo must survive that cycle and remain stoppable.
     useInferenceDemoStore.getState().initialize()
+
+    // Same `windowApi`-backed and same survival requirement: the setting that
+    // stops frame-producing animations must not blink off on a service restart.
+    void usePerformanceModeStore.getState().initialize()
+    // The tray popover is created once and only hidden, so its rings would
+    // otherwise keep animating until the app restarts. Re-reading on the way
+    // back on screen applies a toggle made in the main window, per window,
+    // without a cross-window broadcast.
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) void usePerformanceModeStore.getState().initialize()
+    })
 
     // Also `windowApi`-backed, and seeded before the watcher below so that
     // reading an already-connected service is not mistaken for a restart.

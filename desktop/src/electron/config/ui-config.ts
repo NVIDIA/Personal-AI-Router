@@ -23,6 +23,8 @@ interface UiConfig {
     launchAtLogin: boolean
     /** Whether the login item carries the hidden-start argument, so a launch at sign-in goes straight to the tray with no window. Only affects a login-item launch — starting the app by hand always opens the Overview. */
     startHidden: boolean
+    /** Live setting: while true, the renderer drops the animations that keep it compositing frames (job beads, ring spin/pulse, card slides, chart tweens). */
+    performanceMode: boolean
     /** Last app version that attempted to replace an enabled but stale helper. */
     macHelperRepairAttemptVersion: string
     /** Replacement attempts for that version, including interrupted attempts. */
@@ -36,6 +38,7 @@ const DEFAULTS: UiConfig = {
     macHelperSetupComplete: false,
     launchAtLogin: false,
     startHidden: true,
+    performanceMode: false,
     macHelperRepairAttemptVersion: '',
     macHelperRepairAttemptCount: 0
 }
@@ -168,6 +171,25 @@ export function setStartupSettings(patch: Partial<StartupSettings>): StartupSett
     config.startHidden = next.startHidden
     save()
     return next
+}
+
+/**
+ * The persisted performance-mode preference.
+ *
+ * Read strictly, like the startup preferences: an older build's file has no
+ * key and a hand-edited one can hold any scalar, and every value other than a
+ * real boolean means "animations on" — the shipped default.
+ */
+export function getPerformanceMode(): boolean {
+    return typeof config.performanceMode === 'boolean'
+        ? config.performanceMode
+        : DEFAULTS.performanceMode
+}
+
+/** Persist the setting; the renderer applies it live, so nothing else changes here. */
+export function setPerformanceMode(value: boolean): void {
+    config.performanceMode = value
+    save()
 }
 
 export function isMacHelperSetupComplete(): boolean {
