@@ -34,6 +34,7 @@ import type { EngineCommandPayload, EngineCommandType } from '@/shared/types/eng
 import type { EngineProcessStatus, EngineType } from '@/shared/types/engines'
 import type { ServiceStatus } from '@/shared/types/ipc-channels'
 import { engineTypeFromManagerName, isEngineType } from '@/shared/utils/engines'
+import { errorTargetNode } from '@/shared/utils/remote-engine-error'
 import { useEngineStatusStore } from '@/ui/stores/engine-status.store'
 
 /** Re-enable a control after this long if no superseding push ever arrives. */
@@ -358,11 +359,12 @@ export const usePendingActionsStore = create<PendingActionsState>((set, get) => 
                 window.pairApi.errors.onUpdate(errors => {
                     const toClear: string[] = []
                     for (const e of errors) {
-                        if (!e.nodeId || !isEngineType(e.engineType)) continue
+                        const target = errorTargetNode(e)
+                        if (!target || !isEngineType(e.engineType)) continue
                         toClear.push(
                             e.modelName
-                                ? modelKey(e.nodeId, e.engineType, e.modelName)
-                                : lifecycleKey(e.nodeId, e.engineType)
+                                ? modelKey(target, e.engineType, e.modelName)
+                                : lifecycleKey(target, e.engineType)
                         )
                     }
                     clearKeys(toClear)

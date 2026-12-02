@@ -232,7 +232,7 @@ func (c *remoteClient) stream(
 			result = f
 			haveResult = true
 		case "error":
-			return streamFrame{}, fmt.Errorf("%s", f.Message)
+			return f, fmt.Errorf("%s", f.Message)
 		}
 	}
 	if err := scanner.Err(); err != nil {
