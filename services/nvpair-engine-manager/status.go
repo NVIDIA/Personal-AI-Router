@@ -6,9 +6,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -187,6 +189,10 @@ func (e *Executor) GetInstalled() []EngineStatus {
 		if err != nil {
 			// No block for this host, such as vLLM on Windows: the engine
 			// cannot be installed or run here, so it is not offered at all.
+			// Silent from the client's side, so say once why: a missing
+			// platform entry looks identical to a broken install from here.
+			slog.Debug("engine is not offered on this host",
+				"engine", name, "host", runtime.GOOS+"/"+runtime.GOARCH, "reason", err)
 			continue
 		}
 		out = append(out, status)
@@ -565,6 +571,7 @@ func adoptPortsFromFiles(globs []string, field string) []int {
 	for _, g := range globs {
 		matches, err := filepath.Glob(expandPath(g))
 		if err != nil {
+			slog.Warn("adopt_port_files glob is not usable", "glob", g, "err", err)
 			continue
 		}
 		for _, path := range matches {
@@ -574,10 +581,12 @@ func adoptPortsFromFiles(globs []string, field string) []int {
 			seen[path] = true
 			data, err := os.ReadFile(path)
 			if err != nil {
+				slog.Debug("adopt port file could not be read", "path", path, "err", err)
 				continue
 			}
 			var doc map[string]any
 			if err := json.Unmarshal(data, &doc); err != nil {
+				slog.Debug("adopt port file is not readable JSON", "path", path, "err", err)
 				continue
 			}
 			v, ok := doc[field].(float64)

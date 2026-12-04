@@ -38,13 +38,15 @@ func TestMain(m *testing.M) {
 		panic("build fake-engine: " + err.Error() + "\n" + string(out))
 	}
 
-	// The fake Strata CLI detaches its server with Setsid, a POSIX call,
-	// so it is built for POSIX only; the tests that use it skip elsewhere.
-	if runtime.GOOS != "windows" {
-		fakeStrataBin = filepath.Join(tmp, "fake-strata")
-		if out, err := exec.Command("go", "build", "-o", fakeStrataBin, "./testdata/fakestrata").CombinedOutput(); err != nil {
-			panic("build fake-strata: " + err.Error() + "\n" + string(out))
-		}
+	// The fake Strata CLI is the stand-in for a live Strata in the lifecycle
+	// suite, so it builds on every platform the suite runs on: it daemonizes
+	// through detach_unix.go / detach_windows.go rather than a POSIX-only call.
+	fakeStrataBin = filepath.Join(tmp, "fake-strata")
+	if runtime.GOOS == "windows" {
+		fakeStrataBin += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", fakeStrataBin, "./testdata/fakestrata").CombinedOutput(); err != nil {
+		panic("build fake-strata: " + err.Error() + "\n" + string(out))
 	}
 
 	// The Hugging Face tool an hf_cache delete runs, beside the fake engine as

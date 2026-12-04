@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -34,6 +35,7 @@ func scanBlockStartMarkers(bsf *BlockStartFiles, live markerLiveness) string {
 	for _, g := range bsf.Globs {
 		files, err := filepath.Glob(expandPath(g))
 		if err != nil {
+			slog.Warn("block_start_files glob is not usable", "glob", g, "err", err)
 			continue
 		}
 		if len(files) > 64 { // engines keep one marker per live instance
@@ -55,6 +57,10 @@ func scanBlockStartMarkers(bsf *BlockStartFiles, live markerLiveness) string {
 func markerRecordsLiveProcess(path, pidField, startedField string, live markerLiveness) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		// A marker that cannot be read is ignored, which is the safe reading
+		// of the contract - but it also means the double-serve guard is not
+		// looking, and that is worth one line when a user reports a collision.
+		slog.Debug("start-block marker could not be read", "path", path, "err", err)
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -63,6 +69,7 @@ func markerRecordsLiveProcess(path, pidField, startedField string, live markerLi
 	dec.UseNumber()
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil {
+		slog.Debug("start-block marker is not readable JSON", "path", path, "err", err)
 		return false
 	}
 	pid, ok := markerInt(doc[pidField])

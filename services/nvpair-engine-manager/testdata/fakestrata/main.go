@@ -12,9 +12,9 @@
 // "qwen3.8-flash-next-q2_0". State lives under $HOME/.fake-strata so a
 // test that redirects HOME sees an isolated install.
 //
-// POSIX only: detachment uses Setsid. It lives under testdata/ so the
-// module's own `go build ./...` and `go vet ./...` skip it; the tests
-// build it explicitly.
+// Detachment is platform-specific and lives in detach_unix.go and
+// detach_windows.go. It sits under testdata/ so the module's own
+// `go build ./...` and `go vet ./...` skip it; the tests build it explicitly.
 package main
 
 import (
@@ -27,7 +27,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -136,7 +135,7 @@ func launch(args []string) {
 		log.Fatal(err)
 	}
 	child := exec.Command(self, "serve", "--port", port, "--name", name)
-	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachChild(child)
 	child.Stdin = nil
 	child.Stdout = logFile
 	child.Stderr = logFile

@@ -24,11 +24,7 @@ import (
 // model listing from run configs, a model switch through launch_model's
 // family split, and a stop through the CLI. It is the cross-process
 // stand-in for a live Strata; no engine download or network is needed.
-// The fake detaches with Setsid, so it is POSIX-only.
 func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
-	if fakeStrataBin == "" {
-		t.Skip("the fake strata CLI is built for POSIX only")
-	}
 	cfg := t.TempDir()
 	home := t.TempDir()
 	// The manager resolves its per-user manifest-override directory from the

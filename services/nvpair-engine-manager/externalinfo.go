@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,12 +59,19 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 			base = strings.TrimPrefix(base, ii.StripPrefix)
 			preset := stripTrailingHexToken(base)
 			if preset == "" {
+				slog.Debug("ready file names an instance no launch config can be found for",
+					"path", path, "instance", base)
 				continue
 			}
 			info.Preset = preset
 			configPath := filepath.Join(expandPath(ii.ConfigDir), preset+".json")
 			cfg := readJSONDoc(configPath)
 			if cfg == nil {
+				// The engine was started by its own app, not a Terminal launch,
+				// so no run config exists - or the file moved. Either way the
+				// instance stays hidden in Settings, so say which.
+				slog.Debug("running instance has no readable launch config",
+					"path", configPath, "instance", preset)
 				continue
 			}
 			info.ConfigFile = configPath
@@ -89,10 +97,17 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 func readJSONDoc(path string) map[string]any {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		// A file that is simply not there is a normal answer here (the engine
+		// was started without a run config, or its marker was cleaned up);
+		// anything else means PAIR could not look, which is worth a line.
+		if !os.IsNotExist(err) {
+			slog.Debug("engine state file could not be read", "path", path, "err", err)
+		}
 		return nil
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
+		slog.Debug("engine state file is not readable JSON", "path", path, "err", err)
 		return nil
 	}
 	return doc
