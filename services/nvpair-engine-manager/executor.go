@@ -361,6 +361,32 @@ func (st *engineState) pathVars() map[string]string {
 	return vars
 }
 
+// resolvedCLI returns the CLI that runs this engine's commands: the install
+// Detect found, when one was found, and the manifest's own path otherwise.
+// A command-mode engine must be driven through the copy that made it present,
+// exactly as resolveProcessLaunch launches the detected binary in process mode;
+// without this, a manifest that lists several install locations would keep
+// driving its first entry even when the user's own install is the one present.
+func (st *engineState) resolvedCLI(rt Runtime) string {
+	st.mu.Lock()
+	detected := st.binPath
+	st.mu.Unlock()
+	return cliToRun(rt, detected)
+}
+
+// cliToRun is resolvedCLI for a caller that already captured the detected path,
+// so a settings response can assemble from one snapshot instead of re-reading
+// the state between the executable and the CLI.
+func cliToRun(rt Runtime, detected string) string {
+	if detected != "" {
+		return detected
+	}
+	if rt.CLI == "" {
+		return ""
+	}
+	return expandPath(rt.CLI)
+}
+
 // emitInstallProgress reports one install-progress step to both consumers: the
 // local engine:install-progress notification (this node's UI) and the progress
 // hub (so an ec streaming handler can relay it to a remote initiator). A pct of

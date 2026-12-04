@@ -13,6 +13,13 @@
       "detect": ["~/.local/bin/strata"],
       "runtime": { "cli": "~/.local/bin/strata" }
     },
+    "darwin/arm64": {
+      "detect": [
+        "~/.local/bin/strata",
+        "/Applications/Strata.app/Contents/Resources/control/bin/strata"
+      ],
+      "runtime": { "cli": "~/.local/bin/strata" }
+    },
     "windows/amd64": {
       "detect": ["%LOCALAPPDATA%\\Strata\\terminal\\current\\bin\\strata.cmd"],
       "runtime": {

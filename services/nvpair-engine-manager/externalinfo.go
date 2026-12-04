@@ -5,11 +5,9 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	settings "nvpair-shared/enginesettings"
 )
@@ -44,7 +42,10 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 			}
 			// A stale ready file for a dead instance must not describe the
 			// live port; the same check discovery would want if it re-probed.
-			if pid := intField(doc, "pid"); pid > 0 && !processAlive(pid) {
+			// pidAlive is the platform's own probe: the signal-0 trick this used
+			// to call is not implemented on Windows, where it reported every
+			// process dead and so dropped every external instance there.
+			if pid := intField(doc, "pid"); pid > 0 && !pidAlive(pid) {
 				continue
 			}
 			info := &settings.ExternalInstance{
@@ -154,14 +155,4 @@ func stripTrailingHexToken(s string) string {
 		}
 	}
 	return s[:i]
-}
-
-func processAlive(pid int) bool {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	sigErr := p.Signal(syscall.Signal(0))
-	// EPERM means the process exists but belongs to someone else.
-	return sigErr == nil || errors.Is(sigErr, syscall.EPERM)
 }

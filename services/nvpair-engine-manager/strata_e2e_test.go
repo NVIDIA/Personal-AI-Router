@@ -5,12 +5,11 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -32,11 +31,23 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	}
 	cfg := t.TempDir()
 	home := t.TempDir()
-	manifestDir := filepath.Join(cfg, "Nvidia Corporation", "Personal AI Router", "engines")
+	// The manager resolves its per-user manifest-override directory from the
+	// platform's app-data base - %LOCALAPPDATA% on Windows, $XDG_CONFIG_HOME on
+	// Linux, and $HOME/Library/Application Support on macOS - so this test's
+	// environment has to be set before that path is worked out. Writing the
+	// override anywhere else is not a failure the manager reports: it simply
+	// keeps the bundled manifest, which addresses a real Strata install on the
+	// machine, and the test then drives that instead of the fake.
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("APPDATA", cfg)
+	t.Setenv("LOCALAPPDATA", cfg)
+	manifestDir, _ := userPaths()
+	require.NotEmpty(t, manifestDir, "this platform has no per-user manifest directory to override")
 	writeStrataE2EManifest(t, manifestDir)
 
 	cmd := exec.Command(managerBin)
-	cmd.Env = overrideEnv(map[string]string{"APPDATA": cfg, "LOCALAPPDATA": cfg, "XDG_CONFIG_HOME": cfg, "HOME": home})
+	cmd.Env = overrideEnv(nil)
 	// Whatever the test does, a stray fake server from a failed step is
 	// stopped through the same CLI the manifest uses.
 	t.Cleanup(func() {
@@ -121,13 +132,15 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	waitResult(t, frames, itoa(nextID), 5*time.Second)
 }
 
-// writeStrataE2EManifest drops the bundled strata manifest into the
-// user-manifest directory, where the registry lets it override the
-// bundled one by name. Three things change: the control CLI points at
-// the fake binary, the fixed engine port 8091 becomes a free loopback
-// port this test just reserved, and the stock-port adoption probe goes. The port stays a real fixed
-// port because launch settings (model switches) validate and persist it;
-// only process-mode fake engines use the port 0 auto-assign path.
+// writeStrataE2EManifest drops a rewritten copy of the bundled strata manifest
+// into the user-manifest directory, where the registry lets it override the
+// bundled one by name. The copy keeps every lifecycle field the bundled
+// manifest declares and changes where the engine lives: one platform entry for
+// the host running the test, addressed only at the fake CLI, with the fixed
+// engine port 8091 replaced by a free loopback port this test just reserved and
+// both state-file probes pinned empty. The port stays a real fixed port because
+// launch settings (model switches) validate and persist it; only process-mode
+// fake engines use the port 0 auto-assign path.
 func writeStrataE2EManifest(t *testing.T, dir string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -136,20 +149,57 @@ func writeStrataE2EManifest(t *testing.T, dir string) {
 	require.NoError(t, listener.Close())
 	raw, err := bundledManifests.ReadFile("manifests/strata.json")
 	require.NoError(t, err)
-	edited := strings.ReplaceAll(string(raw), "~/.local/bin/strata", fakeStrataBin)
-	edited = strings.ReplaceAll(edited, `"port": 8091`, fmt.Sprintf(`"port": %d`, port))
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc), "the bundled strata manifest is not valid JSON")
+
+	// Replace the whole platform map with the one entry the host this test runs
+	// on would select, addressed only at the fake CLI. Editing the bundled map
+	// in place instead would let a real Strata install on the test machine
+	// satisfy a detect path and then be driven by the test.
+	host := runtime.GOOS + "/" + runtime.GOARCH
+	bundled, ok := doc["platforms"].(map[string]any)
+	require.True(t, ok, "the bundled manifest declares no platforms")
+	require.Contains(t, bundled, host,
+		"the bundled manifest must offer strata on the host this test runs on")
+	pinned := map[string]any{
+		"detect":  []any{fakeStrataBin},
+		"runtime": map[string]any{"cli": fakeStrataBin, "port": float64(port)},
+	}
 	// The ready-file port probe belongs to the machine, not the scenario: a
 	// real Strata instance's ready file would nominate its port and this
-	// test's engine would adopt it. User manifests deep-merge onto the
-	// bundled JSON (arrays are replaced wholesale), so pin the globs empty
-	// rather than deleting them. The fake owns only the reserved port above.
-	adoptLine := regexp.MustCompile(`(?m)^([ \t]+)"adopt_port_files":.*\n`)
-	require.True(t, adoptLine.MatchString(edited), "the bundled manifest must declare adopt_port_files for this pin to mean anything")
-	edited = adoptLine.ReplaceAllString(edited, `${1}"adopt_port_files": { "globs": [] },
-`)
-	require.True(t, json.Valid([]byte(edited)), "the rewritten manifest is not valid JSON")
+	// test's engine would adopt it. The double-serve markers are the same
+	// story in reverse - the fake owns only the reserved port above, so both
+	// file probes are pinned empty rather than deleted.
+	pinnedRuntime := pinned["runtime"].(map[string]any)
+	pinnedRuntime["adopt_port_files"] = map[string]any{"globs": []any{}}
+	pinnedRuntime["block_start_files"] = map[string]any{"globs": []any{}}
+	doc["platforms"] = map[string]any{host: pinned}
+
+	// Shared defaults still merge into every platform block, so the top-level
+	// paths must move to the fake too or a platform that omits a key inherits
+	// the developer's own install.
+	for _, key := range []string{"detect", "runtime"} {
+		if _, ok := doc[key]; !ok {
+			continue
+		}
+		if _, isList := doc[key].([]any); isList {
+			doc[key] = []any{fakeStrataBin}
+			continue
+		}
+		if shared, isObj := doc[key].(map[string]any); isObj {
+			shared["cli"] = fakeStrataBin
+			shared["adopt_port_files"] = map[string]any{"globs": []any{}}
+			shared["block_start_files"] = map[string]any{"globs": []any{}}
+			// The stock port only ever appears in a fixed-port launch; the
+			// reserved loopback port keeps this off any real engine's listener.
+			shared["port"] = float64(port)
+		}
+	}
+
+	edited, err := json.Marshal(doc)
+	require.NoError(t, err, "rewriting the test manifest")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "strata.json"), []byte(edited), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "strata.json"), edited, 0o644))
 }
 
 func itoa(n int) string {

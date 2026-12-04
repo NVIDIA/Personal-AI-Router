@@ -4,6 +4,7 @@
 package main
 
 import (
+	"sort"
 	"strings"
 	"testing"
 
@@ -27,10 +28,16 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 	manifest, ok := reg.Get("strata")
 	require.True(t, ok, "no bundled strata manifest")
 	require.NotEmpty(t, manifest.Platforms)
-	require.Contains(t, manifest.Platforms, "windows/amd64",
-		"the terminal install's strata.cmd is Windows-capable, so the manifest must offer it")
-	assert.NotContains(t, manifest.Platforms, "windows/arm64",
-		"Strata on Windows ARM is unproven; ship amd64 only")
+	// The allowlist is exactly where Strata itself runs. Its desktop app ships
+	// for Windows x64, Linux x86-64 and Apple Silicon macOS; its Terminal (the
+	// `strata` CLI PAIR drives) additionally runs on Linux ARM64, where there is
+	// no desktop app, so PAIR can still offer Strata on those machines. Intel
+	// Macs and Windows ARM are not supported by any Strata package, so a host
+	// outside this set must not be offered the engine at all.
+	assert.Equal(t,
+		[]string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"},
+		sortedPlatformKeys(manifest.Platforms),
+		"Strata is offered on exactly the platforms Strata supports")
 
 	for key, platform := range manifest.Platforms {
 		t.Run(key, func(t *testing.T) {
@@ -98,6 +105,20 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 					"pid_field defaults in code; the manifest states no per-platform name")
 				assert.Empty(t, platform.Runtime.BlockStartFiles.StartedField,
 					"unix Strata never records a creation time; the contract must not imply one")
+				// Strata's macOS state root is the same POSIX rule as Linux
+				// ($XDG_STATE_HOME/strata, default ~/.local/state/strata), so the
+				// paths above are inherited unchanged.
+				if strings.HasPrefix(key, "darwin/") {
+					// The macOS desktop app does not put a `strata` on PATH: it
+					// carries its own CLI inside the bundle. A Mac with only the
+					// app installed must still be detected, and a Terminal install
+					// (which does create ~/.local/bin/strata) is the one PAIR prefers.
+					assert.Equal(t, []string{
+						"~/.local/bin/strata",
+						"/Applications/Strata.app/Contents/Resources/control/bin/strata",
+					}, platform.Detect,
+						"detect covers the Terminal install first, then the app bundle's own CLI")
+				}
 			}
 		})
 	}
@@ -128,4 +149,16 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 	_, hasDelete := manifest.Actions["delete_model"]
 	assert.False(t, hasDelete,
 		"Strata model files live in a user-chosen library; there is no managed delete yet")
+}
+
+// sortedPlatformKeys lists a manifest's platform keys in a stable order, so a
+// test can pin the whole allowlist at once: adding a platform nobody checked
+// and dropping one users depend on both show up as a diff here.
+func sortedPlatformKeys(platforms map[string]Platform) []string {
+	keys := make([]string, 0, len(platforms))
+	for key := range platforms {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
