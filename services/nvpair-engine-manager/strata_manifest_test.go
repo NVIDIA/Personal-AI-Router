@@ -4,6 +4,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -49,8 +50,13 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 				"detect[0] and {cli} must be the same file")
 			require.NotEmpty(t, platform.Runtime.Start, "command mode needs a start command")
 			require.NotNil(t, platform.Runtime.Stop)
-			assert.Equal(t, []string{"{cli}", "launch", "--stop"}, platform.Runtime.Stop.Cmd,
-				"stop goes through Strata's own CLI")
+			// `strata launch --stop` with no preset stops every launch the
+			// machine has, including one the person started themselves, so
+			// both the start and the stop name the preset PAIR owns.
+			assert.Equal(t, []string{"{cli}", "launch", "--stop", "--preset", strataManagedPreset},
+				platform.Runtime.Stop.Cmd,
+				"stop goes through Strata's own CLI, scoped to PAIR's instance")
+			assertPresetNamedLaunch(t, platform.Runtime)
 			require.NotNil(t, platform.Runtime.Ready)
 			assert.Contains(t, platform.Runtime.Ready.HTTP, "/health",
 				"readiness is the server's health endpoint")
@@ -187,4 +193,28 @@ func sortedPlatformKeys(platforms map[string]Platform) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// strataManagedPreset is the launch name the bundled manifest gives PAIR's own
+// Strata instance. The name has to be on both the start and the stop:
+// `strata launch --stop` with no preset stops every launch on the machine,
+// including a model the person loaded themselves in a Terminal.
+const strataManagedPreset = "pair"
+
+// assertPresetNamedLaunch pins that the name survives both shapes of launch -
+// the never-edited one, which is the start template as written, and an edited
+// one, assembled from the fixed args plus the managed controls - and that it
+// sits in the fixed args, which are the part the editable launch text cannot
+// reach.
+func assertPresetNamedLaunch(t *testing.T, rt Runtime) {
+	t.Helper()
+	require.NotNil(t, rt.EditableLaunch, "the launch name rides on the editable policy")
+	fixed := rt.EditableLaunch.FixedArgs
+	at := slices.Index(fixed, "--save-preset")
+	require.GreaterOrEqual(t, at, 0, "PAIR names its launch with --save-preset")
+	require.Less(t, at+1, len(fixed), "--save-preset needs its name")
+	assert.Equal(t, strataManagedPreset, fixed[at+1])
+	require.Greater(t, len(rt.Start[0]), len(fixed), "the start template is longer than the fixed prefix")
+	assert.Equal(t, fixed, rt.Start[0][1:len(fixed)+1],
+		"the start template must begin with the fixed args, or an edited launch would differ from a default one")
 }

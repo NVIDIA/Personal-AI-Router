@@ -4,7 +4,9 @@
 // Command fake-strata stands in for Strata's CLI in the engine-manager
 // tests. It honours the contract the bundled strata.json pins: `launch`
 // brings up an HTTP server on the requested port and exits immediately,
-// like Strata's daemonizer; `launch --stop` stops it; `models list
+// like Strata's daemonizer; `launch --stop --preset NAME` stops that one
+// launch and a bare `launch --stop` stops every launch on the machine,
+// which is why PAIR always names its own; `models list
 // --output json` prints the recorded run configs, which needs no running
 // server; and `install --family f --model m --yes` records a model
 // without serving. The served model id is the placeholder lower(family-
@@ -30,8 +32,35 @@ import (
 	"time"
 )
 
-func stateDir() string   { return filepath.Join(os.Getenv("HOME"), ".fake-strata") }
-func statePath() string  { return filepath.Join(stateDir(), "running.json") }
+func stateDir() string { return filepath.Join(os.Getenv("HOME"), ".fake-strata") }
+
+// running-<preset>.json is the fake's stand-in for Strata's per-instance
+// runtime record: it says which port a named launch is serving on, which is how
+// `launch --stop` finds the server to stop. One file per preset is what makes
+// `--stop --preset NAME` address exactly one launch.
+func statePathFor(preset string) string {
+	return filepath.Join(stateDir(), "running-"+preset+".json")
+}
+
+func statePathGlob() string { return filepath.Join(stateDir(), "running-*.json") }
+
+// unnamedPreset names the launch a `strata launch` without --save-preset
+// creates. Real Strata derives it from the model it serves; one fixed name is
+// enough here because what the tests exercise is that a preset-named stop
+// reaches one launch and a bare stop reaches every launch.
+const unnamedPreset = "unnamed"
+
+func presetOf(args []string) string {
+	// A launch names itself with --save-preset; the server it detaches is
+	// handed that name as --preset, which is how `serve` knows which state
+	// file belongs to it.
+	for _, flag := range []string{"--preset", "--save-preset"} {
+		if preset := flagValue(args, flag); preset != "" {
+			return preset
+		}
+	}
+	return unnamedPreset
+}
 func modelsPath() string { return filepath.Join(stateDir(), "models.json") }
 
 type runningState struct {
@@ -89,7 +118,7 @@ func main() {
 	case "launch":
 		for _, a := range args {
 			if a == "--stop" {
-				stop()
+				stop(args)
 				return
 			}
 		}
@@ -134,7 +163,7 @@ func launch(args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	child := exec.Command(self, "serve", "--port", port, "--name", name)
+	child := exec.Command(self, "serve", "--port", port, "--name", name, "--preset", presetOf(args))
 	detachChild(child)
 	child.Stdin = nil
 	child.Stdout = logFile
@@ -153,11 +182,12 @@ func serve(args []string) {
 	if port == "" || name == "" {
 		log.Fatal("fake-strata: serve needs --port and --name")
 	}
+	preset := presetOf(args)
 	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
 		log.Fatal(err)
 	}
 	data, _ := json.Marshal(runningState{Port: mustAtoi(port), Name: name})
-	if err := os.WriteFile(statePath(), data, 0o644); err != nil {
+	if err := os.WriteFile(statePathFor(preset), data, 0o644); err != nil {
 		log.Fatal(err)
 	}
 
@@ -174,7 +204,7 @@ func serve(args []string) {
 	mux.HandleFunc("/test-stop", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("stopping"))
 		go func() {
-			_ = os.Remove(statePath())
+			_ = os.Remove(statePathFor(preset))
 			_ = srv.Close()
 		}()
 	})
@@ -183,12 +213,33 @@ func serve(args []string) {
 	}
 }
 
-// stop mirrors `strata launch --stop`: no arguments, so it finds the
-// running server through the state file written under HOME.
-func stop() {
-	data, err := os.ReadFile(statePath())
+// stop mirrors `strata launch --stop [--preset NAME]`: with a preset it stops
+// that one launch, without one it stops every launch the state files record.
+// That distinction is what the manifest relies on: the Stop button owns the
+// launch PAIR named and must leave a launch the person started themselves
+// serving. A name with nothing running under it is a successful no-op, as it is
+// for the real CLI.
+func stop(args []string) {
+	preset := flagValue(args, "--preset")
+	targets := []string{statePathFor(preset)}
+	if preset == "" {
+		matches, err := filepath.Glob(statePathGlob())
+		if err != nil {
+			return
+		}
+		targets = matches
+	}
+	for _, path := range targets {
+		stopOne(path)
+	}
+}
+
+// stopOne asks the server recorded in path to shut down and waits for its port
+// to close, so the manager's health poll sees a stopped engine promptly.
+func stopOne(path string) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return // nothing running
+		return // nothing running under this name
 	}
 	var st runningState
 	if json.Unmarshal(data, &st) == nil && st.Port != 0 {
@@ -198,8 +249,6 @@ func stop() {
 			_ = resp.Body.Close()
 		}
 	}
-	// Wait for the port to close so the manager's health poll sees a
-	// stopped engine promptly.
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		client := &http.Client{Timeout: 500 * time.Millisecond}
@@ -210,7 +259,7 @@ func stop() {
 		_ = resp.Body.Close()
 		time.Sleep(200 * time.Millisecond)
 	}
-	_ = os.Remove(statePath())
+	_ = os.Remove(path)
 }
 
 func listModels() {

@@ -33,16 +33,16 @@
     "mode": "command",
     "cli": "~/.local/bin/strata",
     "editable_launch": {
-      "fixed_args": ["launch", "--yes", "--no-tui", "--no-api-key"],
+      "fixed_args": ["launch", "--yes", "--no-tui", "--no-api-key", "--save-preset", "pair"],
       "controls": [
         { "flags": ["--access"], "value": "{network.access}" },
         { "flags": ["--port"], "value": "{server.port}" }
       ]
     },
     "start": [
-      ["{cli}", "launch", "--yes", "--no-tui", "--no-api-key", "--access", "local", "--family", "qwen", "--model", "q2_0", "--port", "{port}"]
+      ["{cli}", "launch", "--yes", "--no-tui", "--no-api-key", "--save-preset", "pair", "--access", "local", "--family", "qwen", "--model", "q2_0", "--port", "{port}"]
     ],
-    "stop": { "cmd": ["{cli}", "launch", "--stop"], "grace_s": 20 },
+    "stop": { "cmd": ["{cli}", "launch", "--stop", "--preset", "pair"], "grace_s": 20 },
     "bind": "127.0.0.1",
     "port": 8091,
     "adopt_port_files": { "globs": ["~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.ready.json"], "port_field": "bound_port", "instance_info": { "config_dirs": ["~/.local/state/strata/launch", "$XDG_STATE_HOME/strata/launch"], "strip_prefix": "launch-", "args_field": "args_written", "model_field": "model_name" } },

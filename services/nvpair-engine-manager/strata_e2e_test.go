@@ -5,7 +5,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,14 +120,50 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	sendAction("load_model", map[string]any{"model": "coder/IQ1_M"})
 	actionEventuallyContains("loaded_models", nil, "coder-iq1_m")
 
+	// A second instance the person started themselves, on its own preset and
+	// port. `strata launch --stop` with no preset stops every launch on the
+	// machine, so this is the difference between stopping PAIR's Strata and
+	// stopping whatever Strata was up.
+	foreignPort := reservePort(t)
+	foreign := exec.Command(fakeStrataBin, "launch", "--save-preset", "my-work",
+		"--family", "gyro", "--model", "fp8", "--port", itoa(foreignPort))
+	foreign.Env = append(os.Environ(), "HOME="+home)
+	require.NoError(t, foreign.Run(), "the second launch did not come up")
+	require.Eventually(t, func() bool { return serving(foreignPort) }, 15*time.Second, 250*time.Millisecond,
+		"the second launch never served on port %d", foreignPort)
+
 	id = nextID
 	nextID++
 	send(t, stdin, id, "engine:stop", map[string]any{"engine": "strata"})
 	require.Contains(t, string(waitResult(t, frames, itoa(id), 30*time.Second)),
 		`"running":false`, "stop through `strata launch --stop` did not take the server down")
+	require.True(t, serving(foreignPort),
+		"stopping PAIR's Strata also stopped a launch the person started themselves")
 
 	send(t, stdin, nextID, "shutdown", nil)
 	waitResult(t, frames, itoa(nextID), 5*time.Second)
+}
+
+// reservePort returns a loopback port nothing is holding: the manifest's fixed
+// engine port is replaced by one of these so the suite cannot collide with an
+// engine or a parallel test on the same machine.
+func reservePort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+	return port
+}
+
+// serving reports whether a Strata-shaped server answers its health endpoint.
+func serving(port int) bool {
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // writeStrataE2EManifest drops a rewritten copy of the bundled strata manifest
@@ -139,10 +177,7 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 // fake engines use the port 0 auto-assign path.
 func writeStrataE2EManifest(t *testing.T, dir string) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, listener.Close())
+	port := reservePort(t)
 	raw, err := bundledManifests.ReadFile("manifests/strata.json")
 	require.NoError(t, err)
 	var doc map[string]any
