@@ -919,7 +919,9 @@ func TestPlatformValidate_AdoptPorts(t *testing.T) {
 	require.NoError(t, p2.validate("linux/amd64"))
 	p2.Runtime.AdoptPortFiles.Globs = []string{"~/state/*.ready.json"}
 	p2.Runtime.AdoptPortFiles.InstanceInfo = &InstanceInfo{}
-	require.ErrorContains(t, p2.validate("linux/amd64"), "instance_info needs config_dir")
-	p2.Runtime.AdoptPortFiles.InstanceInfo = &InstanceInfo{ConfigDir: "~/state/launch"}
+	require.ErrorContains(t, p2.validate("linux/amd64"), "instance_info needs config_dirs")
+	p2.Runtime.AdoptPortFiles.InstanceInfo = &InstanceInfo{ConfigDirs: []string{"~/state/launch"}}
 	require.NoError(t, p2.validate("linux/amd64"))
+	p2.Runtime.AdoptPortFiles.InstanceInfo = &InstanceInfo{ConfigDirs: []string{"~/state/launch", " "}}
+	require.ErrorContains(t, p2.validate("linux/amd64"), "config_dirs cannot be blank")
 }

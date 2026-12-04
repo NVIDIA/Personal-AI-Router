@@ -33,7 +33,11 @@ func scanBlockStartMarkers(bsf *BlockStartFiles, live markerLiveness) string {
 	}
 	seen := map[string]bool{}
 	for _, g := range bsf.Globs {
-		files, err := filepath.Glob(expandPath(g))
+		expanded, ok := expandProbeGlob(g)
+		if !ok {
+			continue
+		}
+		files, err := filepath.Glob(expanded)
 		if err != nil {
 			slog.Warn("block_start_files glob is not usable", "glob", g, "err", err)
 			continue

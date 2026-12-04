@@ -999,6 +999,7 @@ func TestLaunchSettings_ExternalInstanceFromEngineStateFiles(t *testing.T) {
 	require.NoError(t, ln.Close())
 
 	state := t.TempDir()
+	emptyRoot := t.TempDir()
 	launchDir := t.TempDir()
 	// The Strata naming convention: launch-<preset>-<hash>.ready.json pairs
 	// with <config_dir>/<preset>.json; a stale file for a dead pid is skipped.
@@ -1022,7 +1023,10 @@ func TestLaunchSettings_ExternalInstanceFromEngineStateFiles(t *testing.T) {
 						Globs:     []string{filepath.Join(state, "*.ready.json")},
 						PortField: "bound_port",
 						InstanceInfo: &InstanceInfo{
-							ConfigDir:   launchDir,
+							// Two roots, the way an engine with an optional
+							// state-root variable has them: the first holds
+							// nothing for this instance and must fall through.
+							ConfigDirs:  []string{emptyRoot, launchDir},
 							StripPrefix: "launch-",
 							ArgsField:   "args_written",
 							ModelField:  "model_name",
@@ -1049,6 +1053,8 @@ func TestLaunchSettings_ExternalInstanceFromEngineStateFiles(t *testing.T) {
 	assert.Equal(t, []string{"--model", "m", "--port", itoa(anyPort)}, launch.External.Args)
 	assert.NotEmpty(t, launch.External.ReadyFile)
 	assert.NotEmpty(t, launch.External.ConfigFile)
+	assert.Equal(t, launchDir, filepath.Dir(launch.External.ConfigFile),
+		"the config is read from the first declared root that actually holds it")
 
 	// No instance_info: the block disappears without touching discovery.
 	m.Platforms[key].Runtime.AdoptPortFiles.InstanceInfo = nil

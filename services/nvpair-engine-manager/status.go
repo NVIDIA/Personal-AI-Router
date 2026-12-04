@@ -569,7 +569,11 @@ func adoptPortsFromFiles(globs []string, field string) []int {
 	var out []int
 	seen := map[string]bool{}
 	for _, g := range globs {
-		matches, err := filepath.Glob(expandPath(g))
+		expanded, ok := expandProbeGlob(g)
+		if !ok {
+			continue
+		}
+		matches, err := filepath.Glob(expanded)
 		if err != nil {
 			slog.Warn("adopt_port_files glob is not usable", "glob", g, "err", err)
 			continue

@@ -32,7 +32,11 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 		portField = "port"
 	}
 	for _, g := range apf.Globs {
-		matches, err := filepath.Glob(expandPath(g))
+		expanded, ok := expandProbeGlob(g)
+		if !ok {
+			continue
+		}
+		matches, err := filepath.Glob(expanded)
 		if err != nil {
 			continue
 		}
@@ -64,14 +68,14 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 				continue
 			}
 			info.Preset = preset
-			configPath := filepath.Join(expandPath(ii.ConfigDir), preset+".json")
-			cfg := readJSONDoc(configPath)
+			cfg, configPath := launchConfig(ii, preset)
 			if cfg == nil {
 				// The engine was started by its own app, not a Terminal launch,
-				// so no run config exists - or the file moved. Either way the
-				// instance stays hidden in Settings, so say which.
+				// so no run config exists - or it lives somewhere the manifest
+				// did not name. Either way the instance stays hidden in
+				// Settings, so say which candidates were tried.
 				slog.Debug("running instance has no readable launch config",
-					"path", configPath, "instance", preset)
+					"instance", preset, "tried", strings.Join(ii.ConfigDirs, " "))
 				continue
 			}
 			info.ConfigFile = configPath
@@ -92,6 +96,19 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 		}
 	}
 	return nil
+}
+
+// launchConfig finds the engine's own run config for one instance, trying each
+// directory the manifest names, and returns it with the path it came from.
+// Returns nil when none of them hold a readable file.
+func launchConfig(ii *InstanceInfo, preset string) (map[string]any, string) {
+	for _, dir := range ii.ConfigDirs {
+		candidate := filepath.Join(expandPath(dir), preset+".json")
+		if cfg := readJSONDoc(candidate); cfg != nil {
+			return cfg, candidate
+		}
+	}
+	return nil, ""
 }
 
 func readJSONDoc(path string) map[string]any {

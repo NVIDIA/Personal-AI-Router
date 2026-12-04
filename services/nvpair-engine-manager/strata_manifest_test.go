@@ -81,25 +81,51 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 				assert.Equal(t, []string{cli}, platform.Detect,
 					"detect is the entry the PowerShell one-liner installer creates")
 				assert.Equal(t, cli, platform.Runtime.CLI)
-				assert.Equal(t, []string{`%LOCALAPPDATA%\Strata\runtime\*.ready.json`},
-					platform.Runtime.AdoptPortFiles.Globs)
-				assert.Equal(t, `%LOCALAPPDATA%\Strata\launch`, ii.ConfigDir)
+				// Strata's state root is %LOCALAPPDATA%\Strata, its home
+				// AppData\Local when LOCALAPPDATA is unset, and
+				// STRATA_RUNTIME_DIR replaces the runtime folder outright.
+				assert.Equal(t, []string{
+					`%LOCALAPPDATA%\Strata\runtime\*.ready.json`,
+					`~\AppData\Local\Strata\runtime\*.ready.json`,
+					`%STRATA_RUNTIME_DIR%\*.ready.json`,
+				}, platform.Runtime.AdoptPortFiles.Globs)
+				assert.Equal(t, []string{
+					`%LOCALAPPDATA%\Strata\launch`,
+					`~\AppData\Local\Strata\launch`,
+				}, ii.ConfigDirs)
 				assert.Equal(t, []string{
 					`%LOCALAPPDATA%\Strata\runtime\*.child.json`,
 					`%LOCALAPPDATA%\Strata\runtime\*.ready.json`,
+					`~\AppData\Local\Strata\runtime\*.child.json`,
+					`~\AppData\Local\Strata\runtime\*.ready.json`,
+					`%STRATA_RUNTIME_DIR%\*.child.json`,
+					`%STRATA_RUNTIME_DIR%\*.ready.json`,
 				}, platform.Runtime.BlockStartFiles.Globs)
 				// Only the Windows marker producer records a process
 				// creation time, so only Windows declares the field.
 				assert.Equal(t, "pid", platform.Runtime.BlockStartFiles.PidField)
 				assert.Equal(t, "started", platform.Runtime.BlockStartFiles.StartedField)
 			} else {
+				// POSIX state root: $XDG_STATE_HOME/strata, or
+				// ~/.local/state/strata when that variable is unset;
+				// STRATA_RUNTIME_DIR replaces the runtime folder outright.
 				assert.Equal(t, "~/.local/bin/strata", platform.Runtime.CLI)
-				assert.Equal(t, "~/.local/state/strata/launch", ii.ConfigDir)
-				assert.Equal(t, []string{"~/.local/state/strata/runtime/*.ready.json"},
-					platform.Runtime.AdoptPortFiles.Globs)
+				assert.Equal(t, []string{
+					"~/.local/state/strata/launch",
+					"$XDG_STATE_HOME/strata/launch",
+				}, ii.ConfigDirs)
+				assert.Equal(t, []string{
+					"~/.local/state/strata/runtime/*.ready.json",
+					"$XDG_STATE_HOME/strata/runtime/*.ready.json",
+					"$STRATA_RUNTIME_DIR/*.ready.json",
+				}, platform.Runtime.AdoptPortFiles.Globs)
 				assert.Equal(t, []string{
 					"~/.local/state/strata/runtime/*.child.json",
 					"~/.local/state/strata/runtime/*.ready.json",
+					"$XDG_STATE_HOME/strata/runtime/*.child.json",
+					"$XDG_STATE_HOME/strata/runtime/*.ready.json",
+					"$STRATA_RUNTIME_DIR/*.child.json",
+					"$STRATA_RUNTIME_DIR/*.ready.json",
 				}, platform.Runtime.BlockStartFiles.Globs)
 				assert.Empty(t, platform.Runtime.BlockStartFiles.PidField,
 					"pid_field defaults in code; the manifest states no per-platform name")

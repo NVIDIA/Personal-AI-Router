@@ -446,6 +446,37 @@ func expandPath(s string) string {
 	return expandPathForOS(s, runtime.GOOS)
 }
 
+// expandProbeGlob expands a manifest glob over engine-written state files and
+// reports whether it is worth globbing at all.
+//
+// Such a glob names wherever the engine might have written, and an engine often
+// has more than one such place: Strata keeps its runtime markers under
+// $XDG_STATE_HOME/strata when the user set that variable and under
+// ~/.local/state/strata when they did not, so the manifest lists both. An unset
+// variable expands to "", which turns "$XDG_STATE_HOME/strata/**/*.ready.json"
+// into a pattern rooted at the filesystem root — a directory this engine never
+// writes, read again on every probe, for a match that would be a coincidence.
+// A glob whose variable is absent is therefore skipped rather than tried.
+func expandProbeGlob(pattern string) (string, bool) {
+	envRe, name := unixEnvRe, func(tok string) string {
+		return strings.Trim(strings.TrimPrefix(tok, "$"), "{}")
+	}
+	if runtime.GOOS == "windows" {
+		envRe, name = winEnvRe, func(tok string) string { return tok[1 : len(tok)-1] }
+	}
+	present := true
+	envRe.ReplaceAllStringFunc(pattern, func(tok string) string {
+		if os.Getenv(name(tok)) == "" {
+			present = false
+		}
+		return ""
+	})
+	if !present {
+		return "", false
+	}
+	return expandPath(pattern), true
+}
+
 func expandPathForOS(s, goos string) string {
 	if goos == "windows" {
 		s = winEnvRe.ReplaceAllStringFunc(s, func(tok string) string {

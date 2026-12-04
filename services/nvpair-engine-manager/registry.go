@@ -272,10 +272,16 @@ type AdoptPortFiles struct {
 // InstanceInfo maps fields of the engine's launch config file for display.
 // Host and Model fall back to the ready file's own fields when absent.
 type InstanceInfo struct {
-	ConfigDir   string `json:"config_dir"`
-	StripPrefix string `json:"strip_prefix,omitempty"`
-	ArgsField   string `json:"args_field,omitempty"`
-	ModelField  string `json:"model_field,omitempty"`
+	// ConfigDirs are the directories the engine's launch config may live in,
+	// tried in order and expanded with the manifest's path rules. A list
+	// because an engine may keep its state under more than one root - Strata
+	// uses $XDG_STATE_HOME/strata when that variable is set and
+	// ~/.local/state/strata when it is not - and the config belongs under
+	// whichever root the running instance actually used.
+	ConfigDirs  []string `json:"config_dirs"`
+	StripPrefix string   `json:"strip_prefix,omitempty"`
+	ArgsField   string   `json:"args_field,omitempty"`
+	ModelField  string   `json:"model_field,omitempty"`
 }
 
 // AutoLaunch configures start-time launch arguments. The only kind is
@@ -986,8 +992,15 @@ func (p *Platform) validate(key string) error {
 		if p.Runtime.Ready == nil || p.Runtime.Ready.JSONMatch == nil {
 			return fmt.Errorf("platform %q: adopt_port_files requires runtime.ready with a json_match, so an adopted listener is positively identified as this engine", key)
 		}
-		if ii := apf.InstanceInfo; ii != nil && strings.TrimSpace(ii.ConfigDir) == "" {
-			return fmt.Errorf("platform %q: adopt_port_files.instance_info needs config_dir", key)
+		if ii := apf.InstanceInfo; ii != nil {
+			if len(ii.ConfigDirs) == 0 {
+				return fmt.Errorf("platform %q: adopt_port_files.instance_info needs config_dirs", key)
+			}
+			for _, dir := range ii.ConfigDirs {
+				if strings.TrimSpace(dir) == "" {
+					return fmt.Errorf("platform %q: adopt_port_files.instance_info config_dirs cannot be blank", key)
+				}
+			}
 		}
 	}
 	if bsf := p.Runtime.BlockStartFiles; bsf != nil && len(bsf.Globs) > 0 {
