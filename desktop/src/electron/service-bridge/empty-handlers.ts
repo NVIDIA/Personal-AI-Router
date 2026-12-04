@@ -11,6 +11,7 @@ import {
     MODULAR_CLUSTER_MANAGER_PORT,
     MODULAR_ENGINE_LIFECYCLE_CALL_TIMEOUT_MS
 } from '@/shared/constants/modular-runtime'
+import { EnginesLoadRestartsEngine } from '@/shared/constants/engines'
 import getErrorString from '@/shared/utils/get-error-string'
 import { engineManagerName } from '@/shared/utils/engines'
 import { getEngineHubModels } from '@/electron/service-bridge/model-catalog'
@@ -60,10 +61,11 @@ function booleanValue(value: JsonValue | undefined): boolean {
 
 /**
  * When this app last asked each engine to stop, keyed by node and engine. A Stop
- * or an Eject ends a vLLM Load that is still starting the engine, and the Load
- * then replies `stopped`. A user who stopped it here needs no message about it;
- * a stop from elsewhere (the terminal interface, or another node's app) is
- * reported, or this app would go on showing the Load as in progress.
+ * or an Eject ends a Load that is still starting an engine whose Load restarts it
+ * (`EnginesLoadRestartsEngine`), and the Load then replies `stopped`. A user who
+ * stopped it here needs no message about it; a stop from elsewhere (the terminal
+ * interface, or another node's app) is reported, or this app would go on showing
+ * the Load as in progress.
  */
 const stopRequestedAt = new Map<string, number>()
 
@@ -341,15 +343,16 @@ function routeEngineManagerCommand(payload: WsInvokeRequest<'engine:command'>): 
             // (`/api/generate`) with no prompt: Ollama loads the model into VRAM
             // and returns immediately (`done_reason: "load"`) without generating.
             // LM Studio and llama.cpp declare real `load_model` manifest actions.
-            // vLLM's `load_model` serves the model by restarting a running engine
+            // An engine whose Load restarts it (`EnginesLoadRestartsEngine`: vLLM
+            // and Strata today) serves the model by restarting a running instance
             // on it, or starting a stopped one, which takes minutes and can fail
-            // (the model may not fit), so like Ollama's its rejection is observed
-            // and attributed to the pending model row.
+            // (the model may not fit), so its rejection is observed and attributed
+            // to the pending model row.
             // Ollama, LM Studio and llama.cpp require the engine running (HTTP/CLI
-            // action); enabled vLLM can load its first model before a server exists.
-            // See docs/services-parity.md#models.
+            // action); an enabled engine that restarts to serve can load its first
+            // model before a server exists. See docs/services-parity.md#models.
             if (payload.model) {
-                if (payload.engineType === 'vllm') {
+                if (EnginesLoadRestartsEngine.includes(payload.engineType)) {
                     // The reply arrives once the new model is serving, or the
                     // previous one is restored. The renderer's pending Load shows
                     // the engine as starting while it restarts. A Stop or Eject

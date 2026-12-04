@@ -93,7 +93,8 @@ function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
 /**
  * The process status an engine-manager `EngineStatus` reports. `starting` covers
  * a start in flight whoever began it (install-then-start, a settings restart, a
- * restore at launch, the terminal interface), which for vLLM can take minutes.
+ * restore at launch, the terminal interface), which for vLLM or Strata can take
+ * minutes.
  */
 function factsProcessStatus(facts: {
     installed: boolean

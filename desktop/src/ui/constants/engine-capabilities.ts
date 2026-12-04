@@ -19,6 +19,10 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasCrashAlert: false,
         hasModelSearchOnlyWhenRunning: true,
         hasDeleteModel: true,
+        // A Load runs the model inside the server Ollama already has.
+        loadRestartsEngine: false,
+        // Ollama runs with nothing loaded, so it is never waiting on a choice.
+        startsAwaitingModel: false,
         engineHub: { label: 'Ollama', url: 'https://ollama.com/library' }
     },
     'lm-studio': {
@@ -40,6 +44,10 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         // exposes no rescan, so nvpair-engine-manager's delete_model restarts the
         // server. Deleting therefore interrupts inference and needs a warning.
         restartsOnModelDelete: true,
+        // `load_model` loads into the running server; only deleting restarts it.
+        loadRestartsEngine: false,
+        // LM Studio serves an empty model list rather than waiting on a choice.
+        startsAwaitingModel: false,
         engineHub: { label: 'LM Studio', url: 'https://lmstudio.ai/models' }
     },
     'llama-cpp': {
@@ -54,6 +62,10 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasModelSearchOnlyWhenRunning: true,
         // The router removes cached models in-process via DELETE /models.
         hasDeleteModel: true,
+        // Its manifest `load_model` serves the model from the running server.
+        loadRestartsEngine: false,
+        // llama.cpp runs serving no model, so turning it on never waits on a choice.
+        startsAwaitingModel: false,
         engineHub: {
             label: 'llama.cpp',
             url: 'https://huggingface.co/models?library=gguf'
@@ -83,6 +95,10 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         deleteBlockedWhileLoaded: true,
         // Load writes the model into the launch arguments and restarts vLLM on it.
         loadRestartsEngine: true,
+        // `wait_for_model` in its manifest: enabling vLLM with no model selected
+        // keeps it enabled but stopped and reports `awaiting-model` until Load
+        // picks one, so turning it on offers the picker.
+        startsAwaitingModel: true,
         engineHub: {
             label: 'vLLM',
             url: 'https://huggingface.co/models?pipeline_tag=text-generation&library=safetensors&sort=trending'
@@ -108,6 +124,10 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         // there is no managed delete for them yet.
         hasDeleteModel: false,
         loadRestartsEngine: true,
+        // Command mode, and its start command names a family and quantization, so
+        // a started Strata is already serving a model: it has no manifest
+        // `wait_for_model` and never reports `awaiting-model`. Nothing to pick.
+        startsAwaitingModel: false,
         engineHub: {
             label: 'Strata',
             url: 'https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md'

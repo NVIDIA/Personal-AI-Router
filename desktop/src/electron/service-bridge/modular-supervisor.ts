@@ -2106,8 +2106,8 @@ class ModularSupervisor {
 
         // An engine whose list is on disk keeps it while stopped: read it like a
         // running engine's instead of clearing it.
-        // vLLM, the one engine whose Load restarts it, is among these, so a model
-        // switch passing through stopped never clears its list.
+        // vLLM and Strata, the engines whose Load restarts them, are among these,
+        // so a model switch passing through stopped never clears their lists.
         if (!booleanValue(obj.running) && !EnginesListingModelsWhenStopped.includes(engineType)) {
             this.beginModelRefresh(engineType)
             this.stoppedModelEngines.add(engineType)
