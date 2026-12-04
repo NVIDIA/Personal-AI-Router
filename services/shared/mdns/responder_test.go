@@ -4,8 +4,10 @@
 package mdns
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"sort"
@@ -584,11 +586,26 @@ func TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneSendFails(t *testing.
 	// fixture index that resolves nowhere gets logged by index only. The
 	// ifIndex and WARN assertions above hold either way.
 	if ifi, err := net.InterfaceByIndex(1); err == nil {
-		assert.Contains(t, gotLogs, "iface="+ifi.Name,
+		assert.Contains(t, gotLogs, textAttr("iface", ifi.Name),
 			"the goodbye failure line must name the interface, not only its index")
 	}
 	assert.NotContains(t, gotLogs, "ifIndex=2",
 		"the interface whose send succeeded must not be reported as failed")
+}
+
+// textAttr is key=value as slog's text handler writes it, quoting included.
+// Windows names its loopback "Loopback Pseudo-Interface 1", and the handler
+// writes a value containing a space in quotes.
+func textAttr(key, value string) string {
+	var line bytes.Buffer
+	onlyAttrs := func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && (a.Key == slog.TimeKey || a.Key == slog.LevelKey || a.Key == slog.MessageKey) {
+			return slog.Attr{}
+		}
+		return a
+	}
+	slog.New(slog.NewTextHandler(&line, &slog.HandlerOptions{ReplaceAttr: onlyAttrs})).Info("", key, value)
+	return strings.TrimSuffix(line.String(), "\n")
 }
 
 // TestSendGoodbye_LogsWarnAndKeepsOtherInterfacesWhenOneGoodbyeCannotBePacked

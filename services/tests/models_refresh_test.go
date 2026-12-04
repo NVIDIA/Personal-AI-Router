@@ -55,6 +55,7 @@ func (s *swapModels) handler(t *testing.T) http.HandlerFunc {
 }
 
 func TestModelsPeriodicRefresh_ConvergesWithoutMDNSChange(t *testing.T) {
+	requireMulticastLoopback(t)
 	// Start with an empty inventory (engine present but serving no models yet).
 	stub := &swapModels{}
 	emptyByEngine := map[string][]string{"ollama": {}, "lmstudio": {}, "llamacpp": {}}

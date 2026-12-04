@@ -23,6 +23,7 @@ import (
 )
 
 func TestDiscovery_EnrichesModelsThroughHTTP(t *testing.T) {
+	requireMulticastLoopback(t)
 	const instance = "xproc-models-1"
 	cluster := newInterNodeCluster(t)
 	cluster.startModelsPeer(t, instance, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

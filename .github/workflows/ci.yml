@@ -62,43 +62,91 @@ jobs:
             - run: npm --prefix desktop run typecheck
             - run: npm --prefix desktop run lint
             - run: npm --prefix desktop run dead-code:check
-            - run: npm --prefix desktop run test:unit
+            # test:unit runs in the per-platform `tests` job below.
 
-    services:
-        name: Services build and tests
-        runs-on: ubuntu-latest
+    # Every test suite, on every platform PAIR ships on. The suites are not
+    # platform-neutral: services shell out, spawn engines, own ports and write
+    # app data differently per OS, and Windows-only failures used to be found by
+    # hand after merge. lint, typecheck, contracts and dead-code stay in the
+    # Linux-only job above because their output does not depend on the host.
+    #
+    # Native runners, never cross-compiled: a test has to execute on the
+    # architecture to say anything about it.
+    tests:
+        name: Tests (${{ matrix.name }})
+        runs-on: ${{ matrix.os }}
+        # Windows runners take several times longer than Linux over the same
+        # suites: process start, file I/O and Defender scanning each new binary.
+        timeout-minutes: 90
+        strategy:
+            # One platform failing should not hide the state of the other five.
+            fail-fast: false
+            matrix:
+                include:
+                    - name: linux-x64
+                      os: ubuntu-latest
+                    - name: linux-arm64
+                      os: ubuntu-24.04-arm
+                    - name: win-x64
+                      os: windows-latest
+                    - name: win-arm64
+                      os: windows-11-arm
+                    - name: mac-arm64
+                      os: macos-latest
+                    - name: mac-x64
+                      os: macos-15-intel
+        # Git Bash on Windows, so the loops below are one script everywhere.
+        defaults:
+            run:
+                shell: bash
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
             - uses: ./.github/actions/setup
               with:
                   go: 'true'
-            # Engine-manager orphan-reclaim tests need lsof and ss.
-            - run: sudo apt-get update -qq && sudo apt-get install -y -qq lsof iproute2
-            - run: npm --prefix desktop ci --prefer-offline
 
-            - name: Build modular binaries
-              run: npm --prefix desktop run build:modular-binaries -- --force
+            # Engine-manager orphan-reclaim tests find a port's owner with lsof
+            # or ss on Linux. Windows asks the TCP table directly and macOS
+            # ships lsof, so neither needs a tool installed.
+            - name: Install port-owner tools (Linux)
+              if: runner.os == 'Linux'
+              run: sudo apt-get update -qq && sudo apt-get install -y -qq lsof iproute2
 
-            # Skip shared/ and eap-noob/ (libraries) and tests/ (run separately
-            # below with a longer timeout — it also matches services/*/go.mod).
+            # Linux and Windows answer on all of 127.0.0.0/8; macOS answers
+            # only 127.0.0.1 until an alias is added. Without it the proxy and
+            # scanner tests that bind a second loopback address skip.
+            - name: Add a second loopback address (macOS)
+              if: runner.os == 'macOS'
+              run: sudo ifconfig lo0 alias 127.0.0.2 up
+
+            # Each test step below runs even when an earlier one failed, so one
+            # red suite does not hide the result of the others on this platform.
+
+            # Every module except tests/, which runs separately below with a
+            # longer timeout. shared/ and eap-noob/ are libraries, but their
+            # tests run here too: nothing else exercises them.
             - name: Go component tests
               run: |
                   failed=0
                   for d in services/*/go.mod; do
                     dir=$(dirname "$d")
                     name=$(basename "$dir")
-                    case "$name" in shared|eap-noob|tests) continue ;; esac
+                    case "$name" in tests) continue ;; esac
                     echo "==> go test $name"
-                    (cd "$dir" && go test ./... -count=1 -timeout=10m) || failed=1
+                    (cd "$dir" && go test ./... -count=1 -timeout=20m) || failed=1
                   done
                   exit $failed
 
+            # Builds every service binary itself (TestMain), so it needs no
+            # earlier build step.
             - name: Go cross-process tests
-              run: cd services/tests && go test ./... -count=1 -timeout=20m
+              if: ${{ !cancelled() }}
+              run: cd services/tests && go test ./... -count=1 -timeout=30m
 
             # Support tooling outside services/ has its own module and is not
             # matched by the glob above.
             - name: Go tooling tests
+              if: ${{ !cancelled() }}
               run: |
                   failed=0
                   for d in scripts/*/go.mod; do
@@ -108,8 +156,23 @@ jobs:
                   done
                   exit $failed
 
+            - name: Install desktop dependencies
+              id: npm
+              if: ${{ !cancelled() }}
+              run: npm --prefix desktop ci --prefer-offline
+
+            # The desktop app's native build path (`npm start` runs it), checked
+            # on the platform it builds for.
+            - name: Build modular binaries
+              if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+              run: npm --prefix desktop run build:modular-binaries -- --force
+
+            - name: Desktop unit tests
+              if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+              run: npm --prefix desktop run test:unit
+
     # The services tree has two independent build paths over the same Go code.
-    # The `services` job above drives `scripts/build-modular-binaries.ts`, which
+    # The `tests` job above drives `scripts/build-modular-binaries.ts`, which
     # cross-compiles for the desktop app. This drives `services/build.sh`, which
     # builds natively, parses versions.json with jq, stamps each binary with
     # `-ldflags -X main.Version`, and stages `build/bin`. They read versions and
