@@ -29,7 +29,7 @@ func TestNodeDetailHardware_ShowsAgeOfCachedGPUUtilization(t *testing.T) {
 		key: "peer", name: "peer", presence: presenceOnline,
 		infoReceivedAt: time.Now(),
 		info: &noderec.NodeInfo{
-			GPUs:           []noderec.GPUInfo{{Name: "Cached GPU", VramBytes: 8 << 30, UtilizationPercent: 73}},
+			GPUs:           []noderec.GPUInfo{{Name: "Cached GPU", VramBytes: 8 << 30, UtilizationPercent: 73, UtilizationKnown: true}},
 			CPU:            &noderec.CPUInfo{Name: "CPU", UtilizationPercent: 7},
 			Memory:         &noderec.MemoryInfo{TotalBytes: 32 << 30, UsedBytes: 12 << 30},
 			TelemetryValid: true, MSSince: 600000,
@@ -52,7 +52,7 @@ func TestNodeDetailHardware_IncludesTimeSinceSnapshotReceipt(t *testing.T) {
 		key: "peer", presence: presenceOnline,
 		infoReceivedAt: time.Now().Add(-2 * time.Minute),
 		info: &noderec.NodeInfo{
-			GPUs:           []noderec.GPUInfo{{Name: "Cached GPU", UtilizationPercent: 73}},
+			GPUs:           []noderec.GPUInfo{{Name: "Cached GPU", UtilizationPercent: 73, UtilizationKnown: true}},
 			TelemetryValid: true, MSSince: 600000,
 		},
 	})
