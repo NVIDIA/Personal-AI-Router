@@ -82,6 +82,7 @@ func initialDarwinMemorySnapshot(readMemory func() (uint64, bool)) *statsSnapsho
 	snap := &statsSnapshot{}
 	if used, ok := readMemory(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 	return snap
 }
@@ -145,6 +146,7 @@ func (c *statsCollector) decodeSystemSnapshot() *statsSnapshot {
 	}
 	if used, ok := c.readMemory(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 	return snap
 }
@@ -236,8 +238,10 @@ func dynamicGPUReadingFromIORegistry(data []byte, systemMemory uint64) (darwinGP
 			reading.utilizationSamples++
 		}
 		reading.stats[record.statsKey] = gpuStat{
-			VRAMUsed:       record.vramUsed,
-			UtilizationPct: record.utilizationPct,
+			VRAMUsed:         record.vramUsed,
+			VRAMKnown:        record.vramValid,
+			UtilizationPct:   record.utilizationPct,
+			UtilizationKnown: record.utilizationValid,
 		}
 	}
 	return reading, nil
