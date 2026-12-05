@@ -323,8 +323,9 @@ carried inside `/Applications/Strata.app` on macOS, and
 PowerShell one-line installer creates. So `engine:install` on a machine that has
 Strata fetches nothing and reports `installed: true`, on one that does not it
 fails with `no install block for this platform`, and `engine:uninstall` is
-declined with an error pointing at Strata's own uninstaller, since PAIR has no
-record of installing that copy. A Strata kept elsewhere stays reachable through
+declined, since PAIR has no record of installing that copy — and Strata ships no
+uninstall command to point at either, so removing it belongs to whoever
+installed it. A Strata kept elsewhere stays reachable through
 a user manifest override in the per-user `engines/` dir that names that CLI.
 
 Lifecycle runs in `command` mode, because `strata launch` leaves the server
@@ -341,7 +342,7 @@ API key); `launch --yes --no-tui --no-api-key --save-preset pair` is fixed, so
 neither an API key the health probe could not present nor a stop that reaches
 past PAIR's own instance ever enters the launch.
 
-Two manifest mechanisms stand in for the process ownership PAIR does not have:
+Three manifest mechanisms stand in for the process ownership PAIR does not have:
 
 - `adopt_port_files` reads the `*.ready.json` files Strata writes in its runtime
   state directory, which is wherever Strata's own rule puts it: `~/.local/state/strata/runtime`
@@ -358,6 +359,15 @@ Two manifest mechanisms stand in for the process ownership PAIR does not have:
   the `launch` folder beside those markers, again under any of those roots),
   so the settings page can show the port, model and arguments a Strata
   the user started elsewhere really runs with, read-only.
+- `loaded_model_files` answers what an instance serves when that instance will
+  not say. An instance the user started keeps an API key, so its `/health`
+  answers and `GET /v1/models` is a `401`: PAIR sees Strata running yet reports
+  nothing loaded, which also means inference cannot be routed to it. The record
+  Strata writes for its own launcher names the model and the bound port, so the
+  same files are read for `model_id` too, and only a record whose port is the one
+  PAIR is pointed at counts - one record per instance would otherwise report
+  every Strata on the machine. Nothing here authenticates to the engine, so a
+  name Strata answers by but never recorded (an alias) is not reported.
 - `block_start_files` refuses **Start** while a `*.child.json` or `*.ready.json`
   marker still names a live PID, because that Strata already serves under its
   own desktop app or another launcher and a second instance would collide with

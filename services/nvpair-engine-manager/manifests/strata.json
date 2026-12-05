@@ -25,7 +25,8 @@
       "runtime": {
         "cli": "%LOCALAPPDATA%\\Strata\\terminal\\current\\bin\\strata.cmd",
         "adopt_port_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"], "instance_info": { "config_dirs": ["%LOCALAPPDATA%\\Strata\\launch", "~\\AppData\\Local\\Strata\\launch"] } },
-        "block_start_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.child.json", "%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.child.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.child.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"], "pid_field": "pid", "started_field": "started" }
+        "block_start_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.child.json", "%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.child.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.child.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"], "pid_field": "pid", "started_field": "started" },
+        "loaded_model_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"] }
       }
     }
   },
@@ -48,6 +49,7 @@
     "port": 8091,
     "adopt_port_files": { "globs": ["~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.ready.json"], "port_field": "bound_port", "instance_info": { "config_dirs": ["~/.local/state/strata/launch", "$XDG_STATE_HOME/strata/launch"], "strip_prefix": "launch-", "args_field": "args_written", "model_field": "model_name" } },
     "block_start_files": { "globs": ["~/.local/state/strata/runtime/*.child.json", "~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.child.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.child.json", "$STRATA_RUNTIME_DIR/*.ready.json"] },
+    "loaded_model_files": { "globs": ["~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.ready.json"], "port_field": "bound_port", "field": "model_id" },
     "ready": { "http": "http://127.0.0.1:{port}/health", "status": 200, "timeout_s": 1800, "json_match": { "field": "service", "value": "strata" } },
     "health": { "http": "http://127.0.0.1:{port}/health", "status": 200, "interval_s": 10, "json_match": { "field": "service", "value": "strata" } }
   },
@@ -58,7 +60,7 @@
       "result": { "array": "models", "field": "id" }
     },
     "loaded_models": {
-      "description": "List the model this Strata instance is serving (it serves exactly one). The name it reports is what peers and the proxy route inference requests by.",
+      "description": "List the model this Strata instance is serving (it serves exactly one). The name it reports is what peers and the proxy route inference requests by. An instance the person started themselves keeps an API key, so this call answers 401; runtime.loaded_model_files then supplies the same name from the record Strata wrote for its own launcher.",
       "http": { "method": "GET", "path": "/v1/models" },
       "result": { "array": "data", "field": "id" }
     },

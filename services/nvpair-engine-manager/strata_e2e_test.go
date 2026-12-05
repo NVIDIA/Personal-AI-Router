@@ -203,7 +203,11 @@ func writeStrataE2EManifest(t *testing.T, dir string) {
 	// file probes are pinned empty rather than deleted.
 	pinnedRuntime := pinned["runtime"].(map[string]any)
 	pinnedRuntime["adopt_port_files"] = map[string]any{"globs": []any{}}
+	// The served-model records read the same list of files for a different
+	// answer, so they are pinned empty too: a real instance's record would
+	// otherwise be reported as this test engine's loaded model.
 	pinnedRuntime["block_start_files"] = map[string]any{"globs": []any{}}
+	pinnedRuntime["loaded_model_files"] = map[string]any{"globs": []any{}}
 	doc["platforms"] = map[string]any{host: pinned}
 
 	// Shared defaults still merge into every platform block, so the top-level
@@ -221,6 +225,7 @@ func writeStrataE2EManifest(t *testing.T, dir string) {
 			shared["cli"] = fakeStrataBin
 			shared["adopt_port_files"] = map[string]any{"globs": []any{}}
 			shared["block_start_files"] = map[string]any{"globs": []any{}}
+			shared["loaded_model_files"] = map[string]any{"globs": []any{}}
 			// The stock port only ever appears in a fixed-port launch; the
 			// reserved loopback port keeps this off any real engine's listener.
 			shared["port"] = float64(port)

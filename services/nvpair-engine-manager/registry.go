@@ -242,6 +242,25 @@ type Runtime struct {
 	// second instance would collide with it. Markers whose process died are
 	// ignored, and PAIR never deletes one.
 	BlockStartFiles *BlockStartFiles `json:"block_start_files,omitempty"`
+	// LoadedModelFiles reports what a running instance serves by reading the
+	// state files the engine writes for itself. It is a fallback, used only when
+	// the engine refuses to answer a query about what it serves: Strata keeps an
+	// API key on an instance the person started themselves, so /health answers
+	// and GET /v1/models is a 401.
+	LoadedModelFiles *LoadedModelFiles `json:"loaded_model_files,omitempty"`
+}
+
+// LoadedModelFiles points at the engine-written JSON files that record the
+// model an instance serves. Globs and PortField follow the same rules as
+// adopt_port_files. PortField is required: an engine that writes one record per
+// instance otherwise answers for every instance on the machine, and a model
+// served on a port PAIR is not pointed at is not one it can route to.
+type LoadedModelFiles struct {
+	Globs     []string `json:"globs"`
+	PortField string   `json:"port_field"`
+	// Field is the dot-separated key inside a file whose value names a model: a
+	// string, or an array of strings.
+	Field string `json:"field"`
 }
 
 // BlockStartFiles names JSON markers whose recorded process gates a start.
@@ -1006,6 +1025,22 @@ func (p *Platform) validate(key string) error {
 				if strings.TrimSpace(dir) == "" {
 					return fmt.Errorf("platform %q: adopt_port_files.instance_info config_dirs cannot be blank", key)
 				}
+			}
+		}
+	}
+	if lmf := p.Runtime.LoadedModelFiles; lmf != nil && len(lmf.Globs) > 0 {
+		// Empty globs are legal like the siblings: a user override deep-merges,
+		// so replacing the list with [] disables the fallback.
+		if strings.TrimSpace(lmf.Field) == "" || strings.TrimSpace(lmf.PortField) == "" {
+			return fmt.Errorf("platform %q: loaded_model_files needs both field and port_field, "+
+				"or the records of every instance on the machine answer for this one", key)
+		}
+		for _, g := range lmf.Globs {
+			if strings.TrimSpace(g) == "" {
+				return fmt.Errorf("platform %q: loaded_model_files glob cannot be blank", key)
+			}
+			if _, err := filepath.Match(g, ""); errors.Is(err, filepath.ErrBadPattern) {
+				return fmt.Errorf("platform %q: loaded_model_files glob %q is not a valid glob pattern", key, g)
 			}
 		}
 	}

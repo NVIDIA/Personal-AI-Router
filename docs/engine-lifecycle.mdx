@@ -86,7 +86,11 @@ When you install an engine, consider the following:
   because its health endpoint identifies it. While a Strata you started
   outside PAIR is running, its **Settings** page shows the port, model and
   launch arguments from Strata's own state files, read-only - PAIR displays
-  what the instance actually runs with, and never changes it.
+  what the instance actually runs with, and never changes it. Those files are
+  also how PAIR learns which model it serves: an instance you started keeps an
+  API key, so it answers no question about its own model, and without that
+  record PAIR would list Strata as running with nothing loaded and could not
+  route inference to it.
 - When PAIR installs llama.cpp, Windows and Linux download fixed
   checksum-pinned CUDA server/runtime archives. Apple silicon Macs download the
   standard Metal-enabled archive, and Intel Macs download the CPU-only build,
