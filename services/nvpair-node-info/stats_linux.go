@@ -107,6 +107,7 @@ func initialMemorySnapshot(readUsed func() (uint64, bool)) *statsSnapshot {
 	snap := &statsSnapshot{}
 	if used, ok := readUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 	return snap
 }
@@ -140,6 +141,7 @@ func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 
 	if used, ok := readMemoryUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 
 	gpu := make(map[string]gpuStat)
@@ -330,10 +332,12 @@ func parseNvidiaDynamic(out string) (map[string]gpuStat, int) {
 				pct = 100
 			}
 			stat.UtilizationPct = uint32(pct)
+			stat.UtilizationKnown = true
 			utilizationSamples++
 		}
 		if mib, err := strconv.ParseUint(fields[2], 10, 64); err == nil {
 			stat.VRAMUsed = mib * 1024 * 1024
+			stat.VRAMKnown = true
 		}
 		res[uuid] = stat
 	}

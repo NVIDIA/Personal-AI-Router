@@ -44,7 +44,7 @@ func TestNodesView_SeedsDetailFromDiscoverySnapshot(t *testing.T) {
 				IdentityVerification: verification, Name: "gpu-host",
 				IPAddress: "192.0.2.10", Port: 14318,
 				Info: &noderec.NodeInfo{
-					GPUs:           []noderec.GPUInfo{{Name: "Test GPU", VramBytes: 8 << 30, UtilizationPercent: 42}},
+					GPUs:           []noderec.GPUInfo{{Name: "Test GPU", VramBytes: 8 << 30, UtilizationPercent: 42, UtilizationKnown: true}},
 					CPU:            &noderec.CPUInfo{Name: "Test CPU", Cores: 8},
 					Memory:         &noderec.MemoryInfo{TotalBytes: 32 << 30, UsedBytes: 12 << 30},
 					TelemetryValid: true,
@@ -89,7 +89,7 @@ func TestNodesView_UpdatesOpenDetailFromCurrentRecord(t *testing.T) {
 				IdentityVerification: verification,
 				Info: noderec.NodeInfo{
 					HostUUID: "host", TelemetryValid: true,
-					GPUs: []noderec.GPUInfo{{Name: "Live GPU", UtilizationPercent: 61}},
+					GPUs: []noderec.GPUInfo{{Name: "Live GPU", UtilizationPercent: 61, UtilizationKnown: true}},
 				},
 			}))
 			assert.Contains(t, v.View(), "Live GPU")
@@ -245,7 +245,7 @@ func TestNodesView_PreservesHardwareAgeAcrossTicksAndRefreshesItOnUpdates(t *tes
 		HostUUID: "host", DiscoveryRecordID: "peer:host",
 		IdentityVerification: noderec.IdentityPinned, Name: "host",
 		Info: &noderec.NodeInfo{
-			HostUUID: "host", GPUs: []noderec.GPUInfo{{Name: "GPU", UtilizationPercent: 73}},
+			HostUUID: "host", GPUs: []noderec.GPUInfo{{Name: "GPU", UtilizationPercent: 73, UtilizationKnown: true}},
 			TelemetryValid: true, MSSince: 0,
 		},
 	}

@@ -33,7 +33,9 @@ function pushMetric(arr: PerformanceMetric[], value: number | undefined, timesta
     if (arr.length >= MAX_DATA_POINTS) {
         arr.shift()
     }
-    arr.push({ timestamp, value: value ?? 0 })
+    // An absent reading is kept absent: it is the renderer's only signal that the
+    // node never measured this metric, and a zero here would claim an idle device.
+    arr.push({ timestamp, value })
 }
 
 function createPrefill(baseTs: number): PerformanceMetric[] {

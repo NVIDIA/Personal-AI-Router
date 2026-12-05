@@ -3,7 +3,8 @@
 
 export interface PerformanceMetric {
     timestamp: number
-    value: number
+    /** Percentage, or absent when the node did not measure this metric. */
+    value?: number
 }
 
 export type JobsFilterType = 'active' | 'completed' | 'failed' | 'cancelled'

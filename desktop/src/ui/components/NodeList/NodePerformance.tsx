@@ -8,6 +8,11 @@ import type { NodeItem } from '@/shared/types/nodes'
 import { useMetricsStore } from '@/ui/stores/metrics.store'
 import { getGpuColor, getVramColor } from '@/ui/utils/colors'
 import { formatBytes } from '@/ui/utils/formatters'
+import {
+    formatBytesAtPercent,
+    formatMetricPercent,
+    latestMetricValue
+} from '@/ui/utils/metric-value'
 import { CHART_COLORS } from '@/ui/constants/colors'
 
 export default function NodePerformance({
@@ -84,13 +89,6 @@ export default function NodePerformance({
             0
         )
 
-        // Helper to get the latest value from a metric data array
-        const getLatestValue = (data: { timestamp: number; value: number }[]) => {
-            if (data.length === 0) return 0
-            const value = data[data.length - 1].value
-            return value ?? 0 // Treat undefined as 0
-        }
-
         return {
             // Detailed view lists every detected GPU (incl. iGPUs); only the
             // radial filters to inference-ready GPUs (via inferenceHardwareIds).
@@ -103,18 +101,18 @@ export default function NodePerformance({
                     name: gpu.name,
                     vramTotal: gpu.vramTotal,
                     vramFormatted: formatBytes(gpu.vramTotal, 1),
-                    utilization: gpuUtilData ? getLatestValue(gpuUtilData.data) : 0,
-                    vramUsage: gpuVramData ? getLatestValue(gpuVramData.data) : 0,
+                    utilization: latestMetricValue(gpuUtilData?.data ?? []),
+                    vramUsage: latestMetricValue(gpuVramData?.data ?? []),
                     color: getGpuColor(index),
                     vramColor: getVramColor(index)
                 }
             }),
             cpuCores: node.topology.cpu.cores,
             cpuModel: node.topology.cpu.model,
-            cpuUtilization: nodeMetrics ? getLatestValue(nodeMetrics.cpuUtilization) : 0,
+            cpuUtilization: latestMetricValue(nodeMetrics?.cpuUtilization ?? []),
             memory: formatBytes(node.topology.ram, 1),
             memoryTotal: node.topology.ram,
-            memoryUsage: nodeMetrics ? getLatestValue(nodeMetrics.memoryUsage) : 0,
+            memoryUsage: latestMetricValue(nodeMetrics?.memoryUsage ?? []),
             storage: formatBytes(totalStorage, 1)
         }
     }, [node, nodeMetrics])
@@ -199,7 +197,7 @@ export default function NodePerformance({
                                     >
                                         <Text kind="body/regular/sm">Usage</Text>
                                         <Text kind="body/regular/sm">
-                                            {Math.floor(gpu.utilization)}%
+                                            {formatMetricPercent(gpu.utilization)}
                                         </Text>
                                     </Flex>
                                 </Flex>
@@ -238,11 +236,8 @@ export default function NodePerformance({
                                     >
                                         <Text kind="body/regular/sm">VRAM</Text>
                                         <Text kind="body/regular/sm">
-                                            {formatBytes(
-                                                Math.floor((gpu.vramTotal * gpu.vramUsage) / 100),
-                                                1
-                                            )}{' '}
-                                            / {gpu.vramFormatted}
+                                            {formatBytesAtPercent(gpu.vramUsage, gpu.vramTotal)} /{' '}
+                                            {gpu.vramFormatted}
                                         </Text>
                                     </Flex>
                                 </Flex>
@@ -283,7 +278,7 @@ export default function NodePerformance({
                             {hardwareInfo.cpuModel}
                         </Text>
                         <Text kind="body/regular/sm">
-                            {Math.floor(hardwareInfo.cpuUtilization)}%{' '}
+                            {formatMetricPercent(hardwareInfo.cpuUtilization)}{' '}
                             {hardwareInfo.cpuCores ? `(${hardwareInfo.cpuCores} cores)` : ''}
                         </Text>
                     </Stack>
@@ -319,11 +314,9 @@ export default function NodePerformance({
                     >
                         <Text kind="body/semibold/sm">Memory</Text>
                         <Text kind="body/regular/sm">
-                            {formatBytes(
-                                Math.floor(
-                                    (hardwareInfo.memoryTotal * hardwareInfo.memoryUsage) / 100
-                                ),
-                                1
+                            {formatBytesAtPercent(
+                                hardwareInfo.memoryUsage,
+                                hardwareInfo.memoryTotal
                             )}{' '}
                             / {hardwareInfo.memory}
                         </Text>

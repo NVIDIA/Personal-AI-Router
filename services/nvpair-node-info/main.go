@@ -34,6 +34,15 @@ type GPUInfo struct {
 	VramUsedBytes      uint64 `json:"vram_used_bytes,omitempty"`
 	UtilizationPercent uint32 `json:"utilization_percent,omitempty"`
 
+	// VramUsedKnown and UtilizationKnown report whether the operating system
+	// actually supplied the paired reading. Absent means not measured, which is
+	// not the same as a measured zero: a GPU whose counters went unreadable must
+	// not be scheduled as if it were idle. Both stay false when the adapter's
+	// dynamic key stops matching what the collector reports, which is what a
+	// driver update on Windows does to the LUID.
+	VramUsedKnown    bool `json:"vram_used_known,omitempty"`
+	UtilizationKnown bool `json:"utilization_known,omitempty"`
+
 	// statsKey is the opaque per-adapter identifier used to join this
 	// static GPUInfo against statsCollector.Snapshot() results. Its
 	// form is platform-specific: on Windows it's the PDH instance-name
@@ -212,11 +221,15 @@ func publishInfoUpdates(ctx context.Context, out *applog.Notifier, snapshot func
 // exercise the merge without standing up a collector or HTTP server.
 //
 // GPUs whose statsKey doesn't appear in snap.GPU (host with no dynamic GPU
-// source, counter absent, or a just-plugged-in adapter the collector hasn't
-// seen yet) keep their zero-valued dynamic fields, which the omitempty tags
-// drop from JSON. GPUs explicitly marked usesSystemMemoryUsage are the
-// exception: their VRAM-used value is the independently sampled system-memory
-// usage, so it remains available even when dynamic nvidia-smi collection is not.
+// source, counter absent, or an adapter whose dynamic key moved, as happens
+// after a Windows driver update) keep zero-valued dynamic fields with both
+// provenance flags false, and the omitempty tags drop those fields from JSON.
+// GPUs explicitly marked usesSystemMemoryUsage are the exception: their
+// VRAM-used value is the independently sampled system-memory usage, so it is
+// known whenever that sample is.
+//
+// A field is only published when its provenance flag is set, so a value on the
+// wire always means the operating system measured it.
 //
 // cpuStatic is nil when static CPU introspection failed; memTotal is zero when
 // physical-memory introspection failed. Both conditions omit their respective
@@ -229,14 +242,19 @@ func buildResponseAt(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, snap s
 	outGPUs := mergeGPUInventory(gpus, snap.GPUInventory)
 	for i := range outGPUs {
 		gpu := &outGPUs[i]
-		if gpu.usesSystemMemoryUsage {
+		if gpu.usesSystemMemoryUsage && snap.MemUsedKnown {
 			gpu.VramUsedBytes = snap.MemUsedBytes
+			gpu.VramUsedKnown = true
 		}
 		if s, ok := snap.GPU[gpu.statsKey]; ok {
-			if !gpu.usesSystemMemoryUsage {
+			if !gpu.usesSystemMemoryUsage && s.VRAMKnown {
 				gpu.VramUsedBytes = s.VRAMUsed
+				gpu.VramUsedKnown = true
 			}
-			gpu.UtilizationPercent = s.UtilizationPct
+			if s.UtilizationKnown {
+				gpu.UtilizationPercent = s.UtilizationPct
+				gpu.UtilizationKnown = true
+			}
 		}
 	}
 
@@ -430,6 +448,13 @@ func main() {
 		}
 	}
 
+	// The inventory is replaceable because detection is the one input the
+	// operating system can change under a running process: a Windows driver
+	// update reassigns adapter identity, after which every dynamic reading joins
+	// on a key this list does not contain.
+	inventory := newGPUInventory(gpus)
+	gpuRefresher := newGPUInventoryRefresher(detectGPUs)
+
 	cpu := detectCPU()
 	if cpu != nil {
 		log.Printf("detected CPU: %s (%d cores)", cpu.Name, cpu.Cores)
@@ -469,7 +494,7 @@ func main() {
 	}
 
 	snapshot := func() NodeInfoResponse {
-		return buildResponse(gpus, cpu, memTotal, collector.Snapshot(), hostUUID, clusterPrincipal())
+		return buildResponse(inventory.load(), cpu, memTotal, collector.Snapshot(), hostUUID, clusterPrincipal())
 	}
 	metadata := &peerMetadata{}
 	mux := http.NewServeMux()
@@ -607,6 +632,13 @@ func main() {
 	infoTicks := time.NewTicker(2 * time.Second)
 	defer infoTicks.Stop()
 	go publishInfoUpdates(ctx, notifier, snapshot, infoTicks.C)
+
+	// Watch for the operating system moving adapter identity under this process
+	// and republish the inventory when it does. The collector already reads what
+	// the OS reports, so a pass costs a map scan unless something is unlisted.
+	go refreshGPUInventory(ctx, gpuInventoryRefreshCheckInterval, inventory, func() map[string]gpuStat {
+		return collector.Snapshot().GPU
+	}, gpuRefresher)
 
 	go applog.StdinRPC(notifier, func(msg applog.StdinMessage) {
 		handleClusterIdentity(msg, identity)
