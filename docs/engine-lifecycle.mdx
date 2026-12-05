@@ -177,7 +177,11 @@ When you install an engine, consider the following:
   reachable through a user manifest in the per-user `engines/` directory that
   points the CLI at that copy. While Strata already serves under its desktop app
   or another launcher, PAIR refuses **Start** until that owner stops it; PAIR
-  never deletes another launcher's state files. `strata launch` starts the
+  never deletes another launcher's state files. PAIR sends the saved launch text
+  as it stands, and Strata downloads any model that text names and the machine
+  does not already have, so set it to a model that is installed: `strata models
+  list` names them, and `strata launch --plan ...` reports what a launch would
+  do without starting a server or fetching anything. `strata launch` starts the
   server detached, so PAIR drives it through its CLI and follows the server's
   health endpoint instead of owning the process, and stop and **Eject** go
   through `strata launch --stop --preset pair`, naming the launch PAIR started:

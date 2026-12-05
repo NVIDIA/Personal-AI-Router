@@ -351,7 +351,17 @@ The saved launch text is editable only through the reviewed controls `--port`
 and `--access` (`local` for loopback, `lan` for every interface address with no
 API key); `launch --yes --no-tui --no-api-key --save-preset pair` is fixed, so
 neither an API key the health probe could not present nor a stop that reaches
-past PAIR's own instance ever enters the launch.
+past PAIR's own instance ever enters the launch. What enters it is the saved
+launch text as it stands, and `strata launch` fetches any model that text names
+and the machine lacks, so the reviewed controls deliberately do not touch
+`--family` or `--model`: someone editing them is choosing weights, and Strata's
+own `models list` (or `launch --plan`, which downloads nothing) says what is
+there. Note that the two Strata commands that name models do not always agree on
+the name: on a host whose run configs were made by the desktop app, `models list`
+reports short tags (`iq3_s`) while the record of a running instance names the
+model canonically (`qwen3.8-flash-next-unsloth-ud-iq3_xxs`). PAIR reports each as
+the engine gives it, so a model it reports as loaded is not necessarily one of
+the listed ids.
 
 Three manifest mechanisms stand in for the process ownership PAIR does not have:
 
