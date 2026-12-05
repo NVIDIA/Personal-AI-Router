@@ -240,6 +240,9 @@ interface ModularGpu {
     vramBytes: number
     vramUsedBytes: number
     utilizationPercent: number
+    /** Whether the node measured the paired reading. Absent on the wire means not measured. */
+    vramUsedKnown: boolean
+    utilizationKnown: boolean
 }
 
 interface ModularCpu {
@@ -549,7 +552,9 @@ function gpuArrayValue(value: JsonValue | undefined): ModularGpu[] {
             name: stringValue(obj.name),
             vramBytes: numberValue(obj.vram_bytes),
             vramUsedBytes: numberValue(obj.vram_used_bytes),
-            utilizationPercent: numberValue(obj.utilization_percent)
+            utilizationPercent: numberValue(obj.utilization_percent),
+            vramUsedKnown: booleanValue(obj.vram_used_known),
+            utilizationKnown: booleanValue(obj.utilization_known)
         })
     }
     return gpus.sort((left, right) => nvidiaGpuRank(left) - nvidiaGpuRank(right))
@@ -681,21 +686,29 @@ function toNodeItem(node: ModularNode, selfId: string | null): NodeItem {
 }
 
 function toMetrics(node: ModularNode, timestamp: number): NodeItemMetrics {
+    // Absent, not zero: the cpu and memory objects are missing when the node could
+    // not measure them, and a rendered zero claims an idle machine.
     const memoryUsage =
         node.memory && node.memory.totalBytes > 0
             ? (node.memory.usedBytes / node.memory.totalBytes) * 100
-            : 0
+            : undefined
     const current = {
         timestamp,
-        cpuUtilization: node.cpu?.utilizationPercent ?? 0,
+        cpuUtilization: node.cpu ? node.cpu.utilizationPercent : undefined,
         memoryUsage,
+        // A GPU the node could not read carries no percentage. Sending the zero it
+        // leaves behind would draw a card running inference as the idlest in the
+        // cluster, which is how one node took 94% of the jobs.
         gpuUtilization: node.gpus.map((gpu, index) => ({
             id: `${node.id}:gpu:${index}`,
-            value: gpu.utilizationPercent
+            value: gpu.utilizationKnown ? gpu.utilizationPercent : undefined
         })),
         gpuVramUsage: node.gpus.map((gpu, index) => ({
             id: `${node.id}:gpu:${index}`,
-            value: gpu.vramBytes > 0 ? (gpu.vramUsedBytes / gpu.vramBytes) * 100 : 0
+            value:
+                gpu.vramUsedKnown && gpu.vramBytes > 0
+                    ? (gpu.vramUsedBytes / gpu.vramBytes) * 100
+                    : undefined
         }))
     }
     return { id: node.id, current, historical: [current] }
