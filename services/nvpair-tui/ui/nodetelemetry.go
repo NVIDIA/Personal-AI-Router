@@ -15,7 +15,7 @@ import (
 func hardwareSummary(t noderec.NodeInfo) []string {
 	lines := make([]string, 0, len(t.GPUs)+2)
 	for _, g := range t.GPUs {
-		lines = append(lines, "  "+gpuLine(g, t.TelemetryValid, t.MSSince))
+		lines = append(lines, "  "+gpuLine(g, t.MSSince))
 	}
 	if t.CPU != nil {
 		name := t.CPU.Name
@@ -35,20 +35,27 @@ func hardwareSummary(t noderec.NodeInfo) []string {
 	return lines
 }
 
-// gpuLine renders one GPU. Utilization is omitted when the node reports its
-// dynamic sample as unusable, rather than printing a zero that reads as idle.
-func gpuLine(g noderec.GPUInfo, valid bool, msSince int64) string {
+// gpuLine renders one GPU. Fields the node did not measure are left blank rather
+// than printed as zero: the node-wide telemetry flag says nothing about this
+// adapter's counters, and a rendered 0% reads as a card sitting idle.
+func gpuLine(g noderec.GPUInfo, msSince int64) string {
 	name := g.Name
 	if name == "" {
 		name = "GPU"
 	}
 	util := "  --%"
-	if valid {
+	// Every collector publishes all adapter readings from one snapshot, so the
+	// snapshot's age is also this adapter's age.
+	if g.UtilizationKnown {
 		util = fmt.Sprintf("%3d%% (%s ago)", g.UtilizationPercent, hardwareSampleAge(msSince))
 	}
 	line := fmt.Sprintf("%-28s %s", truncate(name, 28), util)
 	if g.VramBytes > 0 {
-		line += fmt.Sprintf("  %s / %s", humanBytes(g.VramUsedBytes), humanBytes(g.VramBytes))
+		used := "  --"
+		if g.VramUsedKnown {
+			used = "  " + humanBytes(g.VramUsedBytes)
+		}
+		line += fmt.Sprintf("%s / %s", used, humanBytes(g.VramBytes))
 	}
 	return line
 }
