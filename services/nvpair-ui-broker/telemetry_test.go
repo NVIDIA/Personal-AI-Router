@@ -251,13 +251,13 @@ func TestIngestTelemetry_IncludesTimeWaitingInBroker(t *testing.T) {
 func TestManualTelemetry_ReprojectsSurvivingAliasAtOriginalAge(t *testing.T) {
 	b := newManualTestBroker()
 	first := manualStatus("first", "10.0.0.1", "node-a")
-	first.GPUs = []GPUInfo{{UtilizationPercent: 25}}
+	first.GPUs = []GPUInfo{{UtilizationPercent: 25, UtilizationKnown: true}}
 	first.TelemetryValid = true
 	first.MSSince = 100
 	b.upsertManualNodeAt(first, time.Now().Add(-2*time.Second))
 
 	second := manualStatus("second", "10.0.0.2", "node-a")
-	second.GPUs = []GPUInfo{{UtilizationPercent: 80}}
+	second.GPUs = []GPUInfo{{UtilizationPercent: 80, UtilizationKnown: true}}
 	second.TelemetryValid = true
 	b.upsertManualNode(second)
 	b.removeManualNode("second")
@@ -270,6 +270,59 @@ func TestManualTelemetry_ReprojectsSurvivingAliasAtOriginalAge(t *testing.T) {
 
 	b.removeManualNode("first")
 	require.Empty(t, b.telemetry.Snapshot(time.Now()), "final manual alias left telemetry cached")
+}
+
+// TestManualTelemetry_StatesWhetherTheManualNodeMeasuredItsGPU proves a manually
+// added node cannot claim an idle GPU it never measured. Its hardware probe
+// carries the same provenance flags a scanned node does, and the reduction from
+// per-adapter readings to one node-wide figure must not publish a zero no counter
+// supplied: a fresh zero reads to the scheduler as the freest machine in the
+// cluster, which is how one node with unread counters took 94% of the jobs.
+func TestManualTelemetry_StatesWhetherTheManualNodeMeasuredItsGPU(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		gpus            []GPUInfo
+		wantUtilization uint32
+		wantKnown       bool
+	}{
+		{
+			name:            "a measured idle GPU arrives as known",
+			gpus:            []GPUInfo{{UtilizationPercent: 0, UtilizationKnown: true}},
+			wantUtilization: 0,
+			wantKnown:       true,
+		},
+		{
+			name:            "a reading without provenance arrives as unknown",
+			gpus:            []GPUInfo{{UtilizationPercent: 0}},
+			wantUtilization: 0,
+			wantKnown:       false,
+		},
+		{
+			name:            "an unread adapter cannot hide the one that reported",
+			gpus:            []GPUInfo{{UtilizationPercent: 0}, {UtilizationPercent: 66, UtilizationKnown: true}},
+			wantUtilization: 66,
+			wantKnown:       true,
+		},
+		{
+			name:            "a node reporting no reading for any adapter arrives as unknown",
+			gpus:            []GPUInfo{{UtilizationPercent: 0}, {UtilizationPercent: 0}},
+			wantUtilization: 0,
+			wantKnown:       false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := newManualTestBroker()
+			status := manualStatus("manual-entry", "10.0.0.9", "manual-gpu-node")
+			status.GPUs = test.gpus
+			status.TelemetryValid = true
+			b.upsertManualNode(status)
+
+			snapshot := b.telemetry.Snapshot(time.Now())
+			require.Len(t, snapshot, 1, "manual telemetry reached the scheduler feed")
+			assert.Equal(t, test.wantUtilization, snapshot[0].GPUUtilizationPct, "node-wide utilization")
+			assert.Equal(t, test.wantKnown, snapshot[0].GPUUtilizationKnown, "whether anything was measured")
+		})
+	}
 }
 
 func TestLiveTelemetry_IncludesTimeWaitingForSchedulerFeed(t *testing.T) {
