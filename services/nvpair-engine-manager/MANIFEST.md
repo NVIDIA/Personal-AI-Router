@@ -43,11 +43,20 @@ An invalid existing override is left intact and the save fails.
 ## Top-level fields
 
 For editable launch settings, `runtime.editable_launch` declares optional
-`fixed_args`, command-mode `start_index` (default zero), and `controls` that
-bind an engine's syntax to PAIR's policy fields. The bundled manifests reference
+`fixed_args`, command-mode `start_index` (default zero), optional
+`reserved_flags`, and `controls` that bind an engine's syntax to PAIR's policy
+fields. The bundled manifests reference
 [manifest.schema.json](manifest.schema.json) for editor validation. Engine-manager
 also validates bindings at load, including cross-control constraints that JSON
 Schema does not express. Unknown properties inside `editable_launch` are errors.
+
+`fixed_args` are emitted before anything the user supplies, and most engines
+honour the last occurrence of a flag, so a value-bearing fixed flag can be
+undone by the same flag appearing later. `reserved_flags` names those flags: a
+user argument that repeats one is refused when settings are saved, in either
+`--name value` or `--name=value` spelling, including after a `--` separator. A
+reserved flag must also appear in `fixed_args` - the list protects a policy PAIR
+sets, it is not a way to restrict the user for no reason.
 
 ```json
 "editable_launch": {

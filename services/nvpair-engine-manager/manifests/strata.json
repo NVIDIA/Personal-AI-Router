@@ -34,6 +34,7 @@
     "cli": "~/.local/bin/strata",
     "editable_launch": {
       "fixed_args": ["launch", "--yes", "--no-tui", "--no-api-key", "--save-preset", "pair"],
+      "reserved_flags": ["--save-preset"],
       "controls": [
         { "flags": ["--access"], "value": "{network.access}" },
         { "flags": ["--port"], "value": "{server.port}" }

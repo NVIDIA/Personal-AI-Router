@@ -78,6 +78,8 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 			// Never an API key the health probe could not present. The access
 			// kind itself is editable text (local or lan), not a fixed arg.
 			assert.Contains(t, platform.Runtime.EditableLaunch.FixedArgs, "--no-api-key")
+			assert.Equal(t, []string{"--save-preset"}, platform.Runtime.EditableLaunch.ReservedFlags,
+				"the flag that names PAIR's launch cannot be repeated by the user")
 			require.NotEmpty(t, platform.Runtime.Start)
 			assert.Contains(t, platform.Runtime.Start[0], "--access")
 			assert.Contains(t, platform.Runtime.Start[0], "local")

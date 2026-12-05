@@ -357,6 +357,14 @@ func (e *Executor) previewLaunchLocked(st *engineState, request settings.Request
 		}
 		i = last
 		if control == nil {
+			if flag := reservedFlagToken(policy.ReservedFlags, tokens[i]); flag != "" {
+				// PAIR already emitted this flag with its own value, and the
+				// engine honours the last one it sees, so a copy here would
+				// replace PAIR's policy with an unchecked value - and for the
+				// flag that names PAIR's launch, leave an engine PAIR can no
+				// longer stop.
+				return fail(fmt.Sprintf("%s is set by PAIR for this engine and cannot be repeated here.", flag))
+			}
 			result.Args = append(result.Args, tokens[i])
 			continue
 		}

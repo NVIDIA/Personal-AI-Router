@@ -147,11 +147,20 @@ func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 					// are refused here - they move the server off loopback and the
 					// readiness probe would hang until its 30-minute timeout.
 					// --no-api-key is fixed because PAIR's probe and proxy cannot
-					// present a key Strata would mint.
-					require.Equal(t, []string{"launch", "--yes", "--no-tui", "--no-api-key"}, policy.FixedArgs, "Strata serve subcommand and access policy are not fixed")
+					// present a key Strata would mint. --save-preset pair is fixed
+					// because it is what scopes `launch --stop` to PAIR's instance:
+					// a bare stop ends every launch on the machine, so a stop that
+					// cannot name its launch would reach into the user's other
+					// work. It is in the fixed part for the same reason - the
+					// editable text cannot drop it.
+					require.Equal(t, []string{"launch", "--yes", "--no-tui", "--no-api-key", "--save-preset", "pair"}, policy.FixedArgs,
+						"Strata serve subcommand, access policy and launch identity are not fixed")
 					require.Equal(t, []LaunchControl{{Value: "{network.access}", Flags: []string{"--access"}}, {Value: "{server.port}", Flags: []string{"--port"}}}, policy.Controls, "incomplete Strata controls")
 					valid = []string{"--access local --port 23456", "--access lan --port=23456", "--access Lan --port 23456", "--port 23456 --family qwen --model q2_0"}
-					invalid = []string{"--access address --port 23456", "--access bogus --port 23456", "--access local --port 23456 --access lan", "--port 0", "--port 65536", "--port", "--port 23456 --port 23457"}
+					// --save-preset names the launch PAIR stops, so repeating it
+					// here would leave an engine PAIR started and could not stop.
+					invalid = []string{"--access address --port 23456", "--access bogus --port 23456", "--access local --port 23456 --access lan", "--port 0", "--port 65536", "--port", "--port 23456 --port 23457",
+						"--save-preset other", "--save-preset=other", "-- --save-preset other"}
 				default:
 					require.Equal(t, []LaunchControl{{Value: "{server.host}:{server.port}", Env: []string{"OLLAMA_HOST"}}, {Value: "{cors.origins}", Env: []string{"OLLAMA_ORIGINS"}}}, policy.Controls, "incomplete Ollama controls")
 					valid = []string{`OLLAMA_HOST="127.0.0.1:23456"`, `OLLAMA_HOST='127.0.0.1:23456'`, "OLLAMA_HOST=127.0.0.1:23456"}
@@ -314,6 +323,37 @@ func TestNetworkingManifest_RejectsAmbiguousDeclarations(t *testing.T) {
 		assert.Error(t, policy.validateControls(true), "accepted (%v)", policy)
 	}
 
+}
+
+// TestEditableLaunchReservedFlagsAreCheckedAtLoad pins the manifest rule behind
+// reserved_flags: it protects a flag PAIR itself fixes, so a name outside
+// fixed_args (or not a flag at all) is a manifest error rather than a silent
+// restriction on what the user may type.
+func TestEditableLaunchReservedFlagsAreCheckedAtLoad(t *testing.T) {
+	policy := EditableLaunch{
+		FixedArgs:     []string{"launch", "--name", "pair"},
+		Controls:      []LaunchControl{{Value: "{server.port}", Flags: []string{"--port"}}},
+		ReservedFlags: []string{"--never-set"},
+	}
+	require.ErrorContains(t, policy.validateControls(false), "must also be a fixed arg")
+
+	policy.ReservedFlags = []string{"name"}
+	require.ErrorContains(t, policy.validateControls(false), "invalid reserved launch flag")
+
+	policy.ReservedFlags = []string{"--name"}
+	require.NoError(t, policy.validateControls(false))
+}
+
+// TestReservedFlagTokenCatchesBothOptionSpellings pins the syntaxes a repeat can
+// take. An engine's option parser accepts --name value and --name=value, so a
+// guard that matched only one of them would be bypassed by the other.
+func TestReservedFlagTokenCatchesBothOptionSpellings(t *testing.T) {
+	reserved := []string{"--save-preset"}
+	assert.Equal(t, "--save-preset", reservedFlagToken(reserved, "--save-preset"))
+	assert.Equal(t, "--save-preset", reservedFlagToken(reserved, "--save-preset=other"))
+	assert.Empty(t, reservedFlagToken(reserved, "--save-preset-other"),
+		"a different flag is not the reserved one")
+	assert.Empty(t, reservedFlagToken(reserved, "pair"), "an argument value is free")
 }
 
 func FuzzCORSNormalization(f *testing.F) {

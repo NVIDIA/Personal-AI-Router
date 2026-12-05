@@ -326,6 +326,12 @@ type EditableLaunch struct {
 	FixedArgs  []string        `json:"fixed_args"`
 	Controls   []LaunchControl `json:"controls"`
 	StartIndex int             `json:"start_index,omitempty"`
+	// ReservedFlags names fixed flags the user's own arguments may not repeat.
+	// Fixed args are emitted before the user's literal arguments, and most
+	// engines let the last occurrence of a flag win, so a repeat in the literal
+	// tail silently un-fixes the policy - which is why the value-bearing fixed
+	// flags are listed here and refused at configure time.
+	ReservedFlags []string `json:"reserved_flags,omitempty"`
 }
 
 // LaunchControl binds CLI/environment syntax to PAIR policy fields. Value is a

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,6 +45,7 @@ func commandModeCLIManifest(hostKey, managed, userInstall string) *Manifest {
 		},
 		Actions: map[string]Action{
 			"list_models": {Cmd: []string{"{cli}", "models", "list", "--output", "json"}},
+			"describe":    {Cmd: []string{"{cli}", "describe", "{name}"}},
 		},
 	}
 }
@@ -121,6 +123,24 @@ func TestCLIActions_RunTheDetectedCLI(t *testing.T) {
 			"the action's {cli} must be the install detection found")
 	})
 
+	t.Run("params arrive as written", func(t *testing.T) {
+		// The variable exists, so this fails loudly if a parameter value is ever
+		// env-expanded, and the braces fail if a parameter is passed through the
+		// placeholder substitution a second time.
+		t.Setenv("NVPAIR_TEST_PARAM_SENTINEL", "/expanded")
+		require.NoError(t, os.Remove(record))
+		params := json.RawMessage(`{"name":"$NVPAIR_TEST_PARAM_SENTINEL %NVPAIR_TEST_PARAM_SENTINEL% {bin} {cli}",` +
+			`"cli":"/evil/cli","bin":"/evil/bin","port":"9"}`)
+		_, err := e.runCmdAction(t.Context(), st, m.Actions["describe"], 8123, params)
+		require.NoError(t, err)
+		line := loggedArgvLine(t, record)
+		assert.Equal(t, userInstall, strings.Fields(line)[0],
+			"a parameter named cli or bin must not choose the executable: %s", line)
+		assert.Contains(t, line, "$NVPAIR_TEST_PARAM_SENTINEL %NVPAIR_TEST_PARAM_SENTINEL% {bin} {cli}",
+			"a parameter value must reach the engine exactly as given, not expanded: %s", line)
+		assert.NotContains(t, line, "/expanded", "an environment variable was expanded into a parameter value")
+	})
+
 	t.Run("stop runs the detected copy", func(t *testing.T) {
 		require.NoError(t, os.Remove(record))
 		require.NoError(t, e.runCommandStop(st, "strata", st.plat.Runtime, 8123))
@@ -134,8 +154,15 @@ const recordScript = "#!/bin/sh\necho \"$0 $*\" >> '@RECORD@'\nexit 0\n"
 
 func firstLoggedArgv(t *testing.T, record string) string {
 	t.Helper()
+	return strings.Fields(loggedArgvLine(t, record))[0]
+}
+
+// loggedArgvLine returns what the stand-in CLI was actually executed with, as
+// one line: the point of these tests is the argv, so they read the recorder
+// rather than trust the assembly.
+func loggedArgvLine(t *testing.T, record string) string {
+	t.Helper()
 	data, err := os.ReadFile(record)
 	require.NoError(t, err, "the stand-in CLI did not run")
-	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(string(data)), "\n", 2)[0])
-	return strings.Fields(line)[0]
+	return strings.TrimSpace(string(data))
 }

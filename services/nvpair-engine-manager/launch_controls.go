@@ -148,6 +148,17 @@ func (p *EditableLaunch) validateControls(launchTemplatesUseHost bool) error {
 			return fmt.Errorf("editable launch controls must bind managed field %s", name)
 		}
 	}
+	// A reserved flag must be one of the manifest's own fixed flags: the point
+	// of reserving it is that PAIR sets it, and reserving something PAIR never
+	// sets would only block the user for no policy.
+	for _, name := range p.ReservedFlags {
+		if !launchFlagName.MatchString(name) {
+			return fmt.Errorf("invalid reserved launch flag %q", name)
+		}
+		if !slices.Contains(p.FixedArgs, name) {
+			return fmt.Errorf("reserved launch flag %q must also be a fixed arg", name)
+		}
+	}
 	return nil
 }
 
