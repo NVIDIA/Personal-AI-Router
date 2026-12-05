@@ -43,7 +43,12 @@ func (m *Manager) applyTelemetryAt(value noderec.NodeTelemetry, receivedAt time.
 		return false
 	}
 	ageAtReceipt := normalizedTelemetryAge(value.MSSince)
-	incomingFresh := value.TelemetryValid && ageAtReceipt <= gpuTelemetryFreshness
+	// A frame that carries no utilization reading is not a fresh observation of
+	// one. Folding its zero into the EWMA drags a busy node toward the idle band,
+	// so it takes the path a stale frame already takes: the effective band falls
+	// back to unknownGPUPressure and the EWMA keeps the last measured value.
+	incomingFresh := value.GPUUtilizationKnown &&
+		value.TelemetryValid && ageAtReceipt <= gpuTelemetryFreshness
 	utilization := min(value.GPUUtilizationPct, 100)
 
 	m.mu.Lock()

@@ -318,6 +318,7 @@ func TestLocalNodeInfo_UsesMeasurementsFromLocalWorker(t *testing.T) {
 		MSSince:        137,
 	}
 	want.GPUs[0].UtilizationPercent = 61
+	want.GPUs[0].UtilizationKnown = true
 	test := func(name string, leftCluster bool) {
 		t.Run(name, func(t *testing.T) {
 			d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
@@ -407,7 +408,7 @@ func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *te
 	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	info := noderec.NodeInfo{
 		HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", TelemetryValid: true,
-		GPUs:   []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 1024, UtilizationPercent: 10}},
+		GPUs:   []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 1024, UtilizationPercent: 10, UtilizationKnown: true}},
 		CPU:    &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 10},
 		Memory: &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048},
 	}
@@ -417,7 +418,7 @@ func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *te
 	node.LastSeen = 1
 	d.dir.upsert(node)
 
-	info.GPUs = []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73}}
+	info.GPUs = []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73, UtilizationKnown: true}}
 	info.CPU = &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 25}
 	info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 8192}
 	var output bytes.Buffer
@@ -480,9 +481,9 @@ func TestLocalNodeInfo_ReportsHighestGPUUtilization(t *testing.T) {
 	params, err := json.Marshal(noderec.LocalNodeInfoParams{CapturedAt: time.Now().UnixMilli(), Info: noderec.NodeInfo{
 		HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", TelemetryValid: true,
 		GPUs: []GPUInfo{
-			{Name: "first GPU", UtilizationPercent: 12},
-			{Name: "busiest GPU", UtilizationPercent: 84},
-			{Name: "last GPU", UtilizationPercent: 20},
+			{Name: "first GPU", UtilizationPercent: 12, UtilizationKnown: true},
+			{Name: "busiest GPU", UtilizationPercent: 84, UtilizationKnown: true},
+			{Name: "last GPU", UtilizationPercent: 20, UtilizationKnown: true},
 		},
 	}})
 	require.NoError(t, err)
@@ -617,7 +618,7 @@ func newDiscoveryPeerFixture(t *testing.T, uuid string) *discoveryPeerFixture {
 	f := &discoveryPeerFixture{selfDir: selfDir, peerDir: peerDir}
 	f.info = NodeInfoResponse{
 		HostUUID: uuid, ClusterUUID: &uuid, TelemetryValid: true, MSSince: fakePeerSampleAgeMillis,
-		GPUs: []GPUInfo{{Name: "verified GPU", UtilizationPercent: fakePeerGPUUtilization}},
+		GPUs: []GPUInfo{{Name: "verified GPU", UtilizationPercent: fakePeerGPUUtilization, UtilizationKnown: true}},
 		Peer: &noderec.PeerMetadata{Name: "owned peer", Addresses: []string{"127.0.0.1"}},
 	}
 	f.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1670,9 +1671,9 @@ func TestDiscovery_TelemetryIncludesSampleAgeAndReusesConnection(t *testing.T) {
 func TestDiscovery_TelemetryReportsHighestGPUUtilization(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.info.GPUs = []GPUInfo{
-		{Name: "first GPU", UtilizationPercent: 12},
-		{Name: "busiest GPU", UtilizationPercent: 84},
-		{Name: "last GPU", UtilizationPercent: 20},
+		{Name: "first GPU", UtilizationPercent: 12, UtilizationKnown: true},
+		{Name: "busiest GPU", UtilizationPercent: 84, UtilizationKnown: true},
+		{Name: "last GPU", UtilizationPercent: 20, UtilizationKnown: true},
 	}
 	f.discover(t)
 	var output bytes.Buffer

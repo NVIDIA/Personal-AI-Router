@@ -32,7 +32,7 @@ func TestApplyLocalInfo_UpdatesOnlyHardware(t *testing.T) {
 	}
 	dir.upsert(node)
 	info := noderec.NodeInfo{
-		HostUUID: "owned-host", GPUs: []GPUInfo{{Name: "GPU", UtilizationPercent: 61}},
+		HostUUID: "owned-host", GPUs: []GPUInfo{{Name: "GPU", UtilizationPercent: 61, UtilizationKnown: true}},
 		CPU: &CPUInfo{Name: "CPU"}, Memory: &MemoryInfo{TotalBytes: 1024},
 	}
 	got, result := dir.applyLocalInfo(info)
@@ -54,7 +54,7 @@ func TestDirectory_IdenticalPeerRefreshPreservesModelsAndTimestamp(t *testing.T)
 			noderec.ServiceNodeInfo:      {Port: 14318},
 			noderec.ServiceEngineManager: {Port: 14322},
 		},
-		GPUs:               []GPUInfo{{Name: "GPU", UtilizationPercent: 61}},
+		GPUs:               []GPUInfo{{Name: "GPU", UtilizationPercent: 61, UtilizationKnown: true}},
 		CPU:                &CPUInfo{Name: "CPU"},
 		Memory:             &MemoryInfo{TotalBytes: 1024},
 		Models:             []string{"current-model"},
