@@ -160,7 +160,12 @@ When you install an engine, consider the following:
   location: `~/.local/bin/strata` on Linux and on an Apple Silicon Mac, where
   Strata's terminal installer creates it, and on Windows the terminal install's
   `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`, which the PowerShell
-  one-line installer creates. PAIR offers Strata on four systems: Linux on x64
+  one-line installer creates. Installing only Strata's own desktop app counts
+  too: that app keeps its command-line tool in a component folder named for its
+  version and replaces it whenever it updates, so PAIR asks the app's own record
+  which version is live instead of naming a folder that the next update removes.
+  That record sits under Strata's data folder, so the app is found wherever the
+  person installed it. PAIR offers Strata on four systems: Linux on x64
   and arm64, Windows on x64, and Apple Silicon macOS, because those are the
   systems Strata itself ships for. Its Mac package is Apple Silicon only and its
   Windows installer requires AMD64, so an Intel Mac or a Windows on ARM machine

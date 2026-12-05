@@ -248,6 +248,31 @@ type Runtime struct {
 	// API key on an instance the person started themselves, so /health answers
 	// and GET /v1/models is a 401.
 	LoadedModelFiles *LoadedModelFiles `json:"loaded_model_files,omitempty"`
+	// CLIComponent resolves {cli} through a pointer file the engine keeps for
+	// its own command-line tool, for the case where no detect path matched:
+	// the engine stores the tool under a folder named for its version, and a
+	// fixed manifest path would name a version that no longer exists. Like a
+	// detect path, a match here means the engine is installed.
+	CLIComponent *CLIComponent `json:"cli_component,omitempty"`
+}
+
+// CLIComponent names the engine's own record of which component folder holds
+// the live copy of its command-line tool.
+type CLIComponent struct {
+	// PointerFiles are the JSON files to try, in order, expanded with the
+	// manifest's path rules. A list because an engine's state may live under
+	// more than one root - Strata uses $XDG_DATA_HOME/strata when that
+	// variable is set and ~/.local/share/strata when it is not. An empty list
+	// turns the resolution off, so a user override can.
+	PointerFiles []string `json:"pointer_files"`
+	// FolderField is the key inside a pointer file naming the folder to enter,
+	// relative to the pointer's own directory. Required rather than defaulted:
+	// the value selects a folder PAIR then executes inside.
+	FolderField string `json:"folder_field"`
+	// Entry is the slash-separated path of the tool inside that folder, for
+	// example "bin/strata". A platform block gives the platform's spelling
+	// ("bin/strata.cmd" on Windows).
+	Entry string `json:"entry"`
 }
 
 // LoadedModelFiles points at the engine-written JSON files that record the
@@ -1041,6 +1066,22 @@ func (p *Platform) validate(key string) error {
 			}
 			if _, err := filepath.Match(g, ""); errors.Is(err, filepath.ErrBadPattern) {
 				return fmt.Errorf("platform %q: loaded_model_files glob %q is not a valid glob pattern", key, g)
+			}
+		}
+	}
+	if cc := p.Runtime.CLIComponent; cc != nil && len(cc.PointerFiles) > 0 {
+		// An empty list is legal like the siblings: a user override deep-merges,
+		// so replacing the list with [] turns the resolution off.
+		if p.Runtime.modeOrDefault() != "command" || strings.TrimSpace(p.Runtime.CLI) == "" {
+			return fmt.Errorf("platform %q: cli_component resolves the {cli} a command-mode engine runs, "+
+				"so it needs runtime.mode \"command\" with a cli", key)
+		}
+		if strings.TrimSpace(cc.FolderField) == "" || strings.TrimSpace(cc.Entry) == "" {
+			return fmt.Errorf("platform %q: cli_component needs both folder_field and entry", key)
+		}
+		for _, f := range cc.PointerFiles {
+			if strings.TrimSpace(f) == "" {
+				return fmt.Errorf("platform %q: cli_component pointer_files cannot be blank", key)
 			}
 		}
 	}

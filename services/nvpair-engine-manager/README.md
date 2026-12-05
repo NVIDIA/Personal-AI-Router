@@ -316,12 +316,23 @@ on those hosts `engine:get-installed` leaves Strata out and PAIR does not offer
 it.
 
 Strata is **detected, never installed**: its manifest has no `install` block.
-The detect paths are Strata's own install locations — `~/.local/bin/strata`,
+Detection tries Strata's own install locations in order — `~/.local/bin/strata`,
 which Strata's terminal installer creates on Linux and macOS, plus the `strata`
 carried inside `/Applications/Strata.app` on macOS, and
 `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`, which the Windows
-PowerShell one-line installer creates. So `engine:install` on a machine that has
-Strata fetches nothing and reports `installed: true`, on one that does not it
+PowerShell one-line installer creates. Most people install only Strata's desktop
+app, and on Windows that leaves none of those paths: the app keeps its CLI in a
+component folder named for its version, which the app's own updater replaces
+every few days, so no fixed path can name it. The manifest therefore also names
+the pointer file Strata keeps for that copy — `components/control/active.json`
+under Strata's data root, whose `folder` key names the live version's folder —
+and a pointer path is never versioned. A detect path always wins, so the CLI the
+person installed themselves is the one PAIR drives, and the component copy is
+used only when nothing was detected. A found component CLI makes Strata read as
+installed, which is what lets PAIR go on to adopt the instance its desktop app
+started: the status probe runs only for an engine it found.
+So `engine:install` on a machine that has Strata fetches nothing and reports
+`installed: true`, on one that does not it
 fails with `no install block for this platform`, and `engine:uninstall` is
 declined, since PAIR has no record of installing that copy — and Strata ships no
 uninstall command to point at either, so removing it belongs to whoever

@@ -66,6 +66,8 @@ func (e *Executor) Detect(engine string) (bool, error) {
 
 // detectPath observes the filesystem without publishing a partial state. A
 // passive status check applies this result together with its port observation.
+// A declared component pointer is tried last, so an install the person made
+// themselves is always the one PAIR runs.
 func detectPath(st *engineState) (bool, string) {
 	installed := false
 	binPath := ""
@@ -78,6 +80,11 @@ func detectPath(st *engineState) (bool, string) {
 			installed = true
 			binPath = ep
 			break
+		}
+	}
+	if !installed {
+		if cli := resolveCLIComponent(st.plat.Runtime.CLIComponent, st.pathVars()); cli != "" {
+			return true, cli
 		}
 	}
 	return installed, binPath

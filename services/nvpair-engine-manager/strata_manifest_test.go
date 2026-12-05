@@ -220,3 +220,57 @@ func assertPresetNamedLaunch(t *testing.T, rt Runtime) {
 	assert.Equal(t, fixed, rt.Start[0][1:len(fixed)+1],
 		"the start template must begin with the fixed args, or an edited launch would differ from a default one")
 }
+
+// TestStrataManifest_FindsTheDesktopAppInstallThroughItsControlComponent pins
+// the front door for a person who installed only Strata's desktop app, which is
+// how most people install it: that host has no terminal CLI to detect, so the
+// manifest must reach the CLI the app put in its component store, through the
+// pointer file the app maintains for it. Without that entry, Strata reports as
+// not installed on such a host, and because the status probe is gated on
+// installation, the person's running instance is never looked for either.
+//
+// The pins are the ones a later edit can break silently: that every supported
+// platform declares the pointer at all, that the pointer is versionless (the
+// folder it names is replaced by the app's own update every few days, so a
+// version in a manifest path is a bug waiting for the next release), and that a
+// terminal install the person made is still the copy PAIR runs.
+func TestStrataManifest_FindsTheDesktopAppInstallThroughItsControlComponent(t *testing.T) {
+	reg := NewRegistry()
+	require.NoError(t, reg.LoadFS(bundledManifests, "manifests"))
+	manifest, ok := reg.Get("strata")
+	require.True(t, ok)
+	for key, platform := range manifest.Platforms {
+		cc := platform.Runtime.CLIComponent
+		require.NotNil(t, cc, "strata/%s cannot find a desktop-app install", key)
+		// Strata's pointer says which folder is live under a key of its own,
+		// and its version key is not that folder's name: a release exists whose
+		// version is 9.9.9 while the folder on disk is named for another.
+		assert.Equal(t, "folder", cc.FolderField, "strata/%s", key)
+
+		entry, defaultRoot, terminal := "bin/strata", "~/.local/share/strata/components/control/active.json", "~/.local/bin/strata"
+		variable := "$STRATA_COMPONENTS_DIR/control/active.json"
+		if strings.HasPrefix(key, "windows/") {
+			entry = `bin/strata.cmd`
+			defaultRoot = `%LOCALAPPDATA%\Strata\components\control\active.json`
+			terminal = `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`
+			variable = `%STRATA_COMPONENTS_DIR%\control\active.json`
+		}
+		assert.Equal(t, entry, cc.Entry, "strata/%s", key)
+
+		require.NotEmpty(t, cc.PointerFiles, "strata/%s", key)
+		assert.Equal(t, defaultRoot, cc.PointerFiles[0],
+			"strata/%s: the root Strata uses when nothing is configured must be tried first", key)
+		assert.Contains(t, cc.PointerFiles, variable,
+			"strata/%s: a person who moved Strata's components is found nowhere else", key)
+		for _, pointer := range cc.PointerFiles {
+			assert.NotRegexp(t, `[0-9]+\.[0-9]+`, pointer,
+				"strata/%s pins a component version into %q: that folder is replaced by the next update", key, pointer)
+			assert.NotContains(t, pointer, "engine",
+				"strata/%s points at the serving engine component, which is not the CLI", key)
+		}
+
+		require.NotEmpty(t, platform.Detect, "strata/%s", key)
+		assert.Equal(t, terminal, platform.Detect[0],
+			"strata/%s: the CLI the person installed themselves must stay the one PAIR runs", key)
+	}
+}

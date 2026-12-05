@@ -26,13 +26,23 @@
         "cli": "%LOCALAPPDATA%\\Strata\\terminal\\current\\bin\\strata.cmd",
         "adopt_port_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"], "instance_info": { "config_dirs": ["%LOCALAPPDATA%\\Strata\\launch", "~\\AppData\\Local\\Strata\\launch"] } },
         "block_start_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.child.json", "%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.child.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.child.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"], "pid_field": "pid", "started_field": "started" },
-        "loaded_model_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"] }
+        "loaded_model_files": { "globs": ["%LOCALAPPDATA%\\Strata\\runtime\\*.ready.json", "~\\AppData\\Local\\Strata\\runtime\\*.ready.json", "%STRATA_RUNTIME_DIR%\\*.ready.json"] },
+        "cli_component": { "pointer_files": ["%LOCALAPPDATA%\\Strata\\components\\control\\active.json", "~\\AppData\\Local\\Strata\\components\\control\\active.json", "%STRATA_COMPONENTS_DIR%\\control\\active.json"], "entry": "bin/strata.cmd" }
       }
     }
   },
   "runtime": {
     "mode": "command",
     "cli": "~/.local/bin/strata",
+    "cli_component": {
+      "pointer_files": [
+        "~/.local/share/strata/components/control/active.json",
+        "$XDG_DATA_HOME/strata/components/control/active.json",
+        "$STRATA_COMPONENTS_DIR/control/active.json"
+      ],
+      "folder_field": "folder",
+      "entry": "bin/strata"
+    },
     "editable_launch": {
       "fixed_args": ["launch", "--yes", "--no-tui", "--no-api-key", "--save-preset", "pair"],
       "reserved_flags": ["--save-preset"],
