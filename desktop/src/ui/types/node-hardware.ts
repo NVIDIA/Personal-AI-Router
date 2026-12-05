@@ -7,18 +7,20 @@ export type GpuInfo = {
     // hliId: string;
     vramTotal: number
     vramTotalFormatted: string
+    /** Used VRAM, or the no-value placeholder when the node reported no reading. */
     vramUsageFormatted: string
-    vramUsage: number // percentage
-    usage: number // percentage
+    /** Percentage, or absent when the node reported no reading for this GPU. */
+    usage?: number
     usageColor: string
     vramColor: string
 }
 
 export type CpuFallbackInfo = {
     model: string
-    usage: number // percentage 0-100
+    /** Percentage, or absent while no CPU reading has arrived yet. */
+    usage?: number
     usageColor: string
-    memoryUsage: number // percentage 0-100
+    /** Used RAM, or the no-value placeholder when the node reported no reading. */
     memoryUsageFormatted: string
     memoryTotalFormatted: string
     memoryColor: string
