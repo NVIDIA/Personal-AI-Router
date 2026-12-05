@@ -62,8 +62,9 @@ func TestApplyTelemetry_SmoothsUtilizationBeforeChangingPressure(t *testing.T) {
 	manager := NewManager(NewCodec(nopRW{}), time.Second)
 	now := time.Unix(1_700_000_000, 0)
 	sample := noderec.NodeTelemetry{
-		HostUUID:       "node-a",
-		TelemetryValid: true,
+		HostUUID:            "node-a",
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
 	}
 
 	assert.True(t, manager.applyTelemetryAt(sample, now), "first idle sample should move unknown pressure 1 to idle pressure 0")
@@ -82,23 +83,82 @@ func TestApplyTelemetry_SmoothsUtilizationBeforeChangingPressure(t *testing.T) {
 	assert.Equal(t, 1, manager.gpuPressureAt("node-a", now.Add(2*time.Second)), "pressure after smoothed hot samples")
 }
 
+// TestApplyTelemetry_TreatsUnmeasuredUtilizationAsUnknown proves that a frame
+// carrying no GPU reading cannot place a node in the idle band, even though the
+// node still certifies its telemetry as fresh and valid. This is the state a
+// Windows node reaches when its GPU counters fall out of reach: the scheduler
+// must decline to rank it rather than prefer it.
+func TestApplyTelemetry_TreatsUnmeasuredUtilizationAsUnknown(t *testing.T) {
+	manager := NewManager(NewCodec(nopRW{}), time.Second)
+	now := time.Unix(1_700_000_000, 0)
+
+	// This is the state a Windows node reaches when its GPU counters fall out of
+	// reach: every frame is fresh and valid, and none of them carries a reading.
+	unmeasured := noderec.NodeTelemetry{HostUUID: "node-a", TelemetryValid: true}
+	for elapsed := range 5 {
+		at := now.Add(time.Duration(elapsed) * time.Second)
+		manager.applyTelemetryAt(unmeasured, at)
+		assert.Equal(t, unknownGPUPressure, manager.gpuPressureAt("node-a", at),
+			"frame %d must not rank an unmeasured GPU as idle", elapsed)
+	}
+}
+
+// The EWMA is the durable half of this: folding fabricated zeros into it would
+// understate a busy GPU for minutes after its counters came back.
+func TestApplyTelemetry_KeepsUnmeasuredSamplesOutOfTheEWMA(t *testing.T) {
+	manager := NewManager(NewCodec(nopRW{}), time.Second)
+	now := time.Unix(1_700_000_000, 0)
+	busy := noderec.NodeTelemetry{
+		HostUUID: "node-a", GPUUtilizationPct: 90, GPUUtilizationKnown: true, TelemetryValid: true,
+	}
+	require.True(t, manager.applyTelemetryAt(busy, now))
+
+	unmeasured := noderec.NodeTelemetry{HostUUID: "node-a", TelemetryValid: true}
+	for elapsed := range 3 {
+		manager.applyTelemetryAt(unmeasured, now.Add(time.Duration(elapsed+1)*time.Second))
+	}
+
+	manager.mu.Lock()
+	state := manager.telemetry["node-a"]
+	manager.mu.Unlock()
+	assert.InDelta(t, 90.0, state.ewma, 0.001, "EWMA must still hold the last measured utilization")
+	assert.False(t, state.valid, "the node is not currently measurable")
+}
+
+func TestApplyTelemetry_RanksMeasuredIdleBelowUnmeasured(t *testing.T) {
+	manager := NewManager(NewCodec(nopRW{}), time.Second)
+	now := time.Unix(1_700_000_000, 0)
+	idle := noderec.NodeTelemetry{
+		HostUUID: "measured-idle", GPUUtilizationPct: 0, GPUUtilizationKnown: true, TelemetryValid: true,
+	}
+	unmeasured := noderec.NodeTelemetry{HostUUID: "unmeasured", TelemetryValid: true}
+	manager.applyTelemetryAt(idle, now)
+	manager.applyTelemetryAt(unmeasured, now)
+
+	assert.Equal(t, 0, manager.gpuPressureAt("measured-idle", now), "a measured idle GPU is the best candidate")
+	assert.Equal(t, unknownGPUPressure, manager.gpuPressureAt("unmeasured", now),
+		"a GPU that was never measured cannot outrank one measured idle")
+}
+
 func TestTelemetryFreshness_TransitionsThroughUnknownAndRecovery(t *testing.T) {
 	manager := NewManager(NewCodec(nopRW{}), time.Second)
 	now := time.Unix(1_700_000_000, 0)
 	hot := noderec.NodeTelemetry{
-		HostUUID:          "node-a",
-		GPUUtilizationPct: 90,
-		TelemetryValid:    true,
-		MSSince:           9_999,
+		HostUUID:            "node-a",
+		GPUUtilizationPct:   90,
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
+		MSSince:             9_999,
 	}
 	assert.True(t, manager.applyTelemetryAt(hot, now), "fresh hot sample should move unknown pressure to 3")
 	assert.Equal(t, 3, manager.gpuPressureAt("node-a", now.Add(time.Millisecond)), "pressure at exactly 10s effective age")
 	assert.Equal(t, unknownGPUPressure, manager.gpuPressureAt("node-a", now.Add(2*time.Millisecond)), "stale pressure")
 
 	cool := noderec.NodeTelemetry{
-		HostUUID:          "node-a",
-		GPUUtilizationPct: 20,
-		TelemetryValid:    true,
+		HostUUID:            "node-a",
+		GPUUtilizationPct:   20,
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
 	}
 	recoveredAt := now.Add(2 * time.Millisecond)
 	assert.True(t, manager.applyTelemetryAt(cool, recoveredAt), "fresh recovery should move unknown pressure to 0")
@@ -118,10 +178,11 @@ func TestTelemetryOlderThanFreshness_StartsUnknown(t *testing.T) {
 	manager := NewManager(NewCodec(nopRW{}), time.Second)
 	now := time.Unix(1_700_000_000, 0)
 	changed := manager.applyTelemetryAt(noderec.NodeTelemetry{
-		HostUUID:          "node-a",
-		GPUUtilizationPct: 100,
-		TelemetryValid:    true,
-		MSSince:           10_001,
+		HostUUID:            "node-a",
+		GPUUtilizationPct:   100,
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
+		MSSince:             10_001,
 	}, now)
 	require.False(t, changed, "stale first sample should remain at unknown pressure")
 	assert.Equal(t, unknownGPUPressure, manager.gpuPressureAt("node-a", now), "stale first pressure")
@@ -130,8 +191,9 @@ func TestTelemetryOlderThanFreshness_StartsUnknown(t *testing.T) {
 func TestNodeRemoval_DropsTelemetryState(t *testing.T) {
 	manager := NewManager(NewCodec(nopRW{}), time.Second)
 	manager.applyTelemetryAt(noderec.NodeTelemetry{
-		HostUUID:       "node-a",
-		TelemetryValid: true,
+		HostUUID:            "node-a",
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
 	}, time.Now())
 	manager.applyNodesChanged(json.RawMessage(`[{"hostUuid":"node-b"}]`))
 	manager.mu.Lock()
@@ -142,9 +204,10 @@ func TestNodeRemoval_DropsTelemetryState(t *testing.T) {
 func TestHandleMessage_AppliesTelemetryNotification(t *testing.T) {
 	manager := NewManager(NewCodec(nopRW{}), time.Second)
 	params, err := json.Marshal(noderec.NodeTelemetry{
-		HostUUID:          "node-a",
-		GPUUtilizationPct: 90,
-		TelemetryValid:    true,
+		HostUUID:            "node-a",
+		GPUUtilizationPct:   90,
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
 	})
 	require.NoError(t, err, "marshal telemetry")
 	manager.handleMessage(&Message{
@@ -173,9 +236,10 @@ func TestTelemetryNotification_EmitsOnlyOnPressureChange(t *testing.T) {
 	send := func(node string, utilization uint32) {
 		t.Helper()
 		params, err := json.Marshal(noderec.NodeTelemetry{
-			HostUUID:          node,
-			GPUUtilizationPct: utilization,
-			TelemetryValid:    true,
+			HostUUID:            node,
+			GPUUtilizationPct:   utilization,
+			GPUUtilizationKnown: true,
+			TelemetryValid:      true,
 		})
 		require.NoError(t, err, "marshal telemetry")
 		manager.handleMessage(&Message{

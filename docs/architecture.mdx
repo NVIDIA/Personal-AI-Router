@@ -368,7 +368,9 @@ facade affects the others' ordering.
 GPU pressure is deliberately coarse. The scheduler smooths the busiest GPU's
 utilization, maps it to 0–3 pressure units at 40%, 70%, and 85%, and uses lower
 thresholds on the way down to avoid rank thrash. Missing, invalid, or
-older-than-ten-second telemetry contributes a neutral pressure of 1. Nodes sort
+older-than-ten-second telemetry contributes a neutral pressure of 1, and a node
+that lists its GPUs but supplies no reading for any of them counts as missing
+rather than idle. Nodes sort
 by pending plus pressure, then by pressure, then by node ID, which makes cold
 start deterministic. Rankings recompute when a meaningful input changes,
 reconcile on a one-second timer, and are only published when the order, the
@@ -459,10 +461,11 @@ on a small and a large GPU, so a mixed cluster can still favor a slower machine.
 Missing or stale telemetry is neutral rather than treated as idle.
 
 **Multi-GPU nodes use the busiest device.** The compact telemetry feed reports
-the maximum utilization across GPUs. That conservative choice avoids steering
-more work to a node with one saturated device, but the scheduler does not know
-which engine or model uses which GPU and can overlook idle capacity elsewhere on
-the same node.
+the maximum utilization across the GPUs that supplied a reading, skipping any
+adapter the node could not read so an unmeasured GPU never wins that comparison.
+That conservative choice avoids steering more work to a node with one saturated
+device, but the scheduler does not know which engine or model uses which GPU and
+can overlook idle capacity elsewhere on the same node.
 
 **Every workload counts as one.** A three-token completion and a long generation
 are the same unit of pending work, so "fewest jobs" is not "least busy." A node
