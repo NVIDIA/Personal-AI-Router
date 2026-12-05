@@ -61,22 +61,19 @@ func (e *Executor) externalInstance(st *engineState, port int) *settings.Externa
 			}
 			base := strings.TrimSuffix(filepath.Base(path), ".ready.json")
 			base = strings.TrimPrefix(base, ii.StripPrefix)
-			preset := stripTrailingHexToken(base)
-			if preset == "" {
-				slog.Debug("ready file names an instance no launch config can be found for",
-					"path", path, "instance", base)
-				continue
-			}
-			info.Preset = preset
-			cfg, configPath := launchConfig(ii, preset)
+			info.Preset = stripTrailingHexToken(base)
+			cfg, configPath := launchConfig(ii, info.Preset)
 			if cfg == nil {
-				// The engine was started by its own app, not a Terminal launch,
-				// so no run config exists - or it lives somewhere the manifest
-				// did not name. Either way the instance stays hidden in
-				// Settings, so say which candidates were tried.
-				slog.Debug("running instance has no readable launch config",
-					"instance", preset, "tried", strings.Join(ii.ConfigDirs, " "))
-				continue
+				// The config enriches the row; it does not decide whether the
+				// instance exists. Strata's own desktop app starts instances
+				// that have no Terminal launch config at all, and the ready
+				// file still says what is listening on which port - so a
+				// missing config leaves the arguments out rather than hiding
+				// an engine the user can see running.
+				slog.Debug("running instance has no launch config to read",
+					"instance", info.Preset, "ready_file", path,
+					"tried", strings.Join(ii.ConfigDirs, " "))
+				return info
 			}
 			info.ConfigFile = configPath
 			if h := stringField(cfg, "host"); h != "" {

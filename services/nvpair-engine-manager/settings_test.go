@@ -1056,6 +1056,23 @@ func TestLaunchSettings_ExternalInstanceFromEngineStateFiles(t *testing.T) {
 	assert.Equal(t, launchDir, filepath.Dir(launch.External.ConfigFile),
 		"the config is read from the first declared root that actually holds it")
 
+	// An instance the engine's own desktop app started has no Terminal launch
+	// config anywhere. It is still an instance the user can see running, so the
+	// row stays and only the arguments are missing.
+	m.Platforms[key].Runtime.AdoptPortFiles.InstanceInfo.ConfigDirs = []string{emptyRoot}
+	ex3 := newTestExecutor(t, m)
+	st3, err := ex3.Status("extinst")
+	require.NoError(t, err)
+	require.True(t, st3.Running)
+	launch3, err := ex3.LaunchSettings("extinst")
+	require.NoError(t, err)
+	require.NotNil(t, launch3.External, "an instance with no launch config is still an instance")
+	assert.Equal(t, anyPort, launch3.External.Port)
+	assert.Equal(t, "127.0.0.1", launch3.External.Host, "the ready file's own bound host")
+	assert.Equal(t, "model-x", launch3.External.Model, "the ready file's own model id")
+	assert.Empty(t, launch3.External.Args, "arguments nobody recorded are not invented")
+	assert.Empty(t, launch3.External.ConfigFile)
+
 	// No instance_info: the block disappears without touching discovery.
 	m.Platforms[key].Runtime.AdoptPortFiles.InstanceInfo = nil
 	ex2 := newTestExecutor(t, m)
