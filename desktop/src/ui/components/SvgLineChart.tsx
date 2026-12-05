@@ -3,6 +3,7 @@
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { PerformanceMetric } from '@/ui/types/types'
+import { CHART_PADDING, metricPlotPoints } from '@/ui/utils/chart-points'
 
 export interface MetricDataset {
     data: PerformanceMetric[]
@@ -17,8 +18,6 @@ interface SvgLineChartProps {
     yAxisMax?: number
     selectedKey?: string
 }
-
-const PADDING = 4
 
 function buildSmoothPath(points: { x: number; y: number }[], tension = 0.3): string {
     if (points.length === 0) return ''
@@ -85,34 +84,27 @@ function SvgLineChart({
         }
     }, [measure, scheduleResize])
 
-    const chartW = size.w - PADDING * 2
-    const chartH = size.h - PADDING * 2
+    const chartW = size.w - CHART_PADDING * 2
+    const chartH = size.h - CHART_PADDING * 2
 
     const paths = useMemo(() => {
         if (chartW <= 0 || chartH <= 0) return []
 
-        const xStep = chartW / (maxDataPoints - 1)
-
         return datasets.map(ds => {
-            const recent = ds.data.slice(-maxDataPoints)
-            const step =
-                recent.length > 1
-                    ? ds.data.length >= maxDataPoints
-                        ? xStep
-                        : chartW / (recent.length - 1)
-                    : 0
-
-            const pts = recent.map((p, i) => ({
-                x: PADDING + i * step,
-                y: PADDING + chartH - (Math.min(p.value ?? 0, yAxisMax) / yAxisMax) * chartH
-            }))
+            const pts = metricPlotPoints(ds.data, {
+                chartW,
+                chartH,
+                windowSize: maxDataPoints,
+                seriesLength: ds.data.length,
+                yAxisMax
+            })
 
             if (pts.length === 0) return { key: ds.key, color: ds.color, line: '', fill: '' }
 
             const line = buildSmoothPath(pts)
             const last = pts[pts.length - 1]
             const first = pts[0]
-            const fill = `${line} L ${last.x} ${PADDING + chartH} L ${first.x} ${PADDING + chartH} Z`
+            const fill = `${line} L ${last.x} ${CHART_PADDING + chartH} L ${first.x} ${CHART_PADDING + chartH} Z`
 
             return { key: ds.key, color: ds.color, line, fill }
         })
@@ -133,7 +125,7 @@ function SvgLineChart({
             >
                 <defs>
                     <clipPath id={clipId}>
-                        <rect x={PADDING} y={0} width={chartW} height={size.h} />
+                        <rect x={CHART_PADDING} y={0} width={chartW} height={size.h} />
                     </clipPath>
                     {paths.map(p => (
                         <linearGradient
