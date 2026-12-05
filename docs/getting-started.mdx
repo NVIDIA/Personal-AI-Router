@@ -37,7 +37,9 @@ Nothing else has to be in place first:
 
 - **Engines.** PAIR installs and starts Ollama, LM Studio, llama.cpp, or (on Linux or Apple Silicon macOS) vLLM for you
   in step 4. Existing Ollama, LM Studio, and Strata installations can
-  also be detected and used.
+  also be detected and used. **Strata** is used that way only: PAIR runs it on
+  Linux (x64 and arm64), Windows on x64, and Apple Silicon macOS, the systems
+  Strata itself supports, and you install Strata with its own installer.
 - **Models.** PAIR downloads models for you in step 4. A request needs only one
   eligible node, so a single node holding the model is enough. Prepare the same
   model on additional nodes when you want any of them to be able to serve it.
@@ -207,14 +209,18 @@ which machine ends up doing the work.
 
 ### Why the Port May Not Be the One You Expect
 
-PAIR places a proxy in front of each engine. The proxy uses the port that the
-engine would normally listen on:
+PAIR places a proxy in front of each engine. For every engine but Strata, the
+proxy uses the port that the engine would normally listen on:
 
 - `11434` for Ollama.
 - `1234` for LM Studio.
 - `8080` for llama.cpp.
 - `8000` for vLLM.
-- `8090` for Strata.
+
+Strata normally listens on `8080` too, and PAIR already gives that port to
+llama.cpp, so PAIR keeps a port of its own for Strata's proxy, `8090`, and
+starts a Strata it manages on `8091`. A Strata you start yourself is never
+moved: PAIR finds it on whatever port it is serving.
 
 Tools already pointed at those ports keep working without reconfiguration, and
 the engine moves to the next free port.
@@ -315,19 +321,23 @@ work across several nodes at once. Refer to
 An application talks to PAIR's compatible proxy, not directly to an engine. The
 proxy takes the port the engine would normally use, so existing clients keep
 working without reconfiguration, and PAIR moves the engine itself to the next
-free port.
+free port. Strata is the one exception, described below.
 
 | What an Application Connects To | Default Port |
 | --- | --- |
 | Ollama-compatible proxy | `11434` |
 | LM Studio / OpenAI-compatible proxy | `1234` |
 | llama.cpp / OpenAI-compatible proxy | `8080` |
+| Strata / OpenAI-compatible proxy | `8090` |
 
 When PAIR takes one of those ports, the engine behind it moves:
 
 - Ollama moves to `11435` or higher.
 - LM Studio moves to `1235` or higher.
 - PAIR's managed llama.cpp router runs on `8081`.
+- PAIR's managed Strata runs on `8091`. Strata's own default is `8080` as well,
+  and that port already belongs to llama.cpp's proxy in PAIR, so Strata's proxy
+  keeps PAIR's own `8090` instead of taking Strata's usual port.
 
 **Endpoints** is the authoritative source for the URL to use.
 

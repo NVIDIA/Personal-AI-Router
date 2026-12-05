@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # nvpair-engine-manager
 
 A config-driven control plane for local inference engines. The bundled
-manifests support Ollama, LM Studio, llama.cpp, and vLLM. It manages everything about
+manifests support Ollama, LM Studio, llama.cpp, vLLM, and Strata. It manages everything about
 an engine **except serving inference**: detect, user-mode install,
 start/stop/restart, health, and config-declared actions. Adding an engine
 is a JSON manifest, not code.
@@ -304,6 +304,94 @@ preserves it, including waiting for a choice. A failed first Load restores the
 previous model-free enabled state. Eject retains its existing behavior of stopping
 vLLM and releasing its model memory. This change adds no inactivity unload policy.
 
+### Strata
+
+The `strata` manifest covers `linux/amd64`, `linux/arm64`, `windows/amd64`, and
+`darwin/arm64` — the platforms Strata itself ships for. Strata's desktop app
+comes only for Windows x64, Linux x86-64, and Apple Silicon macOS, while its
+Terminal — the `strata` CLI PAIR drives — also runs on Linux ARM64 (NVIDIA DGX
+Spark), where there is no ARM64 desktop app; that is why PAIR offers Strata on
+`linux/arm64` at all. No Strata package supports Intel Macs or Windows ARM, so
+on those hosts `engine:get-installed` leaves Strata out and PAIR does not offer
+it.
+
+Strata is **detected, never installed**: its manifest has no `install` block.
+The detect paths are Strata's own install locations — `~/.local/bin/strata`,
+which Strata's terminal installer creates on Linux and macOS, plus the `strata`
+carried inside `/Applications/Strata.app` on macOS, and
+`%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`, which the Windows
+PowerShell one-line installer creates. So `engine:install` on a machine that has
+Strata fetches nothing and reports `installed: true`, on one that does not it
+fails with `no install block for this platform`, and `engine:uninstall` is
+declined with an error pointing at Strata's own uninstaller, since PAIR has no
+record of installing that copy. A Strata kept elsewhere stays reachable through
+a user manifest override in the per-user `engines/` dir that names that CLI.
+
+Lifecycle runs in `command` mode, because `strata launch` leaves the server
+detached: the service starts it with `strata launch --yes --no-tui --no-api-key
+--save-preset pair --access <kind> --family <family> --model <quant> --port
+<port>`, then follows the server's `/health` (which must answer
+`{"service":"strata"}`, with up to thirty minutes to come up) instead of owning
+a child process. Stop reaches that launch alone — `strata launch --stop --preset
+pair`, under a twenty-second grace — because a bare `--stop` ends every launch on
+the machine and would take down a model the user loaded in their own terminal.
+The saved launch text is editable only through the reviewed controls `--port`
+and `--access` (`local` for loopback, `lan` for every interface address with no
+API key); `launch --yes --no-tui --no-api-key --save-preset pair` is fixed, so
+neither an API key the health probe could not present nor a stop that reaches
+past PAIR's own instance ever enters the launch.
+
+Two manifest mechanisms stand in for the process ownership PAIR does not have:
+
+- `adopt_port_files` reads the `*.ready.json` files Strata writes in its runtime
+  state directory, which is wherever Strata's own rule puts it: `~/.local/state/strata/runtime`
+  or `$XDG_STATE_HOME/strata/runtime` on Unix, `%LOCALAPPDATA%\Strata\runtime` with
+  its home `AppData\Local` fallback on Windows, and `$STRATA_RUNTIME_DIR` /
+  `%STRATA_RUNTIME_DIR%` where the user moved the runtime folder outright. A glob
+  naming a variable the user did not set is skipped rather than expanded, so
+  naming every root the rule can produce costs nothing on a machine that uses one.
+  Nomination
+  only — the same `json_match` identity probe must answer on that port — so a
+  stale file costs one failed probe and a reused port stays foreign. Each
+  adopted instance is matched to its own launch config by file name (the
+  ready file's name minus its `launch-` prefix and trailing token, as a file in
+  the `launch` folder beside those markers, again under any of those roots),
+  so the settings page can show the port, model and arguments a Strata
+  the user started elsewhere really runs with, read-only.
+- `block_start_files` refuses **Start** while a `*.child.json` or `*.ready.json`
+  marker still names a live PID, because that Strata already serves under its
+  own desktop app or another launcher and a second instance would collide with
+  it. PAIR never deletes another launcher's marker. Windows compares the
+  recorded PID with its process creation time as well, so a recycled number
+  cannot block a start; on Unix liveness is PID existence alone, and a stale
+  marker left by a recycled PID clears when Strata's own stop removes it. A
+  foreign instance that has finished starting is adopted as Running through the
+  ready files anyway — the block guards the window in which it is not yet
+  answerable by its health probe.
+
+Ports: Strata's stock client port is `8080`, which llama.cpp's facade already
+claims, and no two engines may share one facade port, so Strata's facade is a
+PAIR-only port at `8090` and a PAIR-managed Strata is launched with `--port` from
+`8091`. Strata's own `8080` is deliberately left unclaimed rather than forced
+onto a second listener, so a stand-alone `strata launch` is never relocated: this
+service finds it on whatever port it serves, and PAIR's clients reach it through
+`8090`.
+
+Models follow Strata's one-model-per-instance rule, where an instance serves the
+one `family/quant` pair its launch arguments name. `list_models` is
+`strata models list --output json`, so the inventory is available while Strata
+is stopped, and `loaded_models` is `GET /v1/models`. `pull_model` is
+`strata install --family <family> --model <quant> --yes`: a catalog id like
+`qwen/q2_0` becomes the two flags, an id with no slash takes the `qwen` family,
+and the download needs no running engine. `load_model` is a `launch_model`
+action: it writes that pair into the saved launch arguments and restarts Strata
+on it, restoring the previous pair if the new model does not start.
+`unload_model` is a `stop_engine` action — Strata cannot drop its model while
+running — so Eject stops the serving process and frees the GPU while keeping the
+saved selection, and **Load** or **Start** serves that model again. There is no
+`delete_model`: Strata keeps its model files in the library the user chose, and
+this service does not remove them.
+
 
 ## Communication
 
@@ -337,7 +425,7 @@ Requests (caller → service):
 | `engine:cancel-pull` | `{ engine, model }` | `null`, once the transfer has stopped **and** its cleanup has settled — so a UI can hold "Canceling" until the backend is genuinely done. See "Cancelling a pull" below |
 | `engine:logs` | `{ engine }` | `{ lines: [LogLine] }` |
 | `engine:errors` | — | `{ errors: [ServiceError] }` |
-| `engine:catalog` | `{ engine, platform?, arch?, query?, modelSource? }` | `{ models: [{ id, name, author, url, size?, downloads, likes, updatedAt, tags, family?, parameterSize?, appleOnly? }], source, platform?, arch?, fetchedAt?, searchable?, query? }` — the models an engine can **download**, as opposed to `engine:models`, which reports what is already installed. Ollama, LM Studio, and vLLM have fixed sources; llama.cpp uses its selected source. Ollama's has no public API, so it is a locked list compiled into this binary from `catalog/ollama-models.json`, regenerated on demand by a developer (`npm run scrape:ollama-models` in `desktop/`) who reviews the diff; serving it needs no network. LM Studio's catalog *is* the `lmstudio-community` Hugging Face org, whose repo ids are exactly what `lms get` accepts, so it is fetched live and cached for six hours, with concurrent callers coalesced onto one request, a failed attempt — with or without a list to fall back on — followed by a backoff before the next. vLLM serves Hugging Face repos by their repo id: its browse list is the open, text-generating safetensors repos of `Qwen`, `nvidia`, `mistralai`, `microsoft` and `ibm-granite` (both `text-generation` and `image-text-to-text`), with parameter count and size, and, like llama.cpp, a `query` searches all of Hugging Face under the same rules. llama.cpp downloads any GGUF repo as `repo:quantization`; its Hugging Face browse list is the GGUF repos of `ggml-org`, `bartowski`, and `unsloth`, fetched and cached the same way, keeping only open, text-generating repos that ship a `Q4_K_M` file, each offered as `repo:Q4_K_M`. Both llama.cpp and vLLM are `searchable`. llama.cpp queries use its selected Hugging Face or ModelScope source; vLLM queries use Hugging Face. Each query is cached separately (the 20 most recently used are kept), and the reply echoes it. A query longer than 100 characters is refused rather than shortened, since a shortened one searches for something the operator did not type. Other sources ignore a query and return their whole list for the client to filter. `platform` and `arch` are the GOOS and GOARCH the models will be **installed on**, which is not always this host — a client driving a peer should name that peer. Omitting both means this host; naming a platform without an arch leaves the arch unknown rather than borrowing this host's. MLX quantizations only install on Apple Silicon, so they are marked `appleOnly` and kept only for a `darwin`/`arm64` target — an Intel Mac does not get them; the reply echoes the `platform` and `arch` it filtered for. `name` is pull-ready: it can be handed to `pull_model` verbatim. An engine with no curated source is an error, not an empty list. The Ollama reply is a single multi-megabyte frame, so every hop on its path must allow `jsonrpc.WorkerFrameBytes`. |
+| `engine:catalog` | `{ engine, platform?, arch?, query?, modelSource? }` | `{ models: [{ id, name, author, url, size?, downloads, likes, updatedAt, tags, family?, parameterSize?, appleOnly? }], source, platform?, arch?, fetchedAt?, searchable?, query? }` — the models an engine can **download**, as opposed to `engine:models`, which reports what is already installed. Ollama, LM Studio, Strata, and vLLM have fixed sources; llama.cpp uses its selected source. Ollama's has no public API, so it is a locked list compiled into this binary from `catalog/ollama-models.json`, regenerated on demand by a developer (`npm run scrape:ollama-models` in `desktop/`) who reviews the diff; serving it needs no network. LM Studio's catalog *is* the `lmstudio-community` Hugging Face org, whose repo ids are exactly what `lms get` accepts, so it is fetched live and cached for six hours, with concurrent callers coalesced onto one request, a failed attempt — with or without a list to fall back on — followed by a backoff before the next. vLLM serves Hugging Face repos by their repo id: its browse list is the open, text-generating safetensors repos of `Qwen`, `nvidia`, `mistralai`, `microsoft` and `ibm-granite` (both `text-generation` and `image-text-to-text`), with parameter count and size, and, like llama.cpp, a `query` searches all of Hugging Face under the same rules. Strata's is compiled into this binary from `catalog/strata-models.json`, so serving it needs no network, and is fixed: each id is exactly the `family/quant` pair its install and launch commands take, and `qwen36` rows are dropped for a `darwin` target. llama.cpp downloads any GGUF repo as `repo:quantization`; its Hugging Face browse list is the GGUF repos of `ggml-org`, `bartowski`, and `unsloth`, fetched and cached the same way, keeping only open, text-generating repos that ship a `Q4_K_M` file, each offered as `repo:Q4_K_M`. Both llama.cpp and vLLM are `searchable`. llama.cpp queries use its selected Hugging Face or ModelScope source; vLLM queries use Hugging Face. Each query is cached separately (the 20 most recently used are kept), and the reply echoes it. A query longer than 100 characters is refused rather than shortened, since a shortened one searches for something the operator did not type. Other sources ignore a query and return their whole list for the client to filter. `platform` and `arch` are the GOOS and GOARCH the models will be **installed on**, which is not always this host — a client driving a peer should name that peer. Omitting both means this host; naming a platform without an arch leaves the arch unknown rather than borrowing this host's. MLX quantizations only install on Apple Silicon, so they are marked `appleOnly` and kept only for a `darwin`/`arm64` target — an Intel Mac does not get them; the reply echoes the `platform` and `arch` it filtered for. `name` is pull-ready: it can be handed to `pull_model` verbatim. An engine with no curated source is an error, not an empty list. The Ollama reply is a single multi-megabyte frame, so every hop on its path must allow `jsonrpc.WorkerFrameBytes`. |
 | `engine:models` | — | `{ models: [string], modelsByEngine: { <engine>: [string] }, loadedByEngine: { <engine>: [string] }, downloadedByEngine: { <engine>: [string] } }` — the flat de-duplicated union of every running engine's models, the per-engine breakdown keyed by engine name, and the per-engine set of models currently **loaded in memory** (all normalized from each engine's `list_models` / `loaded_models` action `result` spec). `modelsByEngine` carries a key for every running engine whose inventory was successfully queried, including an empty list = "running, no models available"; a missing key means not running / not queryable / invalid response. `loadedByEngine` uses the same known-empty distinction for residency and also omits engines with no loaded endpoint. For an engine with `advertised_models: "loaded"`, `modelsByEngine` holds only the served model's name, which is what a request may be routed to, and `downloadedByEngine` holds its `list_models` inventory, read whenever it is installed, running or not, so a model manager keeps its rows after an Eject. Its `loadedByEngine` names the served model by its `--model` (the `root` of vLLM's `/v1/models`), not a `--served-model-name` alias, so it matches the inventory, and is `[]` while it is stopped. A missing `downloadedByEngine` key means the inventory was not read. The `/v1/models` HTTP surface returns the same shape. |
 | `engine:remote-get-installed` | `{ node }` | `{ engines: [EngineStatus] }` fetched from the remote node over `ec` mTLS |
 | `engine:remote-install` | `{ node, engine, start? }` | `{ opId, status: EngineStatus }` after the remote install (live progress via `engine:remote-progress`) |

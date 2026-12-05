@@ -1,6 +1,6 @@
 ---
 title: Engine Settings in NVIDIA PAIR
-description: Change the server port, proxy port, and launch arguments of an Ollama, LM Studio, or llama.cpp engine in NVIDIA PAIR.
+description: Change the server port, proxy port, and launch arguments of an Ollama, LM Studio, llama.cpp, vLLM, or Strata engine in NVIDIA PAIR.
 ---
 
 {/*
@@ -13,8 +13,10 @@ Edit the server port, proxy port, and engine arguments, then select the green **
 A paired device that supports settings can be edited from another device in the
 cluster.
 
-PAIR fixes the executable, lifecycle commands, and loopback address. Unsupported
-vendor options can fail at startup.
+PAIR fixes the executable, lifecycle commands, and loopback address. Strata
+chooses its reachability with an **Access** launch value rather than an address,
+as described under **Ports and Validation**. Unsupported vendor options can fail
+at startup.
 
 For installing, starting, and uninstalling engines, refer to
 [Managing engines](engine-lifecycle.mdx).

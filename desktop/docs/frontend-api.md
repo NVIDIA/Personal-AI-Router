@@ -122,15 +122,22 @@ They do not imply a WebSocket connection. Browser clients are not supported.
 
 `EngineType` currently includes `ollama`, `lm-studio`, `llama-cpp`, `vllm`,
 and `strata`.
-vLLM serves one model per process, so `unloadModel` (Eject) stops the engine,
-which frees its GPU memory, and `loadModel` on a stopped engine starts it. Its model
+vLLM and Strata each serve one model per instance, so `unloadModel` (Eject) stops the engine,
+which frees its GPU memory, and `loadModel` on a stopped engine starts it. vLLM's model
 list is the Hugging Face cache, which stays available while the engine is stopped, `deleteModel` removes a cached model (not the one
 loaded in vLLM; deleting an ejected or stopped vLLM's model leaves it with no model
 selected until `loadModel` picks one), `pullModel` downloads a Hugging Face repo into
 that cache (no running engine needed), and `loadModel` on a cached model switches
-the served model by restarting vLLM on it.
+the served model by restarting vLLM on it. Strata's list is its installed model
+run configs, read from disk and so also available while it is stopped;
+`pullModel` fetches a `family/quant` pair such as `qwen/q2_0` through Strata's
+own command line, with no running engine needed, and `loadModel` writes that pair
+into the launch arguments and restarts Strata on it. There is no `deleteModel`
+for Strata: its model files live in the library folder the user chose, and PAIR
+does not remove them.
 `searchHub(engineType, nodeId, query?)` serves Ollama's locked local catalog,
-cached live Hugging Face catalogs for LM Studio and vLLM, and llama.cpp's
+Strata's locked built-in `family/quant` list, cached live Hugging Face catalogs
+for LM Studio and vLLM, and llama.cpp's
 catalog from the node's selected download source. For a peer's llama.cpp
 it first reads that peer's saved model download source and lists that source,
 Hugging Face or ModelScope, even when this device selected the other; a peer
