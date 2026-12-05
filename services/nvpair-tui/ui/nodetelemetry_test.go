@@ -12,12 +12,33 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// TestHardwareSummary_LeavesUnmeasuredGPUFieldsBlank proves the detail view prints
+// no number for a GPU the node could not read. The node-wide telemetry flag stays
+// true while the GPU counters are unreachable, and a printed 0% reads as a card
+// sitting idle.
+func TestHardwareSummary_LeavesUnmeasuredGPUFieldsBlank(t *testing.T) {
+	info := noderec.NodeInfo{
+		GPUs: []noderec.GPUInfo{{
+			Name: "NVIDIA GeForce RTX 5080", VramBytes: 16 << 30,
+			VramUsedBytes: 9 << 30, UtilizationPercent: 0,
+		}},
+		TelemetryValid: true, MSSince: 377,
+	}
+
+	line := strings.Join(hardwareSummary(info), "\n")
+
+	assert.Contains(t, line, "--%", "utilization must read as unmeasured")
+	assert.NotContains(t, line, "0%", "an unmeasured GPU must not print as idle")
+	assert.NotContains(t, line, "9.0 GiB", "an unmeasured memory reading must not print")
+	assert.Contains(t, line, "16.0 GiB", "the adapter's total memory is still known")
+}
+
 func TestHardwareSummary_ShowsAgeOfValidGPUUtilization(t *testing.T) {
 	test := func(name string, age int64, want string) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			info := noderec.NodeInfo{
-				GPUs:           []noderec.GPUInfo{{Name: "GPU", VramBytes: 1 << 30, UtilizationPercent: 55}},
+				GPUs:           []noderec.GPUInfo{{Name: "GPU", VramBytes: 1 << 30, UtilizationPercent: 55, UtilizationKnown: true}},
 				TelemetryValid: true, MSSince: age,
 			}
 
