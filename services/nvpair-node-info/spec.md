@@ -53,7 +53,8 @@ Scanner uses these observations to help choose reachable addresses.
 - **Membership convergence**: live cluster state gates every protected request, including reused connections. Departure or pin replacement revokes authorization; public inventory remains available. Protected responses return `503` until owned metadata agrees with the serving node's current identity.
 - **Edge case — no GPU**: `detectGPUs` returns an empty slice; `buildResponse` still allocates the slice, so the body is `{"GPUs":[],"telemetryValid":false,"msSince":0}` plus whatever CPU/memory data exists. The route never 404s or errors for a GPU-less host.
 - **Edge case — GPU collection stops working**: a failed pass keeps the last usable sample and its original timestamp, so `telemetryValid` stays `true` and `msSince` keeps growing. Consumers read the growing age as staleness rather than seeing numbers blank out or silently freeze.
-- **Edge case — unmatched adapter**: a GPU whose `statsKey` is absent from the current snapshot keeps zero-valued dynamic fields, which `omitempty` drops. Clients see a missing `vram_used_bytes` rather than a misleading literal `0`.
+- **Edge case — unmatched adapter**: a GPU whose `statsKey` is absent from the current snapshot publishes no dynamic fields at all. `omitempty` drops the zero-valued `vram_used_bytes` and `utilization_percent`, and their `vram_used_known` / `utilization_known` partners stay absent too, so a client can tell "not measured" from "measured idle". A consumer that folds an absent reading into a zero hands that node the cluster's traffic, because low utilization is what makes a node attractive.
+- **Edge case — Windows GPU identity drifts**: a driver reinstall reassigns the DXGI `AdapterLuid` the Windows collector's instance names are built from, so every static adapter stops matching and the node keeps its GPU inventory while its readings go missing. The watcher in `gpu_refresh.go` compares each tick's active (non-zero VRAM or utilization) stats keys against the inventory, and re-runs `detectGPUs` on the first key the inventory does not list, and accepts the result only when it accounts for every reading the collector is taking — an enumeration identical to the current inventory, or one that loses an adapter still being measured, is rejected. An unread idle GPU is not a trigger — correctness while idle comes from the missing readings above, not from re-detection — and a one-minute backoff keeps a permanently-foreign counter set from re-enumerating every tick.
 - **Edge case — static introspection fails**: a nil `*CPUInfo` or a zero `memTotal` drops the whole `cpu` / `memory` object, never an empty shell like `"cpu":{}`.
 - **Edge case — unified memory (UMA)**: on Grace-Blackwell class hosts `nvidia-smi` returns `[N/A]` for `memory.total` / `memory.used`; `vram_bytes` is backfilled from total system RAM and `vram_used_bytes` from the `/proc/meminfo` used figure, which keeps working even when dynamic `nvidia-smi` collection never succeeds.
 - **Edge case — macOS enumeration fails at startup**: `detectGPUs` returns nothing, but the collector re-reads IORegistry every tick and `mergeGPUInventory` folds the recovered adapters into the response, so the inventory repairs itself without a restart.
@@ -62,7 +63,7 @@ Scanner uses these observations to help choose reachable addresses.
 
 ## 4. Open Questions / Risks
 - **Public LAN inventory**: public HTTP intentionally exposes hardware measurements for worker-collected unpaired previews, including while clustered. Desktop and TUI receive those previews through the broker. Public responses cannot authenticate the endpoint or supply service decisions. Broker supplies `--cluster-dir` so pinned mTLS is independently available on the same port.
-- **Risk — one-shot hardware detection**: `detectGPUs`, `detectCPU`, and `detectMemoryTotal` run once in `main`, so the CPU and memory readout is fixed for the process lifetime and a Windows or Linux adapter added, removed, or driver-installed after startup never appears. macOS is the exception: its collector re-enumerates IORegistry every tick and `mergeGPUInventory` adds adapters the startup pass did not see.
+- **Risk — one-shot hardware detection**: `detectCPU` and `detectMemoryTotal` run once in `main`, so the CPU and memory readout is fixed for the process lifetime. GPU inventory is nearly as fixed: Linux enumerates `nvidia-smi` once, so a card added, removed, or driver-installed after startup never appears, while macOS is the exception — its collector re-enumerates IORegistry every tick and `mergeGPUInventory` adds adapters the startup pass did not see. Windows re-detects GPUs at runtime, but only after an unread adapter starts producing non-zero counters (see the identity-drift edge case above), so a card that appears while idle waits for activity, and one whose counters never come back is only visible as permanently missing readings.
 - **Risk — latched telemetry unavailability**: Linux latches `nvidiaUnavailable` on the first `nvidia-smi` failure and never retries; Windows adds PDH counters only inside `startStatsCollector`. A driver or counter set that becomes available later is not picked up for the process lifetime. macOS retries `ioreg` on every tick instead.
 - **Risk — a stopped collector keeps serving its last GPU numbers**: on every platform a failed GPU pass retains the last usable sample, so a host whose `nvidia-smi` latched, whose PDH query broke, or whose IORegistry read started failing keeps reporting the old VRAM and utilization figures indefinitely. `msSince` growing is the only signal. The scheduler path honors it; a consumer that renders `utilization_percent` without checking `msSince` shows a frozen number.
 - **Risk — `--tls-port` default collides**: `14319` is also the broker's fixed `nvpair-errors` port. Nothing binds it today because the broker never passes `--cert`/`--key`, and the cluster-gated listener deliberately reuses `--port` instead. Any future use of the bring-your-own TLS path under the broker must move this port.
@@ -123,7 +124,7 @@ Scanner uses these observations to help choose reachable addresses.
 
 `GPUInfo`, `CPUInfo`, `MemoryInfo`:
 ```json
-{ "name": "string", "vram_bytes": 0, "vram_used_bytes": 0, "utilization_percent": 0 }
+{ "name": "string", "vram_bytes": 0, "vram_used_bytes": 0, "vram_used_known": true, "utilization_percent": 0, "utilization_known": true }
 { "name": "string", "cores": 0, "utilization_percent": 0 }
 { "total_bytes": 0, "used_bytes": 0 }
 ```
@@ -136,7 +137,9 @@ Example response from a Linux host with one discrete NVIDIA GPU:
       "name": "NVIDIA GeForce RTX 4090",
       "vram_bytes": 25757220864,
       "vram_used_bytes": 8589934592,
-      "utilization_percent": 37
+      "vram_used_known": true,
+      "utilization_percent": 37,
+      "utilization_known": true
     }
   ],
   "cpu": { "name": "AMD Ryzen 9 5900X 12-Core Processor", "cores": 12, "utilization_percent": 7 },
@@ -197,15 +200,17 @@ without discarding display inventory. This private timestamp is independent of
 the broker's display receipt time, `info.observedAt`, and never comes from HTTP.
 
 ### 7.1 Response schema
-`buildResponse` copies the static `[]GPUInfo` detected at startup, folds in any adapters the snapshot's own `GPUInventory` carries (`mergeGPUInventory` enriches a matching `statsKey` in place and appends an unseen one), and overlays the latest snapshot by `statsKey`. The resulting typed snapshot is encoded at the HTTP and IPC boundaries. Field semantics:
+`buildResponse` copies the static `[]GPUInfo` detected at startup, folds in any adapters the snapshot's own `GPUInventory` carries (`mergeGPUInventory` enriches a matching `statsKey` in place and appends an unseen one), and overlays the latest snapshot by `statsKey`. A dynamic field is published only when the collector measured it on this tick, and its `*_known` partner travels with it, so nothing on the wire carries a zero for a reading that was never taken. The resulting typed snapshot is encoded at the HTTP and IPC boundaries. Field semantics:
 
 | JSON tag | Go type | `omitempty` | Source |
 |----------|---------|-------------|--------|
-| `GPUs` | `[]GPUInfo` | no — always present, `[]` when none | `detectGPUs()` at startup, merged with any adapters the collector re-enumerates |
+| `GPUs` | `[]GPUInfo` | no — always present, `[]` when none | `detectGPUs()` at startup, merged with any adapters the collector re-enumerates, and replaced by a runtime re-detect when Windows GPU identity drifts |
 | `GPUs[].name` | `string` | no | DXGI `Description` / `nvidia-smi` `name` / IORegistry `model` / `ghw` product name, else `"Unknown"` |
 | `GPUs[].vram_bytes` | `uint64` | yes | DXGI `DedicatedVideoMemory` / `nvidia-smi` `memory.total` (MiB→bytes) / IORegistry `VRAM,totalMB` (MiB→bytes) / system RAM on a unified-memory host |
-| `GPUs[].vram_used_bytes` | `uint64` | yes | per-tick snapshot, or the system memory-used figure for an adapter marked `usesSystemMemoryUsage` |
-| `GPUs[].utilization_percent` | `uint32` | yes | per-tick snapshot, 0–100 |
+| `GPUs[].vram_used_bytes` | `uint64` | yes | per-tick snapshot, or the system memory-used figure for an adapter marked `usesSystemMemoryUsage`. Published only together with `vram_used_known` |
+| `GPUs[].vram_used_known` | `bool` | yes — absent means not measured | whether this tick actually measured memory usage for that adapter |
+| `GPUs[].utilization_percent` | `uint32` | yes | per-tick snapshot, 0–100. Published only together with `utilization_known` |
+| `GPUs[].utilization_known` | `bool` | yes — absent means not measured | whether this tick actually measured utilization for that adapter |
 | `cpu` | `*CPUInfo` | yes — object absent when `ghw` failed | `detectCPU()` |
 | `cpu.name` | `string` | yes | `ghw` `Processors[0].Model`, else `Vendor` |
 | `cpu.cores` | `uint32` | yes | `ghw` `TotalCores` (physical cores across sockets, not SMT threads) |
@@ -241,10 +246,10 @@ Each snapshot also carries `GPUSampledAt`, the collection time of the latest **u
 - **Windows** (`stats_windows.go`): one persistent PDH query opened at startup with `PdhAddEnglishCounterW` (English variant so non-English locales resolve), holding `\GPU Adapter Memory(*)\Dedicated Usage` (`PDH_FMT_LARGE`), `\GPU Engine(*)\Utilization Percentage` (`PDH_FMT_DOUBLE`), and `\Processor(_Total)\% Processor Time` (`PDH_FMT_DOUBLE`). These are rate counters needing two collects, so a priming collect runs at startup and the first real reading lands on the first tick — opening a query per request would add ~1 s to every poll. GPU busy percent follows Task Manager's algorithm in `aggregateUtilization`: sum per-process values within each `(luid, engine-type)` bucket, clamp each bucket to 100, take the max across engine types, round. `memory.used_bytes` bypasses PDH entirely — one `GlobalMemoryStatusEx` call per tick, `TotalPhys - AvailPhys` — so it keeps working when every counter is missing. `PDH_CSTATUS_NO_OBJECT` latches a per-counter unavailable flag to keep the logs quiet. A pass is a usable GPU sample when the engine-utilization counter yields at least one adapter; a failed collect keeps the previous sample. Struct layouts (`dxgiAdapterDesc1` 312 B, `pdhFmtCounterValue` 16 B, `pdhFmtCounterValueItemW` 24 B, `memoryStatusEx` 64 B) are pinned by size assertions so an ABI drift fails a test instead of corrupting a syscall.
 - **Linux** (`stats_linux.go`): CPU percent from the delta of two `/proc/stat` aggregate `cpu` line samples (idle counted as `idle + iowait`, baseline primed before the first tick); memory-used from `/proc/meminfo` as `MemTotal - MemAvailable`, falling back to `MemFree` on kernels without `MemAvailable`; GPU from `nvidia-smi --query-gpu=uuid,utilization.gpu,memory.used` joined by UUID, utilization clamped to 100, `memory.used` converted MiB→bytes, an `[N/A]` `memory.used` left at zero for `buildResponse` to fill from the system sample. A pass is a usable GPU sample when at least one row's `utilization.gpu` parses — a `0` counts, `[N/A]` or a malformed value does not — so a unified-memory host reporting only memory rows is not mistaken for fresh utilization. The first memory read happens synchronously inside `startStatsCollector`, before the ticker exists, so a unified-memory host can report `vram_used_bytes` on its very first request. Any counter reset, zero elapsed jiffies, or invalid sample reads as 0 rather than a spike.
 - **macOS** (`stats_darwin.go`): two goroutines behind one collector. The system goroutine ticks once a second through gopsutil's purego Mach bindings — CPU percent from the delta of two `cpu.Times(false)` samples over `user + system + idle + nice`, memory-used from `mem.VirtualMemory().Used` — and, like Linux, publishes an initial memory sample synchronously before the ticker starts. The GPU goroutine re-runs the same `ioreg` read the static detector uses and waits one interval *between* passes rather than ticking, so a slow enumeration delays only itself; each pass publishes VRAM-used and utilization keyed by IORegistry entry ID together with the inventory it just enumerated, which is what lets a failed startup enumeration recover. Utilization comes from `Device Utilization %`, falling back to `GPU Activity(%)`, clamped to 100. A pass is a usable GPU sample when at least one adapter carries either key. A pass that finds no adapters is discarded; one that finds adapters but no utilization is published only while no usable sample exists yet, and otherwise the previous usable reading is kept. A failed read warns once through a `sync.Once` and leaves the previous GPU reading in place.
-- **Other** (`stats_other.go`, any platform without a collector): the collector is a no-op returning a zero snapshot, so every dynamic field is omitted.
+- **Other** (`stats_other.go`, any platform without a collector): the collector is a no-op returning a zero snapshot, so every dynamic field is omitted along with its provenance flag.
 
 On Apple Silicon, GPU memory usage comes only from `In use system memory`.
-A missing or zero counter omits `vram_used_bytes`; neither allocated memory nor
+A missing or zero counter omits `vram_used_bytes` and drops `vram_used_known`; neither allocated memory nor
 whole-system usage is substituted. Values are reported without clamping to
 physical capacity. Intel/AMD memory-counter selection is unchanged.
 
@@ -366,6 +371,7 @@ For an unpaired discovery, scanner reads public `http://192.168.1.10:14318/v1/no
 | File | Build tag | Provides |
 |------|-----------|----------|
 | `main.go`, `stats.go`, `observed.go`, `cpu_detect.go`, `ioreg_parse.go`, `tls.go` | _(none)_ | wire types, `buildResponse`, `telemetryStatus`, `mergeGPUInventory`, `applyGPUStats`, handler, flags, cluster-identity state, the peer-observed address recorder and reporter, `ghw` CPU, IORegistry plist parsing, PDH instance-name parsing, TLS option validation |
+| `gpu_refresh.go` | _(none)_ | GPU inventory holder plus the activity-gated watcher that re-runs `detectGPUs` when a Windows driver reinstall reassigns adapter identity |
 | `memory_detect.go` | `!darwin` | `ghw` `detectMemoryTotal` |
 | `memory_detect_darwin.go` | `darwin` | gopsutil `detectMemoryTotal` |
 | `gpu_windows.go` | `windows` | DXGI `detectGPUs` |

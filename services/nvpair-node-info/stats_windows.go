@@ -109,7 +109,7 @@ var (
 	procPdhGetFormattedCounterArrayW = modPDH.NewProc("PdhGetFormattedCounterArrayW")
 	procPdhCloseQuery                = modPDH.NewProc("PdhCloseQuery")
 
-	modKernel32             = windows.NewLazySystemDLL("kernel32.dll")
+	modKernel32              = windows.NewLazySystemDLL("kernel32.dll")
 	procGlobalMemoryStatusEx = modKernel32.NewProc("GlobalMemoryStatusEx")
 
 	// Per-counter "unavailable" latches. Set once on first
@@ -341,13 +341,14 @@ func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 
 	if used, ok := readMemoryUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 
 	return snap
 }
 
 func (c *statsCollector) decodeGPU() (map[string]gpuStat, bool) {
-	out := make(map[string]gpuStat)
+	vram := make(map[string]uint64)
 	if c.hasVRAM {
 		for name, v := range readCounterLarge(c.vramCounter) {
 			if v < 0 {
@@ -360,22 +361,16 @@ func (c *statsCollector) decodeGPU() (map[string]gpuStat, bool) {
 			if !strings.HasPrefix(lname, "luid_") {
 				continue
 			}
-			s := out[lname]
-			s.VRAMUsed = uint64(v)
-			out[lname] = s
+			vram[lname] = uint64(v)
 		}
 	}
+	var utilization map[string]uint32
 	utilizationSamples := 0
 	if c.hasEngine {
-		util := aggregateUtilization(readCounterDouble(c.engineCounter))
-		utilizationSamples = len(util)
-		for luid, pct := range util {
-			s := out[luid]
-			s.UtilizationPct = pct
-			out[luid] = s
-		}
+		utilization = aggregateUtilization(readCounterDouble(c.engineCounter))
+		utilizationSamples = len(utilization)
 	}
-	return out, utilizationSamples > 0
+	return gpuStatsFromCounters(vram, utilization), utilizationSamples > 0
 }
 
 // decodeCPU reads the scalar \Processor(_Total)\% Processor Time

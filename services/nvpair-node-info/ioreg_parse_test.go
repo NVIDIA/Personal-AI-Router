@@ -62,6 +62,58 @@ func TestParseIORegistryGPUs_ExtractsGPUInventoryAndMetrics(t *testing.T) {
 	require.True(t, discrete.utilizationValid, "discrete utilization")
 }
 
+// TestParseIORegistryGPUs_MarksMemoryProvenance proves the parser tells an ioreg
+// entry that reported no in-use memory counter apart from one that reported a
+// genuinely idle GPU. Publishing a missing counter as zero bytes in use reads to
+// the scheduler as a GPU sitting free.
+func TestParseIORegistryGPUs_MarksMemoryProvenance(t *testing.T) {
+	entry := func(id, objectClass, counters string) string {
+		return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array><dict>
+  <key>IORegistryEntryID</key><integer>%s</integer>
+  <key>IOObjectClass</key><string>%s</string>
+  <key>VRAM,totalMB</key><integer>8192</integer>
+  <key>PerformanceStatistics</key><dict>%s</dict>
+</dict></array></plist>`, id, objectClass, counters)
+	}
+	parse := func(t *testing.T, fixture string) darwinGPURecord {
+		t.Helper()
+		records, err := parseIORegistryGPUs([]byte(fixture), 16<<30)
+		require.NoError(t, err, "parseIORegistryGPUs() error")
+		require.Len(t, records, 1)
+		return records[0]
+	}
+
+	t.Run("marks Apple memory measured when the in-use counter is present", func(t *testing.T) {
+		record := parse(t, entry("42", "AGXAcceleratorG15X", `
+			<key>In use system memory</key><integer>4294967296</integer>`))
+		assert.True(t, record.vramValid, "vramValid")
+		assert.Equal(t, uint64(4<<30), record.vramUsed)
+	})
+
+	t.Run("marks Apple memory unmeasured without the in-use counter", func(t *testing.T) {
+		record := parse(t, entry("42", "AGXAcceleratorG15X", ``))
+		assert.False(t, record.vramValid, "ioreg supplied no in-use counter")
+	})
+
+	t.Run("marks discrete memory measured from a dedicated in-use counter", func(t *testing.T) {
+		record := parse(t, entry("99", "AMDRadeonX6000", `
+			<key>vramUsedBytes</key><integer>2147483648</integer>`))
+		assert.True(t, record.vramValid, "vramValid")
+	})
+
+	t.Run("marks discrete memory measured from the allocation fallback", func(t *testing.T) {
+		record := parse(t, entry("99", "AMDRadeonX6000", `
+			<key>Alloc system memory</key><integer>8589934592</integer>`))
+		assert.True(t, record.vramValid, "allocation is the documented in-use proxy for discrete cards")
+	})
+
+	t.Run("marks discrete memory unmeasured with no memory counter", func(t *testing.T) {
+		record := parse(t, entry("99", "AMDRadeonX6000", ``))
+		assert.False(t, record.vramValid, "no counter reported anything")
+	})
+}
+
 func TestParseIORegistryGPUs_ReportsAppleInUseMemory(t *testing.T) {
 	test := func(name, memoryCounters string, expectedUsed uint64) {
 		t.Run(name, func(t *testing.T) {
@@ -81,7 +133,9 @@ func TestParseIORegistryGPUs_ReportsAppleInUseMemory(t *testing.T) {
 
 			static := []GPUInfo{{Name: record.name, VramBytes: record.vramTotal, statsKey: record.statsKey}}
 			snap := statsSnapshot{
-				GPU:          map[string]gpuStat{record.statsKey: {VRAMUsed: record.vramUsed}},
+				GPU: map[string]gpuStat{
+					record.statsKey: {VRAMUsed: record.vramUsed, VRAMKnown: true},
+				},
 				MemUsedBytes: 12 << 30,
 			}
 			typed, raw := buildResponseDecode(t, static, nil, 16<<30, snap)

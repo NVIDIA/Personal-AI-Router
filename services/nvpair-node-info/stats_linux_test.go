@@ -59,14 +59,15 @@ func TestCPUUtilization_ComputesUsageBetweenSamples(t *testing.T) {
 // sample before the first ticker event while preserving omission semantics
 // when /proc/meminfo cannot be read.
 func TestMemorySnapshot_ReportsInitialSystemUsage(t *testing.T) {
-	test := func(name string, used uint64, ok bool, wantUsed uint64) {
+	test := func(name string, used uint64, ok bool, wantUsed uint64, wantKnown bool) {
 		t.Run(name, func(t *testing.T) {
 			snap := initialMemorySnapshot(func() (uint64, bool) { return used, ok })
 			require.Equal(t, wantUsed, snap.MemUsedBytes)
+			require.Equal(t, wantKnown, snap.MemUsedKnown, "MemUsedKnown")
 		})
 	}
-	test("successful startup read", 48<<30, true, 48<<30)
-	test("failed startup read remains unknown", 123, false, 0)
+	test("successful startup read", 48<<30, true, 48<<30, true)
+	test("failed startup read remains unknown", 123, false, 0, false)
 }
 
 // TestParseMeminfoUsed pins the MemTotal-MemAvailable computation, the
@@ -166,9 +167,9 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 				", 50, 2048\n" + // skipped: empty uuid
 				"GPU-ccc, bad, alsobad\n", // kept, both zero
 			want: map[string]gpuStat{
-				"GPU-aaa": {UtilizationPct: 37, VRAMUsed: 8192 * 1024 * 1024},
-				"GPU-bbb": {UtilizationPct: 100, VRAMUsed: 1024 * 1024 * 1024},
-				"GPU-ccc": {UtilizationPct: 0, VRAMUsed: 0},
+				"GPU-aaa": {UtilizationPct: 37, UtilizationKnown: true, VRAMUsed: 8192 * 1024 * 1024, VRAMKnown: true},
+				"GPU-bbb": {UtilizationPct: 100, UtilizationKnown: true, VRAMUsed: 1024 * 1024 * 1024, VRAMKnown: true},
+				"GPU-ccc": {},
 			},
 			wantSamples: 2,
 		},
@@ -176,7 +177,7 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 			name: "unified memory [N/A] leaves memory for response assembly",
 			in:   "GPU-spark, 42, [N/A]\n",
 			want: map[string]gpuStat{
-				"GPU-spark": {UtilizationPct: 42},
+				"GPU-spark": {UtilizationPct: 42, UtilizationKnown: true},
 			},
 			wantSamples: 1,
 		},
@@ -186,7 +187,7 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 				"GPU-memory, N/A, 2048\n",
 			want: map[string]gpuStat{
 				"GPU-spark":  {},
-				"GPU-memory": {VRAMUsed: 2048 * 1024 * 1024},
+				"GPU-memory": {VRAMUsed: 2048 * 1024 * 1024, VRAMKnown: true},
 			},
 			wantSamples: 0,
 		},
@@ -195,8 +196,8 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 			in: "GPU-idle, 0, [N/A]\n" +
 				"GPU-unknown, [N/A], 1024\n",
 			want: map[string]gpuStat{
-				"GPU-idle":    {UtilizationPct: 0},
-				"GPU-unknown": {VRAMUsed: 1024 * 1024 * 1024},
+				"GPU-idle":    {UtilizationPct: 0, UtilizationKnown: true},
+				"GPU-unknown": {VRAMUsed: 1024 * 1024 * 1024, VRAMKnown: true},
 			},
 			wantSamples: 1,
 		},
