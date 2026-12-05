@@ -20,6 +20,16 @@ func TestMarkerProcessLiveWindows(t *testing.T) {
 	require.False(t, markerProcessLive(int64(os.Getpid()), 1, true))
 	require.False(t, markerProcessLive(0, 0, false))
 	require.False(t, markerProcessLive(1<<24, 0, false)) // above the system PID range
+
+	// A zero creation time must mean "nothing to compare" in both branches of
+	// the query, not just the one the marker's owner happens to reach: an owner
+	// mid-start writes the marker before it can record a creation time, and a
+	// marker that blocked some starts and allowed others depending on whether
+	// the handle could be opened would be worse than either answer alone.
+	boot, haveBoot := systemBootTime()
+	require.True(t, haveBoot)
+	require.True(t, presentOnDenial(0, true, boot, true),
+		"the access-denied branch must read a zero creation time as the handle branch does")
 }
 
 // TestSystemBootTimePlausible checks the boot-time derivation (now minus

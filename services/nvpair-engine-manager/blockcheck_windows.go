@@ -56,7 +56,13 @@ func markerProcessLive(pid int64, started int64, haveStarted bool) bool {
 	if err := windows.GetExitCodeProcess(handle, &code); err != nil || code != stillActive {
 		return false
 	}
-	if !haveStarted {
+	if !haveStarted || started <= 0 {
+		// A marker recording 0 recorded no creation time, which is the same
+		// case as the field being absent and is decided the same way: the live
+		// PID alone. Reading it as a creation time to compare would call every
+		// such marker stale and refuse to start while its owner is running -
+		// and the access-denied branch below already treats a non-positive
+		// value as nothing to compare, so the two now agree.
 		return true
 	}
 	var creation, exit, kernel, user windows.Filetime
