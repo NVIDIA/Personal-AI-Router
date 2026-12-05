@@ -10,15 +10,17 @@ import (
 )
 
 // gpuStat is the per-adapter dynamic state the service layers on top of the
-// static detectGPUs() output. Both fields are zero when the underlying OS
-// counter is unavailable; upstream code maps zeros back to "omit from JSON"
-// via the omitempty tags on GPUInfo, so clients see a missing field rather
-// than a misleading literal zero. The residual ambiguity for UtilizationPct
-// (0 could mean "GPU is actually idle" or "we couldn't read") is benign
-// because the two cases are visually identical to a user.
+// static detectGPUs() output. Each *Known flag records whether the underlying
+// OS counter actually answered for that field, so a missing reading stays
+// distinct from a measured zero. Downstream code drops unknown fields from
+// JSON, and consumers must not treat an unknown utilization as an idle GPU:
+// the scheduler reads low utilization as evidence that a node is free, so an
+// unmeasured GPU reported as idle attracts the cluster's traffic.
 type gpuStat struct {
-	VRAMUsed       uint64
-	UtilizationPct uint32
+	VRAMUsed         uint64
+	VRAMKnown        bool
+	UtilizationPct   uint32
+	UtilizationKnown bool
 }
 
 // statsSnapshot is the dynamic bundle the HTTP handler reads without locking.
@@ -43,6 +45,10 @@ type statsSnapshot struct {
 	GPUSampledAt time.Time
 	CPUUtilPct   uint32
 	MemUsedBytes uint64
+	// MemUsedKnown records whether the OS supplied the system-memory reading.
+	// Unified-memory GPUs take vram_used_bytes from it, so their VRAM provenance
+	// follows this flag rather than the per-adapter one.
+	MemUsedKnown bool
 }
 
 // applyGPUStats publishes a usable GPU sample or preserves the last usable
@@ -93,6 +99,24 @@ func parseEngineInstance(s string) (luidKey, engtype string, ok bool) {
 		return "", "", false
 	}
 	return luidKey, engtype, true
+}
+
+// gpuStatsFromCounters joins the per-adapter counter streams into dynamic GPU
+// state, recording which stream supplied each field so that an unanswered
+// counter stays unknown rather than reading as a measured zero. Keys must
+// already be normalized to the form GPUInfo.statsKey uses.
+func gpuStatsFromCounters(vram map[string]uint64, utilization map[string]uint32) map[string]gpuStat {
+	out := make(map[string]gpuStat, len(vram)+len(utilization))
+	for key, used := range vram {
+		out[key] = gpuStat{VRAMUsed: used, VRAMKnown: true}
+	}
+	for key, pct := range utilization {
+		stat := out[key]
+		stat.UtilizationPct = pct
+		stat.UtilizationKnown = true
+		out[key] = stat
+	}
+	return out
 }
 
 // aggregateUtilization implements Task Manager's "overall GPU %" calc:
