@@ -33,6 +33,12 @@ type darwinGPUReading struct {
 }
 
 type statsCollector struct {
+	// gpuSamplePublisher announces every published GPU sample so the inventory
+	// watcher runs off the samples themselves instead of polling for them. The
+	// announcements come from the GPU goroutine, at the rate ioreg completes,
+	// never from the system goroutine that carries CPU and memory telemetry.
+	gpuSamplePublisher
+
 	latest    atomic.Pointer[statsSnapshot]
 	latestGPU atomic.Pointer[darwinGPUReading]
 
@@ -65,11 +71,12 @@ func newDarwinStatsCollector(
 ) *statsCollector {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &statsCollector{
-		readCPU:    readCPU,
-		readMemory: readMemory,
-		readGPU:    readGPU,
-		interval:   interval,
-		cancel:     cancel,
+		gpuSamplePublisher: newGPUSamplePublisher(),
+		readCPU:            readCPU,
+		readMemory:         readMemory,
+		readGPU:            readGPU,
+		interval:           interval,
+		cancel:             cancel,
 	}
 	c.latest.Store(initialDarwinMemorySnapshot(readMemory))
 	c.prevCPU = readCPU()
@@ -129,11 +136,13 @@ func (c *statsCollector) collectGPU(ctx context.Context) {
 	if reading.utilizationSamples > 0 {
 		reading.sampledAt = time.Now()
 		c.latestGPU.Store(&reading)
+		c.publishGPUSample(gpuSample{stats: reading.stats, inventory: reading.inventory})
 		return
 	}
 	previous := c.latestGPU.Load()
 	if previous == nil || previous.sampledAt.IsZero() {
 		c.latestGPU.Store(&reading)
+		c.publishGPUSample(gpuSample{stats: reading.stats, inventory: reading.inventory})
 	}
 }
 

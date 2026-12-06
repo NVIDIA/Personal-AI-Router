@@ -115,7 +115,7 @@ func TestDarwinCollector_RetriesGPUAfterFailure(t *testing.T) {
 			}
 			return darwinGPUReading{
 				inventory:          []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-				stats:              map[string]gpuStat{"ioreg:2a": {UtilizationPct: 77}},
+				stats:              map[string]gpuStat{"ioreg:2a": {UtilizationPct: 77, UtilizationKnown: true}},
 				utilizationSamples: 1,
 			}, nil
 		},
@@ -129,19 +129,24 @@ func TestDarwinCollector_RetriesGPUAfterFailure(t *testing.T) {
 }
 
 func TestDarwinCollector_RequiresUtilizationSample(t *testing.T) {
+	// Each reading is shaped the way the IORegistry reader builds one: a field
+	// carries its provenance flag only when a counter answered for it, and
+	// utilizationSamples counts the adapters whose utilization did.
 	readings := []darwinGPUReading{
 		{
 			inventory: []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 2 << 30}},
+			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 2 << 30, VRAMKnown: true}},
 		},
 		{
-			inventory:          []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-			stats:              map[string]gpuStat{"ioreg:2a": {VRAMUsed: 3 << 30, UtilizationPct: 0}},
+			inventory: []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
+			stats: map[string]gpuStat{
+				"ioreg:2a": {VRAMUsed: 3 << 30, VRAMKnown: true, UtilizationPct: 0, UtilizationKnown: true},
+			},
 			utilizationSamples: 1,
 		},
 		{
 			inventory: []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 4 << 30}},
+			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 4 << 30, VRAMKnown: true}},
 		},
 	}
 	call := 0

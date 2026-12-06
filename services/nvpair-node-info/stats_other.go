@@ -19,9 +19,17 @@ func luidKey(low uint32, high int32) string { return "" }
 // a zero-valued statsSnapshot so every dynamic field drops from JSON
 // via the per-field omitempty tags: missing means "unknown" rather
 // than a literal zero.
-type statsCollector struct{}
+//
+// It still embeds the sample publisher, because the inventory watcher is wired to
+// gpuSamples() on every host. It never announces: no GPU reading is ever
+// published, so the watcher stays parked for the process lifetime.
+type statsCollector struct {
+	gpuSamplePublisher
+}
 
-func startStatsCollector() *statsCollector { return &statsCollector{} }
+func startStatsCollector() *statsCollector {
+	return &statsCollector{gpuSamplePublisher: newGPUSamplePublisher()}
+}
 
 func (c *statsCollector) Snapshot() statsSnapshot { return statsSnapshot{} }
 
