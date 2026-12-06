@@ -159,12 +159,25 @@ var modelWires = map[string]modelWire{
 	// Strata serves one model per instance and names it as a family and quant
 	// pair: a "family/quant" id is split into --family/--model by the
 	// manifest's launch_model (load) and by the pull runner (pull), so the
-	// operations carry the whole id here.
+	// operations carry the whole id here. It has no delete entry on purpose;
+	// see noModelOp.
 	engines.NameStrata: {
-		"load":   modelOnly("load_model"),
+		"load": modelOnly("load_model"),
+		// Stopping the instance is the only way to free Strata's model, and
+		// that is what this manifest's unload_model does.
 		"unload": modelOnly("unload_model"),
-		"delete": nameAndModel("delete_model"),
 		"pull":   nameAndModel("pull_model"),
+	},
+}
+
+// noModelOp says why an engine cannot perform one of the model operations at
+// all, in the words to show rather than sending it an action it does not
+// declare. Leaving an operation out of an engine's wire map would report a
+// broken key ("unknown model operation"), which points a person at a fault in
+// PAIR when the truth is about the engine.
+var noModelOp = map[string]map[string]string{
+	engines.NameStrata: {
+		"delete": "Strata keeps models in a model library you chose yourself, and PAIR does not delete files from it",
 	},
 }
 
@@ -222,6 +235,9 @@ func modelActionWire(engine, op, model string) (map[string]any, error) {
 	}
 	build, ok := wire[op]
 	if !ok {
+		if why, cannot := noModelOp[engine][op]; cannot {
+			return nil, fmt.Errorf("%s: %s", engine, why)
+		}
 		return nil, fmt.Errorf("unknown model operation %q", op)
 	}
 	action, params := build(model)

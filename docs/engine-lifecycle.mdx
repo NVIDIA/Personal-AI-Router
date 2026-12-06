@@ -173,7 +173,9 @@ When you install an engine, consider the following:
   Linux x86-64, and Apple Silicon macOS, while its terminal also runs on Linux
   arm64 - an NVIDIA DGX Spark, for example - so on those machines PAIR works
   with the terminal install, which is the only one there is. PAIR does not
-  install or uninstall Strata yet. A Strata kept in another place stays
+  install or uninstall Strata: that engine updates itself, on the vendor's
+  schedule and into the place the person chose, and a copy PAIR kept would
+  disagree with it from the first update. A Strata kept in another place stays
   reachable through a user manifest in the per-user `engines/` directory that
   points the CLI at that copy. While Strata already serves under its desktop app
   or another launcher, PAIR refuses **Start** until that owner stops it; PAIR
