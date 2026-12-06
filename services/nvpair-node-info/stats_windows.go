@@ -178,6 +178,10 @@ func luidKey(low uint32, high int32) string {
 // non-nil and Snapshot() returns a zero-valued statsSnapshot, so
 // callers can use it unconditionally without nil-checks.
 type statsCollector struct {
+	// gpuSamplePublisher announces every published GPU sample so the inventory
+	// watcher runs off the samples themselves instead of polling for them.
+	gpuSamplePublisher
+
 	query         uintptr
 	vramCounter   uintptr
 	engineCounter uintptr
@@ -207,8 +211,9 @@ type statsCollector struct {
 // state, since it's a pure syscall).
 func startStatsCollector() *statsCollector {
 	c := &statsCollector{
-		stop: make(chan struct{}),
-		done: make(chan struct{}),
+		gpuSamplePublisher: newGPUSamplePublisher(),
+		stop:               make(chan struct{}),
+		done:               make(chan struct{}),
 	}
 	c.latest.Store(&statsSnapshot{})
 
@@ -304,7 +309,9 @@ func (c *statsCollector) run() {
 		case <-c.stop:
 			return
 		case <-ticker.C:
-			c.latest.Store(c.decodeSnapshot())
+			snap := c.decodeSnapshot()
+			c.latest.Store(snap)
+			c.publishGPUSample(gpuSample{stats: snap.GPU, inventory: snap.GPUInventory})
 		}
 	}
 }
@@ -312,7 +319,8 @@ func (c *statsCollector) run() {
 // decodeSnapshot runs one sampling pass across every data source and
 // returns the pointer-friendly snapshot for atomic publication. Called
 // under the single-writer ticker goroutine, so no mutex is needed —
-// the atomic pointer swap on c.latest is the only publishing step.
+// the atomic pointer swap on c.latest is the only publishing step, and
+// c.run announces the resulting GPU sample to the inventory watcher.
 //
 // A per-tick PDH collect is done here rather than in the caller so
 // failures (e.g. a PDH query in an error state) don't blank out the

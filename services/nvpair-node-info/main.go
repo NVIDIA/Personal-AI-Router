@@ -634,11 +634,10 @@ func main() {
 	go publishInfoUpdates(ctx, notifier, snapshot, infoTicks.C)
 
 	// Watch for the operating system moving adapter identity under this process
-	// and republish the inventory when it does. The collector already reads what
-	// the OS reports, so a pass costs a map scan unless something is unlisted.
-	go refreshGPUInventory(ctx, gpuInventoryRefreshCheckInterval, inventory, func() map[string]gpuStat {
-		return collector.Snapshot().GPU
-	}, gpuRefresher)
+	// and republish the inventory when it does. The collector announces each
+	// sample it publishes, so this reacts to the reading that arrived instead of
+	// asking on a schedule, and a pass costs a map scan only when a sample lands.
+	go refreshGPUInventory(ctx, inventory, collector.gpuSamples(), gpuRefresher)
 
 	go applog.StdinRPC(notifier, func(msg applog.StdinMessage) {
 		handleClusterIdentity(msg, identity)
