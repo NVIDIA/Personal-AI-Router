@@ -75,8 +75,8 @@
       "result": { "array": "data", "field": "id" }
     },
     "pull_model": {
-      "description": "Download a model and its engine components without serving (params: {\"model\": \"<family/quant>\"}). Strata names a model as a family and quant pair, so qwen/q2_0 fetches with --family qwen --model q2_0; an id without a slash uses the qwen family. Needs no running engine.",
-      "cmd": ["{cli}", "install", "--family", "{family}", "--model", "{model}", "--yes"]
+      "description": "Download a model and its engine components without serving (params: {\"model\": \"<family/quant>\"}). Strata names a model as a family and quant pair, so qwen/q2_0 fetches with --family qwen --model q2_0; an id without a slash uses the qwen family. Needs no running engine. --no-start and --no-browser are required, not cosmetic: Strata's installer otherwise starts the model it just fetched, in the foreground, and opens a browser, so a download would never report back and would leave an instance PAIR does not own serving on the engine's default port.",
+      "cmd": ["{cli}", "install", "--family", "{family}", "--model", "{model}", "--yes", "--no-start", "--no-browser"]
     },
     "load_model": {
       "description": "Serve a different model (params: {\"model\": \"<family/quant>\"}). Strata serves one model per instance, so this saves the family and quant into the launch arguments and restarts the engine on them; if the new model does not start, the previous selection is restored.",

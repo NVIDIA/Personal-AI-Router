@@ -177,8 +177,8 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 
 	pull := manifest.Actions["pull_model"]
 	require.NotEmpty(t, pull.Cmd)
-	assert.Equal(t, []string{"{cli}", "install", "--family", "{family}", "--model", "{model}", "--yes"}, pull.Cmd,
-		"download runs while the engine is down, named by family and quant")
+	assert.Equal(t, []string{"{cli}", "install", "--family", "{family}", "--model", "{model}", "--yes", "--no-start", "--no-browser"}, pull.Cmd,
+		"download runs while the engine is down, named by family and quant, and must not start what it fetched")
 
 	_, hasDelete := manifest.Actions["delete_model"]
 	assert.False(t, hasDelete,
@@ -273,4 +273,32 @@ func TestStrataManifest_FindsTheDesktopAppInstallThroughItsControlComponent(t *t
 		assert.Equal(t, terminal, platform.Detect[0],
 			"strata/%s: the CLI the person installed themselves must stay the one PAIR runs", key)
 	}
+}
+
+// TestStrataManifest_DownloadNeverStartsAnInstance pins the installer contract
+// PAIR's Download action rests on, which is invisible in the argv's shape:
+// Strata's installer treats "install" as "install and run", so left to itself
+// it starts the model it just fetched, in the foreground, and opens a browser
+// at it. A download that blocks on a server which never ends reports nothing,
+// and the instance it leaves serving is one PAIR does not own, answering on the
+// engine's default port.
+func TestStrataManifest_DownloadNeverStartsAnInstance(t *testing.T) {
+	reg := NewRegistry()
+	require.NoError(t, reg.LoadFS(bundledManifests, "manifests"))
+	manifest, ok := reg.Get("strata")
+	require.True(t, ok, "no bundled strata manifest")
+
+	pull, ok := manifest.Actions["pull_model"]
+	require.True(t, ok, "the strata manifest declares no pull_model action")
+	require.NotEmpty(t, pull.Cmd, "pull_model is not a command action")
+
+	assert.Contains(t, pull.Cmd, "--no-start",
+		"a download that also starts the model never finishes reporting and leaves an instance PAIR does not own serving on the engine's default port")
+	assert.Contains(t, pull.Cmd, "--no-browser",
+		"a download must not open the person's browser")
+	// The installer still needs the pair it is fetching, and must take its
+	// answers without waiting for a terminal.
+	assert.Contains(t, pull.Cmd, "{family}", "pull_model must name the family")
+	assert.Contains(t, pull.Cmd, "{model}", "pull_model must name the quantization")
+	assert.Contains(t, pull.Cmd, "--yes", "pull_model must not wait on a prompt")
 }
