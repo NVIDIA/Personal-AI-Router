@@ -90,3 +90,45 @@ it('records a GPU reading the node did not measure as a gap, not as zero', () =>
     expect(latest('measured-gpu')?.value).toBe(60)
     expect(latest('unread-gpu')?.value).toBeUndefined()
 })
+
+// A node's 60-point window opens the moment it is first seen, so almost all of it
+// describes time nobody observed. Filled with zeros it plots a confident flat idle
+// line for a minute after every reconnect, node re-add, and app restart, which is
+// the claim this change set exists to stop making.
+it('leaves the unobserved part of a new series unmeasured rather than zero', () => {
+    let deliver: ((metrics: NodeItemMetrics) => void) | undefined
+    const onUpdate = vi.fn<Window['pairApi']['metrics']['onUpdate']>(handler => {
+        deliver = handler
+        return () => {
+            deliver = undefined
+        }
+    })
+    const onRemove = vi.fn<Window['pairApi']['nodes']['onRemove']>(() => () => {})
+    vi.stubGlobal('window', { pairApi: { nodes: { onRemove }, metrics: { onUpdate } } })
+    useMetricsStore.getState().initialize()
+
+    const sample = (timestamp: number): NodeItemMetrics => ({
+        id: 'newly-seen-node',
+        current: {
+            timestamp,
+            cpuUtilization: 7,
+            memoryUsage: 25,
+            gpuUtilization: [{ id: 'measured-gpu', value: 60 }],
+            gpuVramUsage: [{ id: 'measured-gpu', value: 25 }]
+        },
+        historical: []
+    })
+    if (!deliver) throw new Error('metrics subscription was not installed')
+    deliver(sample(10_000))
+
+    const history = useMetricsStore.getState().nodeMetrics.get('newly-seen-node')
+    const cpu = history?.cpuUtilization ?? []
+    const gpu = history?.gpuUtilization.find(entry => entry.id === 'measured-gpu')?.data ?? []
+
+    expect(cpu).toHaveLength(60)
+    expect(cpu[cpu.length - 1]).toEqual({ timestamp: 10_000, value: 7 })
+    expect(cpu.slice(0, -1).every(entry => entry.value === undefined)).toBe(true)
+
+    expect(gpu[gpu.length - 1]).toEqual({ timestamp: 10_000, value: 60 })
+    expect(gpu.slice(0, -1).every(entry => entry.value === undefined)).toBe(true)
+})

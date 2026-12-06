@@ -21,7 +21,15 @@ export function latestMetricValue(data: PerformanceMetric[]): number | undefined
     return data[data.length - 1].value
 }
 
-/** Renders a measured percentage, or the placeholder for one never measured. */
+/**
+ * Renders a measured percentage, or the placeholder for one never measured.
+ *
+ * Whole percentages only, and rounded down deliberately: a load meter that prints
+ * 100% for a device measured at 99.6% claims a saturation nobody observed, and
+ * that reading is what makes a node look unplaceable. Flooring understates by less
+ * than a point and never overstates, so it is applied to CPU as well as GPU even
+ * though the CPU readout used to round.
+ */
 export function formatMetricPercent(value: number | undefined): string {
     if (value === undefined) return NO_VALUE
     return `${Math.floor(value)}%`
