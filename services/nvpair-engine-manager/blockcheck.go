@@ -17,6 +17,16 @@ import (
 // (started is then that value); without one, PID existence alone decides.
 type markerLiveness func(pid int64, started int64, haveStarted bool) bool
 
+// blockStartMarkerLimit bounds how many markers one glob contributes to the
+// double-serve guard. An engine writes one marker per instance it has launched
+// and usually cleans it up, so a real machine has a handful; the bound exists
+// only because the directory is the engine's, not PAIR's, and a scan that reads
+// everything in it is work PAIR takes on someone else's behalf. Names come back
+// sorted, so cutting the list drops an arbitrary tail rather than the oldest,
+// and a live instance in that tail would let PAIR start a second serve: the
+// count is reported, because nothing else about the refusal would say so.
+const blockStartMarkerLimit = 1024
+
 // blockingStartMarker returns the first block_start_files marker that still
 // records a live process: the engine is already serving under another owner
 // (a desktop app, another launcher), so a start would collide. Unreadable
@@ -42,8 +52,10 @@ func scanBlockStartMarkers(bsf *BlockStartFiles, live markerLiveness) string {
 			slog.Warn("block_start_files glob is not usable", "glob", g, "err", err)
 			continue
 		}
-		if len(files) > 64 { // engines keep one marker per live instance
-			files = files[:64]
+		if len(files) > blockStartMarkerLimit {
+			slog.Warn("start-block markers exceed the number the guard reads",
+				"glob", g, "found", len(files), "read", blockStartMarkerLimit)
+			files = files[:blockStartMarkerLimit]
 		}
 		for _, path := range files {
 			if seen[path] {

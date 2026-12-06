@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -164,4 +165,26 @@ func TestValidateBlockStartFiles(t *testing.T) {
 	// switching the block off without a word.
 	p.Runtime.BlockStartFiles.Globs = []string{"~/state/[unterminated.ready.json"}
 	require.ErrorContains(t, p.validate("linux/amd64"), "not a valid glob pattern")
+}
+
+// TestScanBlockStartMarkers_ReadsPastTheSixtyFourthMarker keeps the guard's
+// bound above what an engine with a full history of launches produces. Glob
+// returns names sorted, so a bound that cuts the list drops an arbitrary tail:
+// a Strata that is really serving, named late in the alphabet, would go unseen
+// and PAIR would start a second serve beside it.
+func TestScanBlockStartMarkers_ReadsPastTheSixtyFourthMarker(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 69 {
+		path := filepath.Join(dir, fmt.Sprintf("launch-%02d.ready.json", i))
+		require.NoError(t, os.WriteFile(path, []byte(`{"instance_id":"stale","pid":98765}`), 0o600))
+	}
+	live := filepath.Join(dir, "launch-69.ready.json")
+	require.NoError(t, os.WriteFile(live, []byte(`{"instance_id":"serving","pid":4321}`), 0o600))
+
+	got := scanBlockStartMarkers(
+		&BlockStartFiles{Globs: []string{filepath.Join(dir, "*.ready.json")}, PidField: "pid"},
+		func(pid int64, _ int64, _ bool) bool { return pid == 4321 },
+	)
+
+	assert.Equal(t, live, got, "the serving instance is found wherever its marker sorts")
 }
