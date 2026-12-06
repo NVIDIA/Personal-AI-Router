@@ -192,6 +192,35 @@ func TestScheduler_KeepsAnUnmeasuredGPUOutOfTheIdleBand(t *testing.T) {
 	})
 }
 
+// TestScheduler_RanksALegacyPeerOverAHotMeasuredPeer pins what happens during an
+// upgrade window, when one node runs a PAIR that predates gpuUtilizationKnown and
+// therefore sends no flag at all. Such a frame decodes as "no reading", so the
+// legacy node lands on neutral pressure 1 however busy it is, while a peer that
+// reports its utilization honestly lands on 3 and ranks behind it.
+//
+// This is the behavior, not an aspiration: a missing flag is indistinguishable
+// from a GPU whose counters went unread, and guessing that an unflagged number is
+// real would reintroduce the confident-zero this pair of fixes removed. The test
+// exists so the consequence stays visible and documented in docs/known-issues.mdx
+// rather than surfacing as a mystery during a rollout.
+func TestScheduler_RanksALegacyPeerOverAHotMeasuredPeer(t *testing.T) {
+	stdin, msgs, cleanup := startSchedulerProc(t, "--interval", "1h")
+	t.Cleanup(cleanup)
+	waitForMethod(t, msgs, "ready", 10*time.Second)
+
+	// A pre-flag peer: utilization present, provenance absent.
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"legacy","gpuUtilizationPercent":95,"telemetryValid":true,"msSince":0}}`)
+	// An upgraded peer running just as hot, and saying so.
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"upgraded","gpuUtilizationKnown":true,"gpuUtilizationPercent":95,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"discovery:nodes-changed","params":[{"hostUuid":"legacy"},{"hostUuid":"upgraded"}]}`)
+
+	initial := waitForPriorityPair(t, msgs, 5*time.Second)
+	assertPriorityPair(t, initial, []string{"legacy", "upgraded"}, map[string]int{
+		"legacy":   1,
+		"upgraded": 3,
+	})
+}
+
 func TestSchedulerRestartBaseline_UsesTelemetryReplay(t *testing.T) {
 	stdin, msgs, stopFirst := startSchedulerProc(t, "--interval", "1h")
 	t.Cleanup(stopFirst)
