@@ -52,7 +52,7 @@ const proxyPorts: Record<EngineType, number | null> = {
     'lm-studio': 1234,
     'llama-cpp': 8080,
     vllm: 8000,
-    strata: 8090
+    strata: 47830
 }
 
 /** Model inventory each probe returns. Mutable so a test can return none. */
@@ -132,7 +132,7 @@ import {
 } from '@/electron/inference-demo'
 
 /** Ports the demo is allowed to target: proxy facades only. */
-const PROXY_FACADE_PORTS = [11434, 1234, 8080, 8090]
+const PROXY_FACADE_PORTS = [11434, 1234, 8080, 47830]
 
 function portOf(record: SpawnRecord): number {
     return Number(record.args[record.args.indexOf('--port') + 1])

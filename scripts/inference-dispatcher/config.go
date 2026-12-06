@@ -25,9 +25,10 @@ const (
 	defaultLMStudioPort = 1234
 	// llama.cpp's OpenAI-compatible proxy facade uses its stock router port.
 	defaultLlamaCPPPort = 8080
-	// Strata's PAIR facade port (its stock 8080 belongs to llama.cpp in PAIR);
-	// see the FacadePort in services/shared/engines.
-	defaultStrataPort = 8090
+	// Strata's PAIR facade port (its stock 8080 belongs to llama.cpp in PAIR),
+	// beside the 47831 Strata's app picks for itself; see the FacadePort in
+	// services/shared/engines.
+	defaultStrataPort = 47830
 	defaultErrorLog     = "inference_errors.txt"
 	maxPromptsPerBatch  = 100
 )

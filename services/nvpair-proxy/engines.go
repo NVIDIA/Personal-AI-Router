@@ -231,10 +231,10 @@ func buildProfiles() []engineProfile {
 		},
 		{
 			Engine:                strata,
-			StandalonePort:        8090,
+			StandalonePort:        47830,
 			Routes:                strataRoutes,
 			ModelNaming:           exactID,
-			ReservedPersistedPort: 8091,
+			ReservedPersistedPort: 47832,
 		},
 	}
 }

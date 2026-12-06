@@ -104,7 +104,7 @@ function reportStatus(engineType: EngineType, processStatus: EngineStatusData['p
         engineType,
         nodeId,
         processStatus,
-        enginePort: 8091,
+        enginePort: 47832,
         proxyPort: 8000
     }
     useEngineStatusStore.setState({

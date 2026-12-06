@@ -402,11 +402,12 @@ Three manifest mechanisms stand in for the process ownership PAIR does not have:
 
 Ports: Strata's stock client port is `8080`, which llama.cpp's facade already
 claims, and no two engines may share one facade port, so Strata's facade is a
-PAIR-only port at `8090` and a PAIR-managed Strata is launched with `--port` from
-`8091`. Strata's own `8080` is deliberately left unclaimed rather than forced
+PAIR-only port at `47830` and a PAIR-managed Strata is launched with `--port` from
+`47832`, beside the `47831` Strata's app picks for itself. Strata's own `8080` is
+deliberately left unclaimed rather than forced
 onto a second listener, so a stand-alone `strata launch` is never relocated: this
 service finds it on whatever port it serves, and PAIR's clients reach it through
-`8090`.
+`47830`.
 
 Models follow Strata's one-model-per-instance rule, where an instance serves the
 one `family/quant` pair its launch arguments name. `list_models` is

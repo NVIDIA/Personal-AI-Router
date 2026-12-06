@@ -175,18 +175,24 @@ var all = []Engine{
 	},
 	{
 		// Strata's stock client port is 8080, which llamacpp's facade
-		// already claims; the identity test above forbids two engines
-		// sharing one FacadePort. So Strata's facade is a PAIR-only port
-		// and its stock 8080 is left unclaimed: a stand-alone `strata
-		// launch` keeps its default address, and PAIR clients address
-		// the Strata facade at 8090. EnginePortBase 8091 is where a
-		// managed Strata is launched (--port), freeing 8090 for the
-		// proxy.
+		// already claims, and 8090 is a common development port of no
+		// particular interest to anyone: a proxy that has to relocate
+		// because some other tool took 8090 is what people would feel as
+		// PAIR "being inconsistent". So both of Strata's PAIR ports sit in
+		// the band Strata itself uses, next to the 47831 the app picks for
+		// its own window. The app picks an OS-assigned port when 47831 is
+		// busy (it does not walk to neighbours), so 47830 and 47832 are
+		// never what it falls back to. The identity test above forbids two
+		// engines sharing one FacadePort, and Strata's stock 8080 stays
+		// unclaimed: a stand-alone `strata launch` keeps its default
+		// address, and PAIR clients address the Strata facade at 47830.
+		// EnginePortBase 47832 is where a managed Strata is launched
+		// (--port), leaving 47830 to the proxy.
 		Name:             NameStrata,
 		DisplayName:      "Strata",
 		DiscoveryService: noderec.ServiceStrata,
-		FacadePort:       8090,
-		EnginePortBase:   8091,
+		FacadePort:       47830,
+		EnginePortBase:   47832,
 		PortFile:         "strata-proxy-port.json",
 	},
 }

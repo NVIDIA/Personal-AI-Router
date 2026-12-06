@@ -546,12 +546,16 @@ moves to `1235` and upwards. The managed llama.cpp router stays on `8081` while 
 `8080`. Existing clients keep working untouched and transparently gain the cluster.
 
 Strata is the exception, because its stock client port is `8080` too and
-llama.cpp's facade already claims it. So Strata's facade is a
-port of PAIR's own, `8090`, and a PAIR-managed Strata is launched with `--port`
-from `8091`. PAIR deliberately leaves `8080` unclaimed for
+llama.cpp's facade already claims it, and a proxy on a busy development port
+relocates too often to be a good address to hand out. So Strata's facade is a
+port of PAIR's own, `47830`, and a PAIR-managed Strata is launched with `--port`
+from `47832` — beside `47831`, the port Strata's app picks for its own window, so
+the three read as one family. When `47831` is taken Strata's app takes an
+OS-assigned port rather than a neighbour, so it never lands on either of PAIR's.
+PAIR deliberately leaves `8080` unclaimed for
 Strata rather than forcing a second listener onto it, so it never relocates a
 `strata launch` you started yourself: it finds that instance on whatever port
-Strata is serving, and PAIR's own clients still reach it through `8090`.
+Strata is serving, and PAIR's own clients still reach it through `47830`.
 
 This is also what makes the engine unreachable from outside. Engines PAIR starts
 bind to loopback, so the only network-facing listener is the proxy, which is where
@@ -596,7 +600,7 @@ A default installation listens on these ports:
 | `1234` | OpenAI-compatible proxy (LM Studio moves to `1235`+) |
 | `8080` | OpenAI-compatible llama.cpp proxy (managed router on `8081`) |
 | `8000` | OpenAI-compatible vLLM proxy (managed vLLM on `8001`) |
-| `8090` | OpenAI-compatible Strata proxy (a PAIR-managed Strata on `8091`; Strata's own `8080` default stays llama.cpp's) |
+| `47830` | OpenAI-compatible Strata proxy (a PAIR-managed Strata on `47832`; Strata's own `8080` default stays llama.cpp's, and `47831` stays Strata's app) |
 | `14318` | Public hardware displays and peer node inventory |
 | `14319` | Service-error synchronization between nodes |
 | `14320` | Workload propagation between nodes |

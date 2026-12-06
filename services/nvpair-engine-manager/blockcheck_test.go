@@ -32,7 +32,7 @@ func TestScanBlockStartMarkers(t *testing.T) {
 	}
 
 	liveReady := marker("launch-app-1.ready.json", `{"instance_id":"x","pid":4321,"bound_port":18500}`)
-	marker("launch-qwen-abc.ready.json", `{"instance_id":"y","pid":98765,"bound_port":8091}`)
+	marker("launch-qwen-abc.ready.json", `{"instance_id":"y","pid":98765,"bound_port":47832}`)
 	marker("app-1-token.child.json", `{"host_token":"t","phase":"launching"}`) // child not started yet
 	liveChild := marker("app-2-token.child.json", `{"host_token":"t","phase":"owned","pid":4322,"ready":"..."}`)
 	marker("broken.ready.json", `{"pid": `)
