@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	settings "nvpair-shared/enginesettings"
@@ -195,15 +197,10 @@ func (b *Broker) reconcileLegacySettingsLocked() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	changed := false
-	for engine, record := range b.engineSettings {
-		before := record.Snapshot
-		after, err := b.settingsSnapshotLocked(ctx, engine)
-		if err == nil && before != after {
-			changed = true
-		}
-	}
-	if changed {
+	// One predicate with the 2 s refresh, so the adopted-instance pointer in
+	// Snapshot is compared the same way at both sites.
+	names := slices.Collect(maps.Keys(b.engineSettings))
+	if b.settingsChangedLocked(ctx, names) {
 		b.publishSettingsLocked()
 	}
 }

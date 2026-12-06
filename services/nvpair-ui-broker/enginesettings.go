@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"time"
 
@@ -234,7 +233,7 @@ func (b *Broker) settingsSnapshotLocked(ctx context.Context, engine string) (set
 		snapshot.Editable = false
 		snapshot.Reason = "Settings are being applied."
 	}
-	if !reflect.DeepEqual(snapshot, record.Snapshot) {
+	if !snapshot.Equal(record.Snapshot) {
 		snapshot.Sequence++
 		record.Snapshot = snapshot
 	}
@@ -417,6 +416,11 @@ func (b *Broker) runSettingsOperationLocked(ctx context.Context, engine string, 
 		record.Snapshot.EffectiveServerPort = launch.EffectivePort
 		record.Snapshot.Editable = launch.Editable
 		record.Snapshot.Reason = launch.Reason
+		// The adopted instance belongs with the adopted flag above: a row that
+		// says an instance was adopted while still showing the launch recorded
+		// for an instance that is gone, or saying nothing about the one that
+		// is there, contradicts itself until the next refresh.
+		record.Snapshot.External = launch.External
 		b.engineProxy(profile).backendPort.Store(int32(launch.EffectivePort))
 	}
 	proxyReady := false
@@ -734,6 +738,27 @@ func (b *Broker) rebindSettingsProxy(engine string, port int) error {
 	return nil
 }
 
+// settingsChangedLocked reports whether any named engine now reports state the
+// renderer has not been told about. Snapshot carries the adopted instance as a
+// pointer to a value with a slice inside, so the comparison has to be
+// Snapshot.Equal: with Go's ==, every unchanged reply for an adopted engine
+// reads as a change and the broker publishes every engine row on every refresh
+// for as long as that engine runs outside PAIR.
+func (b *Broker) settingsChangedLocked(ctx context.Context, names []string) bool {
+	changed := false
+	for _, engine := range names {
+		var before settings.Snapshot
+		if record := b.engineSettings[engine]; record != nil {
+			before = record.Snapshot
+		}
+		after, err := b.settingsSnapshotLocked(ctx, engine)
+		if err == nil && !before.Equal(after) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 func (b *Broker) refreshEngineSettings(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -750,18 +775,7 @@ func (b *Broker) refreshEngineSettings(ctx context.Context) {
 				defer b.engineConfigMu.Unlock()
 				readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				defer cancel()
-				changed := false
-				for _, engine := range engines.Names() {
-					var before settings.Snapshot
-					if r := b.engineSettings[engine]; r != nil {
-						before = r.Snapshot
-					}
-					after, err := b.settingsSnapshotLocked(readCtx, engine)
-					if err == nil && before != after {
-						changed = true
-					}
-				}
-				if changed {
+				if b.settingsChangedLocked(readCtx, engines.Names()) {
 					b.publishSettingsLocked()
 				}
 			}()

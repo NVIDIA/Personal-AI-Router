@@ -4,6 +4,8 @@
 // Package enginesettings is the node-owned engine settings wire contract.
 package enginesettings
 
+import "slices"
+
 type Config struct {
 	ServerPort int `json:"serverPort"`
 	ProxyPort  int `json:"proxyPort"`
@@ -46,6 +48,39 @@ type Snapshot struct {
 	Phase               string            `json:"phase"`
 	Error               string            `json:"error,omitempty"`
 	RequestID           string            `json:"requestId,omitempty"`
+}
+
+// Equal reports whether two snapshots report the same state. Readers need it
+// because Snapshot holds a pointer to a value with a slice inside: Go's ==
+// compares that pointer, so two decodes of a byte-identical reply are never
+// ==. The broker asks whether a reported state changed in order to decide
+// whether to notify, and a == there republishes every engine row on every
+// refresh for as long as any engine reports an external instance. Sequence
+// participates: it is part of what is reported, and an unchanged report
+// carries the same one.
+func (s Snapshot) Equal(o Snapshot) bool {
+	if (s.External == nil) != (o.External == nil) {
+		return false
+	}
+	if s.External != nil && !s.External.Equal(*o.External) {
+		return false
+	}
+	// Compare the rest with == once the pointer is accounted for.
+	one, other := s, o
+	one.External, other.External = nil, nil
+	return one == other
+}
+
+// Equal reports whether two engine-recorded instance descriptions say the
+// same thing about the same instance.
+func (e ExternalInstance) Equal(o ExternalInstance) bool {
+	return e.Preset == o.Preset &&
+		e.Host == o.Host &&
+		e.Port == o.Port &&
+		e.Model == o.Model &&
+		slices.Equal(e.Args, o.Args) &&
+		e.ReadyFile == o.ReadyFile &&
+		e.ConfigFile == o.ConfigFile
 }
 
 type Conflict struct {
