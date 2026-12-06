@@ -24,15 +24,22 @@ interface ChartPoint {
 }
 
 /**
- * Screen coordinates for the readings in a chart series, oldest at the left.
+ * Screen coordinates for a chart series, oldest at the left, split into one
+ * segment per continuous stretch of measured readings.
  *
- * A reading the node never took gets no coordinates: it has no height to claim.
- * Plotting it against the axis instead draws a metric that was never measured as
- * a confident flat zero line, which is the same fabrication the numeric readouts
- * replace with a dash. The remaining readings keep the x of the index they came
- * from rather than sliding together, so a gap reads as a gap in time.
+ * A reading the node never took ends a stretch instead of being skipped inside
+ * one. A line drawn straight across that slot would claim the metric changed
+ * smoothly through a period nobody measured, and it is the same fabrication the
+ * numeric readouts replace with a dash — just harder to notice, because the line
+ * looks like data. Each stretch therefore has to be drawn on its own.
+ *
+ * Readings keep the x of the slot they came from rather than sliding together, so
+ * an absent stretch reads as a gap in time at the time it happened.
  */
-export function metricPlotPoints(data: PerformanceMetric[], geometry: ChartGeometry): ChartPoint[] {
+export function metricPlotSegments(
+    data: PerformanceMetric[],
+    geometry: ChartGeometry
+): ChartPoint[][] {
     const { chartW, chartH, windowSize, seriesLength, yAxisMax } = geometry
     const recent = data.slice(-windowSize)
     const step =
@@ -42,17 +49,20 @@ export function metricPlotPoints(data: PerformanceMetric[], geometry: ChartGeome
                 : chartW / (recent.length - 1)
             : 0
 
-    return recent.flatMap((point, index) =>
-        point.value === undefined
-            ? []
-            : [
-                  {
-                      x: CHART_PADDING + index * step,
-                      y:
-                          CHART_PADDING +
-                          chartH -
-                          (Math.min(point.value, yAxisMax) / yAxisMax) * chartH
-                  }
-              ]
-    )
+    const segments: ChartPoint[][] = []
+    let current: ChartPoint[] = []
+    for (let index = 0; index < recent.length; index++) {
+        const point = recent[index]
+        if (point.value === undefined) {
+            if (current.length > 0) segments.push(current)
+            current = []
+            continue
+        }
+        current.push({
+            x: CHART_PADDING + index * step,
+            y: CHART_PADDING + chartH - (Math.min(point.value, yAxisMax) / yAxisMax) * chartH
+        })
+    }
+    if (current.length > 0) segments.push(current)
+    return segments
 }
