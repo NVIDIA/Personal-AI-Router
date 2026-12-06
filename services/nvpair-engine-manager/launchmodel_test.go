@@ -159,10 +159,17 @@ func TestWithLaunchFlag_RejectsLaunchTextThatDoesNotParse(t *testing.T) {
 // serves.
 func switchModelExecutor(t *testing.T, flag string) *Executor {
 	t.Helper()
+	return switchModelExecutorWith(t, ActionLaunchModel{Flag: flag})
+}
+
+// switchModelExecutorWith is the same running fake engine, for an engine that
+// names what it serves with more than one launch argument.
+func switchModelExecutorWith(t *testing.T, spec ActionLaunchModel) *Executor {
+	t.Helper()
 	e := settingsExecutor(t, false)
 	m, ok := e.reg.Get("fake")
 	require.True(t, ok, "fake manifest missing")
-	m.Actions["load_model"] = Action{LaunchModel: &ActionLaunchModel{Flag: flag}}
+	m.Actions["load_model"] = Action{LaunchModel: &spec}
 	// Like vLLM, the engine answers which model it serves, under the name
 	// requests use (id) and the model it loaded (root).
 	m.AdvertisedModels = advertisedModelsLoaded
@@ -174,7 +181,7 @@ func switchModelExecutor(t *testing.T, flag string) *Executor {
 	// An engine that chooses its model by launch argument needs one to start.
 	state, err := e.LaunchSettings("fake")
 	require.NoError(t, err)
-	text, _, err := withLaunchFlag(state.LaunchText, flag, "org/initial")
+	text, _, err := withLaunchFlag(state.LaunchText, spec.Flag, "org/initial")
 	require.NoError(t, err)
 	_, err = e.ConfigureLaunch(t.Context(), settings.Configure{
 		Engine:   "fake",
@@ -672,4 +679,39 @@ func TestStart_StopsReportingStartingWhenTheStartEnds(t *testing.T) {
 	status := mustStatus(t, e)
 	assert.False(t, status.Starting)
 	assert.False(t, status.Running)
+}
+
+// TestSwitchLaunchModel_TurnsOneIdIntoTheTwoFlagsAFamilyEngineTakes covers the
+// engine that names what it serves with a family and a quantization instead of
+// one model id, which is how Strata says what it can run. Strata's own inventory
+// reports installed models as the slugs of their run configs, and a slug is a
+// valid model id under the id rules every engine shares, so the refusal matters
+// as much as the split: without it the two flags say a family that has never
+// existed and an empty quantization.
+func TestSwitchLaunchModel_TurnsOneIdIntoTheTwoFlagsAFamilyEngineTakes(t *testing.T) {
+	familySpec := ActionLaunchModel{Flag: "--model", FamilyFlag: "--family"}
+
+	t.Run("writes both flags from a family and a quantization", func(t *testing.T) {
+		e := switchModelExecutorWith(t, familySpec)
+
+		_, err := loadModel(t, e, "coder/IQ1_M")
+
+		require.NoError(t, err, "load")
+		text := launchTextOf(t, e)
+		assert.Contains(t, text, "--family coder", "the family the id names is the family the engine is launched with")
+		assert.Contains(t, text, "--model IQ1_M", "the quantization the id names is the quantization the engine loads")
+		assert.NotContains(t, text, "coder/IQ1_M", "the id itself is not passed to an engine that takes two arguments")
+	})
+
+	t.Run("refuses a model that names no family, and leaves the serving one running", func(t *testing.T) {
+		e := switchModelExecutorWith(t, familySpec)
+		before, generation := launchTextOf(t, e), startGeneration(t, e)
+
+		_, err := loadModel(t, e, "inkling-2-mini-gsq-rco-iq3_s")
+
+		require.Error(t, err, "a slug does not say which family its quantization belongs to")
+		assert.Contains(t, err.Error(), "inkling-2-mini-gsq-rco-iq3_s", "the failure names the model it turned down")
+		assert.Equal(t, before, launchTextOf(t, e), "the launch text still says the model that is serving")
+		assert.Equal(t, generation, startGeneration(t, e), "nothing was stopped to serve an id that cannot work")
+	})
 }

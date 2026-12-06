@@ -165,7 +165,11 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 		}
 		modelValue, familyValue := model, ""
 		if spec.FamilyFlag != "" {
-			familyValue, modelValue, _ = strings.Cut(model, "/")
+			var err error
+			familyValue, modelValue, err = splitFamilyModel(model)
+			if err != nil {
+				return err
+			}
 		}
 		text, changed, err := withLaunchFlag(current.LaunchText, spec.Flag, modelValue)
 		if err != nil {
@@ -236,6 +240,25 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 		Restarted bool   `json:"restarted"`
 		Stopped   bool   `json:"stopped,omitempty"`
 	}{model, restarted, stopped})
+}
+
+// splitFamilyModel names a model for the two flags an engine takes in place of
+// one model id: the family it belongs to and the quantization of it to load.
+// Strata reports its installed models as the slugs of the run configs written
+// for them, such as inkling-2-mini-gsq-rco-iq3_s, so an id taken from there and
+// cut at a "/" that is not in it yields the slug as family and an empty
+// quantization. PAIR has already committed the launch text by then, so the model
+// that was serving is stopped and the engine comes back refusing to start at
+// all, on a family it has never heard of, in a failure that never names the
+// model a person picked. A name that does not carry both parts is refused here,
+// before anything is written or stopped.
+func splitFamilyModel(model string) (family, value string, err error) {
+	family, value, found := strings.Cut(model, "/")
+	if !found || family == "" || value == "" {
+		return "", "", fmt.Errorf(
+			"%q does not name a model the way this engine needs it: a family and a model, as \"<family>/<model>\"", model)
+	}
+	return family, value, nil
 }
 
 // withLaunchFlag returns launch text with flag set to value. Every existing
