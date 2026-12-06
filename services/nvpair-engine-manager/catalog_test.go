@@ -45,54 +45,54 @@ func TestOllamaCatalog_LoadsFromEmbeddedFile(t *testing.T) {
 	}
 }
 
-// TestStrataCatalog_LoadsFromEmbeddedFile checks the locked family/quant table
-// is compiled in and parses. Every id must split into a family selector and a
-// quantization: pull_model and launch_model both cut the id at the first "/" to
-// build `strata launch --family <f> --model <q>`, so a malformed id names a
-// model Strata would refuse.
-func TestStrataCatalog_LoadsFromEmbeddedFile(t *testing.T) {
-	// The selectors Strata's setup.py FAMILIES/OWN_PATH_FAMILIES accept.
-	families := map[string]bool{
-		"qwen": true, "coder": true, "unsloth": true, "gyro": true,
-		"swift": true, "nvfp4": true, "qwen36": true,
-	}
+// TestStrataCatalog_ListsWhatTheInstalledEngineNames keeps the shape the Strata
+// rows must arrive in: every id is the family and quantization pair that
+// pull_model and launch_model cut apart, and nothing is invented to fill out a
+// row the engine described only partially.
+func TestStrataCatalog_ListsWhatTheInstalledEngineNames(t *testing.T) {
 	c := newCatalogService()
+	c.strataSource = func(context.Context) ([]CatalogModel, error) {
+		return []CatalogModel{
+			{ID: "qwen/Q2_0", Name: "qwen/Q2_0", Family: "qwen",
+				Tags: []string{"Qwen3.8-Flash-Next", "Q2_0"}},
+			{ID: "qwen36/Q8_0", Name: "qwen36/Q8_0", Family: "qwen36",
+				Tags: []string{"Qwen3.6-35B-A3B", "Q8_0"}},
+		}, nil
+	}
+
 	res, err := c.Catalog(t.Context(), "strata", "linux", "amd64", "", "")
 	require.NoError(t, err, "strata catalog")
-	require.NotEmpty(t, res.Models, "embedded strata catalog is empty")
-	assert.NotEmpty(t, res.FetchedAt, "no generation timestamp; an operator cannot tell how stale the list is")
-
-	seen := map[string]bool{}
+	require.NotEmpty(t, res.Models, "the catalog is empty")
 	for _, m := range res.Models {
-		require.NotEmpty(t, m.Name, "a model has no pull name")
-		assert.Equal(t, m.Name, m.ID, "id and name must both be pull-ready")
 		family, quant, ok := strings.Cut(m.ID, "/")
-		require.True(t, ok, "model %q is not a family/quant pair", m.ID)
-		require.True(t, families[family], "model %q has unknown family %q", m.ID, family)
+		require.Truef(t, ok, "model %q is not a family/quant pair", m.ID)
 		require.NotEmpty(t, quant, "model %q has no quantization half", m.ID)
 		assert.Equal(t, family, m.Family, "model %q disagrees with its own family field", m.ID)
-		assert.True(t, strings.HasPrefix(m.URL, "https://"), "model %q URL %q", m.Name, m.URL)
-		require.False(t, seen[m.ID], "duplicate model %q", m.ID)
-		seen[m.ID] = true
+		assert.Equal(t, m.Name, m.ID, "id and name must both be pull-ready")
+		assert.Zero(t, m.Size, "a size the engine did not state is not shown as though it had been")
 	}
+	assert.NotEmpty(t, res.FetchedAt, "the reply says when the engine was asked")
 
-	// qwen36 has no Apple silicon build: a Mac must not be offered it, and a
-	// Linux node must.
+	// A family whose engine build lags its download is refused by the engine, in
+	// the vendor's own words, at the moment it matters. This service does not
+	// second-guess it by platform: the CLI that answered is the CLI that runs.
 	mac, err := c.Catalog(t.Context(), "strata", "darwin", "arm64", "", "")
 	require.NoError(t, err, "mac target")
-	for _, m := range mac.Models {
-		require.NotEqual(t, "qwen36", m.Family, "Mac target was offered %q", m.ID)
+	assert.Contains(t, strings.Join(catalogIDs(mac.Models), " "), "qwen36/Q8_0",
+		"a Mac is offered what its own CLI named")
+
+	// With nothing wired to the engine, the answer is that there is no list --
+	// there is no compiled-in table behind this that could be served quietly.
+	_, err = newCatalogService().Catalog(t.Context(), "strata", "linux", "amd64", "", "")
+	require.Error(t, err, "an engine this service cannot ask yields no rows")
+}
+
+func catalogIDs(models []CatalogModel) []string {
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
 	}
-	linux, err := c.Catalog(t.Context(), "strata", "linux", "amd64", "", "")
-	require.NoError(t, err, "linux target")
-	require.Contains(t, seen, "qwen36/Q8_0", "the locked list is missing its qwen36 rows")
-	hasQwen36 := false
-	for _, m := range linux.Models {
-		if m.Family == "qwen36" {
-			hasQwen36 = true
-		}
-	}
-	require.True(t, hasQwen36, "a Linux node was not offered the qwen36 rows")
+	return ids
 }
 
 // The embedded list has several thousand entries, so requests for different

@@ -44,10 +44,11 @@ import (
 //     source as `repo:quantization`.
 //     Hugging Face browses approved publishers; ModelScope browses popular
 //     repositories. Both fetch live, with each source and search cached separately.
-//   - Strata installs a fixed family x quantization matrix (its setup.py tables)
-//     and names a model by the pair, "family/quant". A locked file generated
-//     from those tables by catalog/gen-strata-models.py is compiled in, so the
-//     browse list shows exactly what `strata launch --family --model` accepts.
+//   - Strata names a model by a family and a quantization, "family/quant", and
+//     both halves are read from the installed CLI rather than kept here: the
+//     vendor changes that matrix faster than PAIR releases, so a table PAIR
+//     ships would be wrong within days and a wrong list is indistinguishable
+//     from a right one. See stratalookup.go.
 
 // catalogSourceKind distinguishes how an engine's catalogue is obtained.
 type catalogSourceKind int
@@ -125,14 +126,11 @@ type catalogParams struct {
 	ModelSource string `json:"modelSource"` // Peer selection; omitted uses this node's setting.
 }
 
-//go:embed catalog/ollama-models.json catalog/strata-models.json
+//go:embed catalog/ollama-models.json
 var catalogFS embed.FS
 
 // ollamaCatalogPath is the embedded locked list.
 const ollamaCatalogPath = "catalog/ollama-models.json"
-
-// strataCatalogPath is the embedded locked Strata family/quant table.
-const strataCatalogPath = "catalog/strata-models.json"
 
 // The LM Studio catalogue endpoint. Its repo ids are the pull-ready strings.
 const (
@@ -249,7 +247,11 @@ type catalogService struct {
 
 	ollamaCatalog func() (CatalogResult, error)
 
-	strataCatalog func() (CatalogResult, error)
+	// strata asks the installed engine what it will install, through a source
+	// the Manager wires to the CLI detection. There is no compiled-in Strata
+	// list to fall back to: a fallback is how a stale list survives.
+	strata       *listingCache
+	strataSource func(context.Context) ([]CatalogModel, error)
 
 	lmStudio   *listingCache
 	llamaCPP   *listingCache
@@ -362,7 +364,6 @@ func newCatalogService() *catalogService {
 	c := &catalogService{
 		client:        newEngineHTTPClient(catalogHTTPTimeout),
 		ollamaCatalog: sync.OnceValues(loadOllamaCatalog),
-		strataCatalog: sync.OnceValues(loadStrataCatalog),
 		searches:      map[string]*listingCache{},
 	}
 	// ModelScope serves file lists over HTTP/1.1, so keep a connection idle for
@@ -371,6 +372,16 @@ func newCatalogService() *catalogService {
 	c.lmStudio = &listingCache{label: "lm studio catalog", fetch: c.fetchLmStudio}
 	c.llamaCPP = &listingCache{label: "llama.cpp catalog", fetch: c.fetchLlamaCPP}
 	c.vllm = &listingCache{label: "vllm catalog", fetch: c.fetchVLLM}
+	// The strata rows are read from the engine rather than from a file, so the
+	// fetch goes back through the Manager to the CLI detection. Until that is
+	// wired, the answer is that there is no source: no compiled-in list is
+	// standing behind it to be quietly served instead.
+	c.strata = &listingCache{label: "strata catalog", fetch: func(ctx context.Context) ([]CatalogModel, error) {
+		if c.strataSource == nil {
+			return nil, errors.New("the strata model source is not wired")
+		}
+		return c.strataSource(ctx)
+	}}
 	c.modelScope = &listingCache{label: "ModelScope catalog", fetch: func(ctx context.Context) ([]CatalogModel, error) {
 		return c.fetchModelScope(ctx, "")
 	}}
@@ -393,24 +404,23 @@ func (c *catalogService) Catalog(ctx context.Context, engine, platform, arch, qu
 		result.Platform, result.Arch = platform, arch
 		return result, nil
 	case "strata":
-		result, err := c.strataCatalog()
+		// Every row comes from the engine installed on this machine, so the
+		// list cannot say a family exists that this Strata has never heard of,
+		// and nothing here filters by platform: what the CLI offers is what it
+		// offers on the machine it runs on. A family whose engine build is not
+		// ready yet -- the vendor has those -- refuses at install time with the
+		// vendor's own words, which is the honest place for that answer.
+		models, fetchedAt, err := c.strata.get(ctx)
 		if err != nil {
 			return CatalogResult{}, err
 		}
-		// Qwen3.6-35B-A3B has no Apple silicon build (Strata's CAPABILITIES:
-		// "does not run on Apple silicon"), so a Mac is never offered it. The
-		// rest of the matrix installs wherever Strata itself runs.
-		if platform == "darwin" {
-			kept := make([]CatalogModel, 0, len(result.Models))
-			for _, m := range result.Models {
-				if m.Family != "qwen36" {
-					kept = append(kept, m)
-				}
-			}
-			result.Models = kept
-		}
-		result.Platform, result.Arch = platform, arch
-		return result, nil
+		return CatalogResult{
+			Models:    models,
+			Source:    "the strata CLI on this computer",
+			Platform:  platform,
+			Arch:      arch,
+			FetchedAt: fetchedAt.UTC().Format(time.RFC3339),
+		}, nil
 	case "lmstudio":
 		models, fetchedAt, err := c.lmStudio.get(ctx)
 		if err != nil {
@@ -567,47 +577,6 @@ func loadOllamaCatalog() (CatalogResult, error) {
 	}
 	models := normalizeOllamaRows(file.Models)
 	slog.Info("ollama model catalog loaded",
-		"models", len(models), "scrapedAt", file.ScrapedAt)
-	return CatalogResult{
-		Models:    models,
-		Source:    file.Source,
-		FetchedAt: file.ScrapedAt,
-	}, nil
-}
-
-// strataCatalogFile is the locked Strata list's on-disk shape: rows already in
-// the shared shape, generated from Strata's own family/size tables.
-type strataCatalogFile struct {
-	ScrapedAt string         `json:"scrapedAt"`
-	Source    string         `json:"source"`
-	Count     int            `json:"count"`
-	Models    []CatalogModel `json:"models"`
-}
-
-func loadStrataCatalog() (CatalogResult, error) {
-	raw, err := catalogFS.ReadFile(strataCatalogPath)
-	if err != nil {
-		return CatalogResult{}, fmt.Errorf("read embedded strata catalog: %w", err)
-	}
-	var file strataCatalogFile
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return CatalogResult{}, fmt.Errorf("parse embedded strata catalog: %w", err)
-	}
-	// A row's id doubles as its pull name (`strata launch --family f --model q`
-	// takes the halves), so a row missing either half is dropped.
-	models := make([]CatalogModel, 0, len(file.Models))
-	seen := make(map[string]bool, len(file.Models))
-	for _, m := range file.Models {
-		if m.ID == "" {
-			m.ID = m.Name
-		}
-		if m.ID == "" || m.Name == "" || seen[m.ID] {
-			continue
-		}
-		seen[m.ID] = true
-		models = append(models, m)
-	}
-	slog.Info("strata model catalog loaded",
 		"models", len(models), "scrapedAt", file.ScrapedAt)
 	return CatalogResult{
 		Models:    models,

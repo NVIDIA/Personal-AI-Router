@@ -192,7 +192,11 @@ When you install an engine, consider the following:
   saves it as a Strata preset called `pair`, which is how Strata's own app and
   terminal list it, so a PAIR-managed instance appears among the presets there
   rather than as an anonymous one. Strata serves one model per instance, named
-  by a family and quantization pair from its fixed catalog, such as `qwen/q2_0`:
+  by a family and quantization pair, such as `qwen/q2_0`. The pairs PAIR offers
+  come from that install's own CLI rather than a list PAIR keeps, because the
+  vendor adds families and quantizations faster than PAIR releases and a list PAIR
+  kept would name models the install refuses. No sizes are shown, because that
+  engine states a size only for an individual model and PAIR does not guess one.
   **Load** switches models by restarting the engine, and downloads run while the
   engine is stopped.
 
