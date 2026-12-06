@@ -282,10 +282,8 @@ func TestBuildResponseAppleUnifiedMemory_UsesGPUInUseMemory(t *testing.T) {
 }
 
 // TestBuildResponseAt_ReportsGPUFieldProvenance proves every dynamic GPU reading
-// travels with whether the operating system actually supplied it. A missing
-// counter must not look like an idle GPU: a reported zero utilization is read as
-// evidence that a node is free, so an unmeasured GPU that reads as idle pulls
-// every request in the cluster onto itself.
+// travels with whether the operating system actually supplied it, so a missing
+// counter cannot leave this process claiming a GPU it never measured.
 func TestBuildResponseAt_ReportsGPUFieldProvenance(t *testing.T) {
 	static := []GPUInfo{{Name: "GPU 0", VramBytes: 16 << 30, statsKey: "luid_a"}}
 	respond := func(t *testing.T, stats map[string]gpuStat) (GPUInfo, map[string]any) {

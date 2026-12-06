@@ -10,12 +10,11 @@ import (
 )
 
 // gpuStat is the per-adapter dynamic state the service layers on top of the
-// static detectGPUs() output. Each *Known flag records whether the underlying
-// OS counter actually answered for that field, so a missing reading stays
-// distinct from a measured zero. Downstream code drops unknown fields from
-// JSON, and consumers must not treat an unknown utilization as an idle GPU:
-// the scheduler reads low utilization as evidence that a node is free, so an
-// unmeasured GPU reported as idle attracts the cluster's traffic.
+// static detectGPUs() output. Each *Known flag records whether the underlying OS
+// counter actually answered for that field, so a missing reading stays distinct
+// from a measured zero and downstream code drops unknown fields from JSON. The
+// routing consequence of that distinction is stated once, under "Edge case —
+// unmatched adapter" in spec.md.
 type gpuStat struct {
 	VRAMUsed         uint64
 	VRAMKnown        bool
@@ -63,6 +62,67 @@ func applyGPUStats(previous statsSnapshot, next *statsSnapshot, sampled map[stri
 	}
 	next.GPU = sampled
 	next.GPUSampledAt = sampledAt
+}
+
+// gpuSample is one published per-adapter reading set, together with any GPU
+// inventory the collector enumerated in the same pass. GPUInventory is nil on
+// every platform but macOS, whose collector re-enumerates IORegistry per pass so
+// a failed startup enumeration can recover. It matters to the reader because
+// buildResponseAt folds it into every response: a reading the served set already
+// names is not evidence that the static inventory went stale.
+type gpuSample struct {
+	stats     map[string]gpuStat
+	inventory []GPUInfo
+}
+
+// gpuSamplePublisher is the event side of the GPU sample stream every platform
+// collector shares. Its only consumer is the inventory watcher, which needs each
+// sample as it lands so that it reacts to a reading that arrived rather than
+// asking on a schedule.
+//
+// The buffer holds one sample on purpose: a publish that had to wait for a slow
+// watcher would delay the collector, whose same tick carries CPU and memory
+// telemetry. It is a single-slot latest-value channel, the same shape as
+// enginesettings.Hub, so a reader that falls behind is handed the newest reading
+// instead of a backlog it no longer wants.
+type gpuSamplePublisher struct {
+	samples chan gpuSample
+}
+
+func newGPUSamplePublisher() gpuSamplePublisher {
+	return gpuSamplePublisher{samples: make(chan gpuSample, 1)}
+}
+
+// publishGPUSample announces the GPU sample a collector has just stored. Call it
+// after the atomic store, so a watcher that wakes immediately reads a published
+// sample. A pass that carried no GPU reading is not a change to anything, so it is
+// not announced and a host with no GPU never wakes the watcher. Emptiness rather
+// than nilness is what that pass looks like: the collectors build a fresh empty
+// map per tick, so a nil check would never fire on Linux and rarely on Windows.
+//
+// A full slot is replaced rather than left alone, keeping the newest reading for
+// the watcher. Both sends are non-blocking, so a collector built without
+// newGPUSamplePublisher and its nil channel is harmless rather than fatal.
+func (p *gpuSamplePublisher) publishGPUSample(sample gpuSample) {
+	if len(sample.stats) == 0 {
+		return
+	}
+	select {
+	case <-p.samples:
+	default:
+	}
+	select {
+	case p.samples <- sample:
+	default:
+	}
+}
+
+// gpuSamples returns the stream of published GPU samples. Each reading set and
+// inventory is the one the collector published and is immutable after
+// publication — every collector allocates fresh per pass rather than mutating the
+// previous one — so a receiver may read them from another goroutine.
+func (p *gpuSamplePublisher) gpuSamples() <-chan gpuSample {
+	return p.samples
 }
 
 // parseEngineInstance pulls the adapter-LUID key and the engine-type tag
