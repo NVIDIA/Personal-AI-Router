@@ -3,7 +3,7 @@
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { PerformanceMetric } from '@/ui/types/types'
-import { CHART_PADDING, metricPlotPoints } from '@/ui/utils/chart-points'
+import { CHART_PADDING, metricPlotSegments } from '@/ui/utils/chart-points'
 
 export interface MetricDataset {
     data: PerformanceMetric[]
@@ -91,7 +91,7 @@ function SvgLineChart({
         if (chartW <= 0 || chartH <= 0) return []
 
         return datasets.map(ds => {
-            const pts = metricPlotPoints(ds.data, {
+            const segments = metricPlotSegments(ds.data, {
                 chartW,
                 chartH,
                 windowSize: maxDataPoints,
@@ -99,14 +99,26 @@ function SvgLineChart({
                 yAxisMax
             })
 
-            if (pts.length === 0) return { key: ds.key, color: ds.color, line: '', fill: '' }
+            if (segments.length === 0) return { key: ds.key, color: ds.color, line: '', fill: '' }
 
-            const line = buildSmoothPath(pts)
-            const last = pts[pts.length - 1]
-            const first = pts[0]
-            const fill = `${line} L ${last.x} ${CHART_PADDING + chartH} L ${first.x} ${CHART_PADDING + chartH} Z`
+            // Each stretch is its own subpath, so the curve never crosses a stretch
+            // of time the node did not measure. A lone reading has no area under it,
+            // so it draws as a dot rather than inventing a fill.
+            const lines = segments.map(buildSmoothPath).filter(path => path !== '')
+            const fills = segments
+                .filter(segment => segment.length > 1)
+                .map(segment => {
+                    const first = segment[0]
+                    const last = segment[segment.length - 1]
+                    return `${buildSmoothPath(segment)} L ${last.x} ${CHART_PADDING + chartH} L ${first.x} ${CHART_PADDING + chartH} Z`
+                })
 
-            return { key: ds.key, color: ds.color, line, fill }
+            return {
+                key: ds.key,
+                color: ds.color,
+                line: lines.join(' '),
+                fill: fills.join(' ')
+            }
         })
     }, [datasets, maxDataPoints, yAxisMax, chartW, chartH])
 
@@ -154,7 +166,9 @@ function SvgLineChart({
                                     transition: 'opacity 0.2s ease'
                                 }}
                             >
-                                <path d={p.fill} fill={`url(#${uid}-grad-${p.key})`} />
+                                {p.fill ? (
+                                    <path d={p.fill} fill={`url(#${uid}-grad-${p.key})`} />
+                                ) : null}
                                 <path
                                     d={p.line}
                                     fill="none"

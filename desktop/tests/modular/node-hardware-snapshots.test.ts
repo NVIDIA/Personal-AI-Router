@@ -69,6 +69,52 @@ describe('broker hardware snapshots', () => {
     test('shows paired hardware from the initial broker snapshot', 'pinned')
     test('shows an unpaired preview under its discovery record', 'unverified')
 
+    // Type aliases rather than interfaces: the bridge params are JsonValue, and
+    // only an alias carries the implicit index signature that requires.
+    type GpuReading = {
+        name: string
+        vram_bytes?: number
+        vram_used_bytes?: number
+        utilization_percent?: number
+        utilization_known?: boolean
+        vram_used_known?: boolean
+    }
+
+    type NodeInfoSample = {
+        hostUuid: string
+        GPUs: GpuReading[]
+        cpu?: { name: string; utilization_percent?: number }
+        telemetryValid: boolean
+        msSince: number
+        observedAt: number
+    }
+
+    /**
+     * Delivers a node the way the broker does: the discovery record that introduces
+     * it, then a node-info observation carrying `sample` with a newer observedAt.
+     * The pushed-metrics spy is cleared between the two, so a test asserting on a
+     * metrics:update sees only what the observation itself produced.
+     */
+    function deliverNodeInfo(sample: NodeInfoSample): void {
+        const state = getModularBridgeState()
+        const record = {
+            hostUuid: sample.hostUuid,
+            discoveryRecordId: `record:${sample.hostUuid}`,
+            identityVerification: 'pinned'
+        }
+        state.handleNotification({
+            source: 'broker',
+            method: 'discovery:nodes-changed',
+            params: [{ ...record, info: sample }]
+        })
+        vi.mocked(emitBridgePush).mockClear()
+        state.handleNotification({
+            source: 'broker',
+            method: 'discovery:node-info',
+            params: { ...record, info: { ...sample, observedAt: 101_000 } }
+        })
+    }
+
     it('clears cached hardware when a replacement broker record has no sample', () => {
         const state = getModularBridgeState()
         const node = {
@@ -222,37 +268,18 @@ describe('broker hardware snapshots', () => {
     // node's card at full idle, and the em dash a user would read as "no data" is
     // unreachable because the bridge never sends a gap.
     it('omits CPU and memory percentages the node could not measure', () => {
-        const state = getModularBridgeState()
-        const hostUuid = 'system-without-cpu-memory'
-        const node = {
-            hostUuid,
-            discoveryRecordId: 'record:system-without-cpu-memory',
-            identityVerification: 'pinned'
-        }
-        const info = {
-            hostUuid,
+        deliverNodeInfo({
+            hostUuid: 'system-without-cpu-memory',
             GPUs: [],
             telemetryValid: false,
             msSince: 0,
             observedAt: 100_000
-        }
-        state.handleNotification({
-            source: 'broker',
-            method: 'discovery:nodes-changed',
-            params: [{ ...node, info }]
-        })
-        vi.mocked(emitBridgePush).mockClear()
-
-        state.handleNotification({
-            source: 'broker',
-            method: 'discovery:node-info',
-            params: { ...node, info: { ...info, observedAt: 101_000 } }
         })
 
         expect(emitBridgePush).toHaveBeenCalledWith(
             'metrics:update',
             expect.objectContaining({
-                id: hostUuid,
+                id: 'system-without-cpu-memory',
                 current: expect.objectContaining({
                     cpuUtilization: undefined,
                     memoryUsage: undefined
@@ -266,15 +293,8 @@ describe('broker hardware snapshots', () => {
     // that as 0% displayed a card running inference at 98% as the idlest in the
     // cluster, so an unmeasured reading must arrive without a value at all.
     it('omits GPU readings the node did not measure', () => {
-        const state = getModularBridgeState()
-        const hostUuid = 'system-with-unread-gpu'
-        const node = {
-            hostUuid,
-            discoveryRecordId: 'record:system-with-unread-gpu',
-            identityVerification: 'pinned'
-        }
-        const info = {
-            hostUuid,
+        deliverNodeInfo({
+            hostUuid: 'system-with-unread-gpu',
             GPUs: [
                 {
                     name: 'Unread GPU',
@@ -287,29 +307,17 @@ describe('broker hardware snapshots', () => {
             telemetryValid: true,
             msSince: 500,
             observedAt: 100_000
-        }
-        state.handleNotification({
-            source: 'broker',
-            method: 'discovery:nodes-changed',
-            params: [{ ...node, info }]
-        })
-        vi.mocked(emitBridgePush).mockClear()
-
-        state.handleNotification({
-            source: 'broker',
-            method: 'discovery:node-info',
-            params: { ...node, info: { ...info, observedAt: 101_000 } }
         })
 
         expect(emitBridgePush).toHaveBeenCalledWith(
             'metrics:update',
             expect.objectContaining({
-                id: hostUuid,
+                id: 'system-with-unread-gpu',
                 current: expect.objectContaining({
                     // A GPU with no provenance flags carries no percentage, which
                     // is not the same claim as a measured idle one.
-                    gpuUtilization: [{ id: `${hostUuid}:gpu:0` }],
-                    gpuVramUsage: [{ id: `${hostUuid}:gpu:0` }]
+                    gpuUtilization: [{ id: 'system-with-unread-gpu:gpu:0' }],
+                    gpuVramUsage: [{ id: 'system-with-unread-gpu:gpu:0' }]
                 })
             })
         )
@@ -318,15 +326,8 @@ describe('broker hardware snapshots', () => {
     // The same fields are what makes a real reading trustworthy, so a node that
     // says it measured both must still see its utilization and memory share.
     it('passes through GPU readings the node measured', () => {
-        const state = getModularBridgeState()
-        const hostUuid = 'system-with-measured-gpu'
-        const node = {
-            hostUuid,
-            discoveryRecordId: 'record:system-with-measured-gpu',
-            identityVerification: 'pinned'
-        }
-        const info = {
-            hostUuid,
+        deliverNodeInfo({
+            hostUuid: 'system-with-measured-gpu',
             GPUs: [
                 {
                     name: 'Measured GPU',
@@ -341,27 +342,15 @@ describe('broker hardware snapshots', () => {
             telemetryValid: true,
             msSince: 500,
             observedAt: 100_000
-        }
-        state.handleNotification({
-            source: 'broker',
-            method: 'discovery:nodes-changed',
-            params: [{ ...node, info }]
-        })
-        vi.mocked(emitBridgePush).mockClear()
-
-        state.handleNotification({
-            source: 'broker',
-            method: 'discovery:node-info',
-            params: { ...node, info: { ...info, observedAt: 101_000 } }
         })
 
         expect(emitBridgePush).toHaveBeenCalledWith(
             'metrics:update',
             expect.objectContaining({
-                id: hostUuid,
+                id: 'system-with-measured-gpu',
                 current: expect.objectContaining({
-                    gpuUtilization: [{ id: `${hostUuid}:gpu:0`, value: 40 }],
-                    gpuVramUsage: [{ id: `${hostUuid}:gpu:0`, value: 25 }]
+                    gpuUtilization: [{ id: 'system-with-measured-gpu:gpu:0', value: 40 }],
+                    gpuVramUsage: [{ id: 'system-with-measured-gpu:gpu:0', value: 25 }]
                 })
             })
         )
