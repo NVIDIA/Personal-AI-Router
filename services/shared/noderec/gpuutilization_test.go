@@ -10,9 +10,7 @@ import (
 )
 
 // TestPeakGPUUtilization_UsesOnlyMeasuredAdapters proves the node-wide figure the
-// scheduler ranks on comes only from adapters that supplied a reading. The
-// scheduler reads low utilization as evidence that a node is free, so folding an
-// unmeasured GPU in as zero hands it the cluster's traffic.
+// scheduler ranks on comes only from adapters that supplied a reading.
 func TestPeakGPUUtilization_UsesOnlyMeasuredAdapters(t *testing.T) {
 	t.Run("takes the busiest measured adapter", func(t *testing.T) {
 		utilization, known := PeakGPUUtilization([]GPUInfo{

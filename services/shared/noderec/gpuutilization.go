@@ -6,10 +6,9 @@ package noderec
 // PeakGPUUtilization returns the busiest measured adapter on a node, and whether
 // any adapter measured at all.
 //
-// Adapters that supplied no reading are skipped rather than counted as idle.
-// Collapsing them into a zero is what turned one node's unread GPU counters into
-// the lowest load score in the cluster: the scheduler reads low utilization as
-// evidence that a node is free, so an unmeasured GPU wins every comparison.
+// Adapters that supplied no reading are skipped rather than counted as idle. What
+// folding them into a zero would cost is stated once, under "Edge case — unmatched
+// adapter" in nvpair-node-info/spec.md.
 //
 // Every worker that reduces per-adapter readings to one node-wide number uses
 // this, so a node cannot be busy to one consumer and idle to another.

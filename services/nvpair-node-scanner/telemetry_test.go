@@ -86,10 +86,9 @@ func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
 }
 
 // TestTelemetryDispatch_StatesWhetherTheNodeMeasuredItsGPU guards the boundary
-// where the incident was manufactured. The scanner reduces a node's adapters to
-// one number, and unless it also says whether anything was measured, the
-// scheduler reads an absent reading as a measured zero and hands that node the
-// cluster's traffic. Both reducing paths are covered: the local node's own
+// where the incident was manufactured: the scanner reduces a node's adapters to
+// one number, and the frame it emits has to say whether that number came from a
+// measurement at all. Both reducing paths are covered — the local node's own
 // sample, and a pinned peer read over mTLS.
 func TestTelemetryDispatch_StatesWhetherTheNodeMeasuredItsGPU(t *testing.T) {
 	lastTelemetry := func(t *testing.T, output *bytes.Buffer) noderec.NodeTelemetry {
