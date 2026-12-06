@@ -56,7 +56,7 @@
     ],
     "stop": { "cmd": ["{cli}", "launch", "--stop", "--preset", "pair"], "grace_s": 20 },
     "bind": "127.0.0.1",
-    "port": 47832,
+    "port": 17832,
     "adopt_port_files": { "globs": ["~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.ready.json"], "port_field": "bound_port", "instance_info": { "config_dirs": ["~/.local/state/strata/launch", "$XDG_STATE_HOME/strata/launch"], "strip_prefix": "launch-", "args_field": "args_written", "model_field": "model_name" } },
     "block_start_files": { "globs": ["~/.local/state/strata/runtime/*.child.json", "~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.child.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.child.json", "$STRATA_RUNTIME_DIR/*.ready.json"] },
     "loaded_model_files": { "globs": ["~/.local/state/strata/runtime/*.ready.json", "$XDG_STATE_HOME/strata/runtime/*.ready.json", "$STRATA_RUNTIME_DIR/*.ready.json"], "port_field": "bound_port", "field": "model_id" },

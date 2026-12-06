@@ -171,7 +171,7 @@ func serving(port int) bool {
 // bundled one by name. The copy keeps every lifecycle field the bundled
 // manifest declares and changes where the engine lives: one platform entry for
 // the host running the test, addressed only at the fake CLI, with the fixed
-// engine port 47832 replaced by a free loopback port this test just reserved and
+// engine port 17832 replaced by a free loopback port this test just reserved and
 // both state-file probes pinned empty. The port stays a real fixed port because
 // launch settings (model switches) validate and persist it; only process-mode
 // fake engines use the port 0 auto-assign path.

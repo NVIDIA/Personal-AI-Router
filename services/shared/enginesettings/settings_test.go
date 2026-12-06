@@ -17,8 +17,8 @@ import (
 // the instance it adopted.
 const oneReport = `{
   "nodeId": "n1", "engine": "strata", "revision": 4, "appliedRevision": 4, "sequence": 9,
-  "epoch": "e1", "settings": {"serverPort": 47832, "proxyPort": 47830, "launchText": "launch --port 47832"},
-  "effectiveServerPort": 18500, "effectiveProxyPort": 47830, "running": true, "adopted": true,
+  "epoch": "e1", "settings": {"serverPort": 17832, "proxyPort": 17830, "launchText": "launch --port 17832"},
+  "effectiveServerPort": 18500, "effectiveProxyPort": 17830, "running": true, "adopted": true,
   "external": {"preset": "app-1", "host": "127.0.0.1", "port": 18500, "model": "model-x",
                "launch_args": ["--model", "m", "--port", "18500"], "readyFile": "/state/app-1.ready.json"},
   "editable": false, "reason": "Stop this engine in its own application before changing settings.",

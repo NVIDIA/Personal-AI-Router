@@ -218,10 +218,9 @@ proxy uses the port that the engine would normally listen on:
 - `8000` for vLLM.
 
 Strata normally listens on `8080` too, and PAIR already gives that port to
-llama.cpp, so PAIR keeps a port of its own for Strata's proxy, `47830`, and
-starts a Strata it manages on `47832` — beside `47831`, which is the port
-Strata's own app uses. A Strata you start yourself is never
-moved: PAIR finds it on whatever port it is serving.
+llama.cpp, so PAIR keeps ports of its own for Strata: `17830` for its proxy, and
+`17832` for a Strata it manages. A Strata you start yourself is never moved: PAIR
+finds it on whatever port it is serving.
 
 Tools already pointed at those ports keep working without reconfiguration, and
 the engine moves to the next free port.
@@ -329,16 +328,16 @@ free port. Strata is the one exception, described below.
 | Ollama-compatible proxy | `11434` |
 | LM Studio / OpenAI-compatible proxy | `1234` |
 | llama.cpp / OpenAI-compatible proxy | `8080` |
-| Strata / OpenAI-compatible proxy | `47830` |
+| Strata / OpenAI-compatible proxy | `17830` |
 
 When PAIR takes one of those ports, the engine behind it moves:
 
 - Ollama moves to `11435` or higher.
 - LM Studio moves to `1235` or higher.
 - PAIR's managed llama.cpp router runs on `8081`.
-- PAIR's managed Strata runs on `47832`. Strata's own default is `8080` as well,
+- PAIR's managed Strata runs on `17832`. Strata's own default is `8080` as well,
   and that port already belongs to llama.cpp's proxy in PAIR, so Strata's proxy
-  keeps PAIR's own `47830` instead of taking Strata's usual port.
+  keeps PAIR's own `17830` instead of taking Strata's usual port.
 
 **Endpoints** is the authoritative source for the URL to use.
 

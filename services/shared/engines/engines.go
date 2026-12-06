@@ -174,25 +174,25 @@ var all = []Engine{
 		PortFile:         "vllm-proxy-port.json",
 	},
 	{
-		// Strata's stock client port is 8080, which llamacpp's facade
-		// already claims, and 8090 is a common development port of no
-		// particular interest to anyone: a proxy that has to relocate
-		// because some other tool took 8090 is what people would feel as
-		// PAIR "being inconsistent". So both of Strata's PAIR ports sit in
-		// the band Strata itself uses, next to the 47831 the app picks for
-		// its own window. The app picks an OS-assigned port when 47831 is
-		// busy (it does not walk to neighbours), so 47830 and 47832 are
-		// never what it falls back to. The identity test above forbids two
-		// engines sharing one FacadePort, and Strata's stock 8080 stays
-		// unclaimed: a stand-alone `strata launch` keeps its default
-		// address, and PAIR clients address the Strata facade at 47830.
-		// EnginePortBase 47832 is where a managed Strata is launched
-		// (--port), leaving 47830 to the proxy.
+		// Strata's stock client port is 8080, which llamacpp's facade already
+		// claims, and the identity test above forbids two engines sharing one
+		// FacadePort. The band Strata's own app works in is out as well: its
+		// window takes 47831 and the app's host takes 47831+1 and 47831+2 for
+		// the share and tunnel listeners, so those numbers belong to the
+		// vendor by arithmetic and PAIR would move its advertised endpoint
+		// whenever a person turned on Strata's sharing. So both PAIR ports sit
+		// below every platform's dynamic-port range (Linux starts at 32768,
+		// Windows and macOS at 49152), where an unrelated outbound socket
+		// cannot transiently be holding the port PAIR hands out. Strata's
+		// 8080 stays unclaimed: a stand-alone `strata launch` keeps its
+		// default address, and PAIR clients address the Strata facade at
+		// 17830. EnginePortBase 17832 is where a managed Strata is launched
+		// (--port), leaving 17830 to the proxy.
 		Name:             NameStrata,
 		DisplayName:      "Strata",
 		DiscoveryService: noderec.ServiceStrata,
-		FacadePort:       47830,
-		EnginePortBase:   47832,
+		FacadePort:       17830,
+		EnginePortBase:   17832,
 		PortFile:         "strata-proxy-port.json",
 	},
 }
