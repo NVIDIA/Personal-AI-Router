@@ -124,7 +124,10 @@ llama.cpp must remain in router mode. Model-selection arguments such as `-m`
 or `-hf` switch it to an incompatible single-model server and fail readiness.
 Strata also serves one model per instance, named as a launch pair: `--family
 qwen --model q2_0`, which **Load** writes from a catalog id like `qwen/q2_0`;
-changing it restarts the engine. Strata's bind follows its **Access** launch
+changing it restarts the engine. Until you choose one, the pair is whatever that
+Strata says fits the computer it is installed on, asked once before the first
+start and saved here so you can see and change it; a Strata that cannot answer
+starts on the pair its manifest names. Strata's bind follows its **Access** launch
 value instead of a host flag: `--access local` serves loopback only, and
 `--access lan` serves every address of the computer with no API key, which
 exposes the model and its file-access tools to anyone on your local network,

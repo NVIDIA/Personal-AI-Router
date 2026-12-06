@@ -416,10 +416,17 @@ one `family/quant` pair its launch arguments name. `list_models` is
 `strata models list --output json`, so the inventory is available while Strata
 is stopped, and `loaded_models` is `GET /v1/models`. `pull_model` is
 `strata install --family <family> --model <quant> --yes`: a catalog id like
-`qwen/q2_0` becomes the two flags, an id with no slash takes the `qwen` family,
-and the download needs no running engine. `load_model` is a `launch_model`
+`qwen/q2_0` becomes the two flags, a name without both halves is refused (one
+quantization belongs to several families, so guessing one could fetch a model the
+person did not choose), and the download needs no running engine. `load_model` is a `launch_model`
 action: it writes that pair into the saved launch arguments and restarts Strata
-on it, restoring the previous pair if the new model does not start.
+on it, restoring the previous pair if the new model does not start. Before
+anyone has chosen a pair, the first start asks that Strata which of its models
+fits the computer it is on (`launch --plan --output json`, read-only) and writes
+that answer through the same path `load_model` uses, so the Settings page shows
+what is really running and a choice the person made is never overwritten. A
+Strata that cannot answer leaves the manifest's pair in place, and the refusal
+is logged with the size the start would fetch.
 `unload_model` is a `stop_engine` action — Strata cannot drop its model while
 running — so Eject stops the serving process and frees the GPU while keeping the
 saved selection, and **Load** or **Start** serves that model again. There is no

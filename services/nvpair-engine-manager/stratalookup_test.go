@@ -5,7 +5,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -199,4 +203,212 @@ func strataRowIDs(rows []CatalogModel) []string {
 		ids = append(ids, row.ID)
 	}
 	return ids
+}
+
+// strataPlanJSONTranscript is what `launch --plan --output json` printed on a
+// real install, with the parts of each entry trimmed to what a reader of this
+// file needs and no key renamed. It is pinned because the family and quantization in it decide which
+// model a person's first Start downloads, and the shape is the vendor's.
+const strataPlanJSONTranscript = `{"schema_version": 1, "ok": true, "plan": {"profile": "launch-q2_0-32k", "model": {"title": "Qwen3.8-Flash-Next Q2_0", "family": "qwen", "model": "Q2_0", "model_gb": 66.4}, "settings": {"schema": "strata.launch/1", "name": "Q2_0 32K", "family": "qwen", "model": "Q2_0", "context": 32768, "vision": "gpu", "tune": "skip", "access": "local", "port": 8080}, "download": {"gb": 68.5, "parts": [{"kind": "weights", "label": "the model", "gb": 66.4}, {"kind": "mmproj", "label": "the picture reader", "gb": 0.9}, {"kind": "dflash2", "label": "the DFlash2 drafter", "gb": 1.2}]}, "warnings": ["No model was named, so Strata picked Qwen3.8-Flash-Next Q2_0 for this computer (64 GB of unified memory: no size fits whole, so Q2_0's experts are read from the SSD as it answers)."]}}`
+
+func TestParseStrataPlan_ReadsTheModelTheEnginePickedForThisComputer(t *testing.T) {
+	t.Run("the pair, and nothing else from the plan", func(t *testing.T) {
+		family, model, downloadGB, err := parseStrataPlan(strataPlanJSONTranscript)
+		require.NoError(t, err)
+		assert.Equal(t, "qwen", family)
+		assert.Equal(t, "Q2_0", model,
+			"the plan's own spelling is what --model takes, so it is what is kept")
+		assert.InDelta(t, 68.5, downloadGB, 0.01,
+			"a first Start can spend this many gigabytes, so the log has to say so")
+	})
+
+	// The plan also names a port, an access kind and a context length. Those are
+	// PAIR's to set, and a plan that omits them is still a usable answer.
+	t.Run("a plan without the settings PAIR does not read", func(t *testing.T) {
+		family, model, downloadGB, err := parseStrataPlan(`{"ok": true, "plan": {"settings": {"family": "inkling-2-mini", "model": "GSQ-RCO-IQ3_S"}}}`)
+		require.NoError(t, err)
+		assert.Equal(t, "inkling-2-mini", family)
+		assert.Equal(t, "GSQ-RCO-IQ3_S", model)
+		assert.Zero(t, downloadGB, "a plan that gives no size is still a usable answer")
+	})
+
+	t.Run("a plan that names nothing is not a model", func(t *testing.T) {
+		_, _, _, err := parseStrataPlan(`{"ok": true, "plan": {"settings": {}}}`)
+		require.Error(t, err, "an empty answer must not become an empty launch argument")
+	})
+
+	t.Run("prose where JSON was expected", func(t *testing.T) {
+		_, _, _, err := parseStrataPlan("Plan for 'Q2_0 32K':\nNothing was changed.")
+		require.Error(t, err, "a CLI that answers in prose is not read as a plan")
+	})
+}
+
+// strataPlanExecutor writes the bundled Strata manifest to a registry the test
+// owns, addressed at a stand-in CLI, and returns the executor and its strata
+// state. The manifest is the real one because the point of these tests is that
+// the seed writes the same pair the manifest pins - a fixture that spelled the
+// flags differently would prove nothing.
+func strataPlanExecutor(t *testing.T, cli string) (*Executor, *engineState) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	raw, err := bundledManifests.ReadFile("manifests/strata.json")
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	pin := func(rt map[string]any) {
+		rt["cli"] = cli
+		// Nothing here may read the developer's own Strata records, and the
+		// stock port must not appear in a launch this test could start.
+		for _, key := range []string{"adopt_port_files", "block_start_files", "loaded_model_files"} {
+			rt[key] = map[string]any{"globs": []any{}}
+		}
+		delete(rt, "cli_component")
+	}
+	if shared, ok := doc["runtime"].(map[string]any); ok {
+		pin(shared)
+	}
+	for _, plat := range doc["platforms"].(map[string]any) {
+		if rt, ok := plat.(map[string]any)["runtime"].(map[string]any); ok {
+			pin(rt)
+		}
+	}
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "strata.json"), mustJSON(t, doc), 0o644))
+
+	reg, err := LoadRegistry(dir)
+	require.NoError(t, err, "the rewritten strata manifest must still load")
+	e := NewExecutor(reg, NewReporter(nil), func(string, any) {}, t.TempDir())
+	e.overrideDir = t.TempDir()
+	st, err := e.state("strata")
+	require.NoError(t, err)
+	return e, st
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return raw
+}
+
+// TestSeedStrataLaunchModel_StartsAFirstStrataOnTheEnginesOwnPick is the
+// behavior: with no choice ever made, the model that fits this machine wins over
+// the one compiled into the manifest, and it is saved where a choice is saved so
+// the Settings page shows what runs.
+func TestSeedStrataLaunchModel_StartsAFirstStrataOnTheEnginesOwnPick(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this stand-in CLI is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls.log")
+	cli := filepath.Join(dir, "strata")
+	writeStrataPlanScript(t, cli, calls,
+		`{"ok": true, "plan": {"settings": {"family": "inkling-2-mini", "model": "GSQ-RCO-IQ3_S"}}}`)
+
+	e, st := strataPlanExecutor(t, cli)
+	st.lockOperation()
+	defer st.unlockOperation()
+
+	require.NoError(t, e.seedStrataLaunchModel(t.Context(), st, "strata"))
+
+	st.mu.Lock()
+	args := append([]string{}, st.plat.Runtime.LaunchArgs...)
+	st.mu.Unlock()
+	text := strings.Join(args, " ")
+	assert.Contains(t, text, "--family inkling-2-mini --model GSQ-RCO-IQ3_S",
+		"a first start should run the model the engine picked: %s", text)
+	assert.NotContains(t, text, "q2_0", "the manifest's default should not survive it: %s", text)
+
+	// What PAIR owns still surrounds the model it did not choose: the engine's
+	// preset name, its access kind, and the port PAIR assigns. The stored
+	// arguments hold only the editable part, so this reads the assembled
+	// command rather than the file.
+	launch, err := launchForState(st, 17832, false)
+	require.NoError(t, err, "the seeded launch text must still assemble")
+	assembled := strings.Join(append([]string{launch.Bin}, launch.Args...), " ")
+	assert.Contains(t, assembled, "--save-preset pair",
+		"the preset PAIR stops by name is not the model choice's to drop: %s", assembled)
+	assert.Contains(t, assembled, "--access local",
+		"the access kind is not the model choice's to change: %s", assembled)
+	assert.Contains(t, assembled, "--port 17832", "the port stays PAIR's: %s", assembled)
+
+	// Asking the engine is what happened, in the form that cannot change anything.
+	body, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "launch --plan --output json")
+}
+
+// TestSeedStrataLaunchModel_LeavesAChosenModelAlone is the guard that matters
+// most: a person who loaded a model, edited their launch text, or uses a manifest
+// of their own must never find PAIR has moved their engine to another model.
+func TestSeedStrataLaunchModel_LeavesAChosenModelAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this stand-in CLI is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls.log")
+	cli := filepath.Join(dir, "strata")
+	writeStrataPlanScript(t, cli, calls, `{"ok": true, "plan": {"settings": {"family": "x", "model": "y"}}}`)
+
+	e, st := strataPlanExecutor(t, cli)
+	st.mu.Lock()
+	st.plat.Runtime.LaunchArgs = []string{"launch", "--family", "gyro", "--model", "fp8", "--port", "17832"}
+	st.mu.Unlock()
+
+	st.lockOperation()
+	err := e.seedStrataLaunchModel(t.Context(), st, "strata")
+	st.unlockOperation()
+
+	require.NoError(t, err)
+	st.mu.Lock()
+	text := strings.Join(st.plat.Runtime.LaunchArgs, " ")
+	st.mu.Unlock()
+	assert.Contains(t, text, "--family gyro --model fp8", "the chosen model must survive: %s", text)
+	_, statErr := os.ReadFile(calls)
+	require.ErrorIs(t, statErr, os.ErrNotExist,
+		"asking the engine at all is wrong once a model has been chosen")
+}
+
+// TestSeedStrataLaunchModel_KeepsTheManifestsModelWhenTheEngineCannotAnswer is
+// the failure path: an engine that does not reply is a reason to log, not a
+// reason to refuse to start.
+func TestSeedStrataLaunchModel_KeepsTheManifestsModelWhenTheEngineCannotAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this stand-in CLI is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "strata")
+	// A CLI that cannot plan: it refuses, as Strata's does for a machine it
+	// cannot size.
+	writeStrataPlanScript(t, cli, filepath.Join(dir, "calls.log"), "")
+
+	e, st := strataPlanExecutor(t, cli)
+	st.lockOperation()
+	err := e.seedStrataLaunchModel(t.Context(), st, "strata")
+	st.unlockOperation()
+
+	require.Error(t, err, "the reason belongs in the log the Warn line carries")
+	st.mu.Lock()
+	args := append([]string{}, st.plat.Runtime.LaunchArgs...)
+	st.mu.Unlock()
+	assert.Empty(t, args, "a refusal must not write launch arguments")
+}
+
+// writeStrataPlanScript writes a stand-in strata CLI that answers the plan call
+// with body (empty answers with a refusal, as a CLI that cannot size the machine
+// does) and records every invocation it is given.
+func writeStrataPlanScript(t *testing.T, path, calls, body string) {
+	t.Helper()
+	answer := "printf '%s\\n' " + shellQuote(body)
+	if body == "" {
+		answer = "printf 'cannot plan a launch: no model fits\\n' >&2; exit 2"
+	}
+	script := "#!/bin/sh\necho \"$*\" >> " + shellQuote(calls) + "\n" + answer + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o755))
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }

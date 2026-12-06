@@ -223,6 +223,14 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	if !pathInstalled {
 		return fmt.Errorf("engine %q is not installed", engine)
 	}
+	// About to run an instance of PAIR's own, so give it the model the engine
+	// picks for this hardware if nobody chose one. Nothing above wrote to the
+	// engine's settings, and an adopted instance returned with its own model.
+	if err := e.seedStrataLaunchModel(ctx, st, engine); err != nil {
+		slog.Warn("could not ask the engine which model fits this computer; starting on the manifest's",
+			"engine", engine, "error", err)
+	}
+	rt = st.plat.Runtime
 	// An engine whose model is a launch argument cannot start without one. vLLM
 	// would serve, and first download, a default model of its own instead.
 	if flag := modelLaunchFlag(st.manifest); flag != "" {

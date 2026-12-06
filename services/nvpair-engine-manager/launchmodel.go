@@ -327,12 +327,22 @@ func dropLaunchFlag(tokens []string, flag string) (rest []string, at int) {
 // modelLaunchFlag is the flag an engine's launch_model action writes, or "" for
 // an engine that does not choose its model by launch argument.
 func modelLaunchFlag(m *Manifest) string {
-	for _, act := range m.Actions {
-		if act.LaunchModel != nil {
-			return act.LaunchModel.Flag
-		}
+	if spec := modelLaunchSpec(m); spec != nil {
+		return spec.Flag
 	}
 	return ""
+}
+
+// modelLaunchSpec is the launch_model action's flags, or nil for an engine that
+// does not choose its model by launch argument. Strata names a family as well,
+// so a caller that writes the model needs both halves.
+func modelLaunchSpec(m *Manifest) *ActionLaunchModel {
+	for _, act := range m.Actions {
+		if act.LaunchModel != nil {
+			return act.LaunchModel
+		}
+	}
+	return nil
 }
 
 // ejectByStopping ejects the served model by stopping the engine, which is the

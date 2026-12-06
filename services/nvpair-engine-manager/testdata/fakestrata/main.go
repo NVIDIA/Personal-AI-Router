@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +122,10 @@ func main() {
 				stop(args)
 				return
 			}
+			if a == "--plan" {
+				plan(args)
+				return
+			}
 		}
 		launch(args)
 	case "serve":
@@ -132,6 +137,42 @@ func main() {
 	default:
 		log.Fatalf("fake-strata: unsupported invocation: %s", strings.Join(args, " "))
 	}
+}
+
+// plan answers `launch --plan --output json`, the read-only call PAIR uses to
+// learn which model this machine would run. A test names that model with
+// FAKE_STRATA_PLAN_FAMILY and FAKE_STRATA_PLAN_MODEL; with neither set the fake
+// refuses, as a CLI that cannot decide does, so a test that sets nothing drives
+// PAIR's fallback to the model its manifest names.
+func plan(args []string) {
+	family, model := os.Getenv("FAKE_STRATA_PLAN_FAMILY"), os.Getenv("FAKE_STRATA_PLAN_MODEL")
+	if family == "" || model == "" {
+		fmt.Fprintln(os.Stderr, "fake-strata: cannot plan a launch: no model fits (set FAKE_STRATA_PLAN_*)")
+		os.Exit(2)
+	}
+	out, err := json.Marshal(map[string]any{
+		"schema_version": 1,
+		"ok":             true,
+		"plan": map[string]any{
+			"profile": "launch-" + strings.ToLower(model),
+			// The real plan carries the port, access kind and context it
+			// would use; PAIR sets those itself, so a test that ever reads
+			// them would be testing the wrong thing, and 8080 is what the
+			// vendor's own default is.
+			"settings": map[string]any{
+				"schema": "strata.launch/1", "name": model, "family": family, "model": model,
+				"context": 32768, "access": "local", "port": 8080,
+			},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if !slices.Contains(args, "--output") {
+		fmt.Printf("Plan for '%s':\n  model %s %s\nNothing was changed.\n", model, family, model)
+		return
+	}
+	fmt.Println(string(out))
 }
 
 // launch mirrors `strata launch ...`: it records the selected model,

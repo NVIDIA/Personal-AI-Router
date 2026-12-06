@@ -45,7 +45,13 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	writeStrataE2EManifest(t, manifestDir)
 
 	cmd := exec.Command(managerBin)
-	cmd.Env = overrideEnv(nil)
+	// What the fake claims this machine can run. It is deliberately not the
+	// pair the bundled manifest pins, so the served model below says which of
+	// the two the engine actually started on.
+	cmd.Env = overrideEnv(map[string]string{
+		"FAKE_STRATA_PLAN_FAMILY": "inkling-2-mini",
+		"FAKE_STRATA_PLAN_MODEL":  "GSQ-RCO-IQ3_S",
+	})
 	// Whatever the test does, a stray fake server from a failed step is
 	// stopped through the same CLI the manifest uses.
 	t.Cleanup(func() {
@@ -112,12 +118,28 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	require.Contains(t, string(waitResult(t, frames, itoa(id), 30*time.Second)),
 		`"running":true`, "start did not reach a ready strata server")
 
-	// The served model is exactly the one the start argv selected.
-	require.Contains(t, sendAction("loaded_models", nil), "qwen-q2_0")
+	// Nobody chose a model, so the start is on the one the engine says fits this
+	// machine, not on the pair the manifest pins: the manifest's model is sized
+	// for no machine in particular, and on a small one it is a download of tens
+	// of gigabytes rather than a start.
+	require.Contains(t, sendAction("loaded_models", nil), "inkling-2-mini-gsq-rco-iq3_s",
+		"a first start did not take the model the engine picked for this computer")
 
 	// A model switch writes both halves of the family/quant id into the
 	// saved launch text and restarts on them.
 	sendAction("load_model", map[string]any{"model": "coder/IQ1_M"})
+	actionEventuallyContains("loaded_models", nil, "coder-iq1_m")
+
+	// Stopping and starting again keeps what the person loaded. Re-asking the
+	// engine here would silently move their engine to another model.
+	id = nextID
+	nextID++
+	send(t, stdin, id, "engine:stop", map[string]any{"engine": "strata"})
+	require.Contains(t, string(waitResult(t, frames, itoa(id), 30*time.Second)), `"running":false`)
+	id = nextID
+	nextID++
+	send(t, stdin, id, "engine:start", map[string]any{"engine": "strata"})
+	require.Contains(t, string(waitResult(t, frames, itoa(id), 30*time.Second)), `"running":true`)
 	actionEventuallyContains("loaded_models", nil, "coder-iq1_m")
 
 	// A second instance the person started themselves, on its own preset and

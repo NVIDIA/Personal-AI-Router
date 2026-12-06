@@ -4,9 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os/exec"
 	"regexp"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"nvpair-shared/engines"
+	settings "nvpair-shared/enginesettings"
 )
 
 // Strata's downloadable models are the vendor's own moving target: it adds
@@ -255,4 +259,124 @@ func probeStrataCLI(ctx context.Context, cli string, args ...string) (string, er
 		return string(out), fmt.Errorf("strata probe timed out: %w", ctx.Err())
 	}
 	return string(out), err
+}
+
+// strataLaunchPlan is the part of `launch --plan --output json` this uses: the
+// family and quantization the engine chose for the computer it ran on. The plan
+// also carries the port, context and access kind it would use, and those stay
+// PAIR's to set, so nothing else here is read.
+type strataLaunchPlan struct {
+	OK   bool `json:"ok"`
+	Plan struct {
+		Settings struct {
+			Family string `json:"family"`
+			Model  string `json:"model"`
+		} `json:"settings"`
+		// The size is not a decision here, only what the decision costs: a
+		// first Start that fetches a model can run for a long time with the
+		// engine shown as starting, and the number is the first thing an
+		// explanation of that needs.
+		Download struct {
+			GB float64 `json:"gb"`
+		} `json:"download"`
+	} `json:"plan"`
+}
+
+// strataPickedModel asks a strata install which model it would run on this
+// computer, by planning a launch with no model named. That answer comes from
+// the vendor's own sizing of the machine's memory and disk, which is what a
+// first choice should be: a manifest can name one model for every machine, and
+// the difference between the two is whether the first Start loads or downloads
+// tens of gigabytes. Planning changes nothing, as the CLI says itself:
+// "Nothing was changed."
+func strataPickedModel(ctx context.Context, cli string) (family, model string, downloadGB float64, err error) {
+	ctx, cancel := context.WithTimeout(ctx, strataProbeTimeout)
+	defer cancel()
+	// Stdout only: this answer is JSON, so a warning on stderr must not be
+	// folded into it the way a probe's prose is.
+	cmd := exec.CommandContext(ctx, cli, "launch", "--plan", "--output", "json")
+	configureSysProcAttr(cmd)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err != nil {
+		return "", "", 0, fmt.Errorf("asking strata for the model it picks for this computer: %w", err)
+	}
+	return parseStrataPlan(out.String())
+}
+
+// parseStrataPlan reads the pair out of a launch plan. It is separate from the
+// call because the wording is the vendor's, and the tests are transcripts of it.
+func parseStrataPlan(out string) (family, model string, downloadGB float64, err error) {
+	var plan strataLaunchPlan
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		return "", "", 0, fmt.Errorf("strata's launch plan is not the JSON this reads: %w", err)
+	}
+	family, model = plan.Plan.Settings.Family, plan.Plan.Settings.Model
+	if !plan.OK || family == "" || model == "" {
+		return "", "", 0, errors.New("strata did not name a model it would run on this computer")
+	}
+	return family, model, plan.Plan.Download.GB, nil
+}
+
+// seedStrataLaunchModel puts a machine's first managed Strata start on the
+// model that install picked for that hardware rather than the pair compiled
+// into the manifest, and saves it the way a choice made in the app is saved, so
+// the Settings page shows what is really running and the person can change it.
+//
+// It runs only while no launch arguments have ever been stored: storing them is
+// what choosing a model does, so anyone who chose one - in the app, the terminal
+// interface, or by Load - keeps exactly what they chose, including one that
+// happens to match the manifest.
+//
+// Failing to ask does not fail the start. The manifest's pair is a model that
+// exists; it may just not fit, and refusing to start the engine would be the
+// worse answer to a CLI that did not answer.
+func (e *Executor) seedStrataLaunchModel(ctx context.Context, st *engineState, engine string) error {
+	if engine != engines.NameStrata {
+		return nil
+	}
+	st.mu.Lock()
+	rt, firstStart := st.plat.Runtime, len(st.plat.Runtime.LaunchArgs) == 0
+	st.mu.Unlock()
+	if !firstStart || rt.modeOrDefault() != "command" {
+		return nil
+	}
+	spec := modelLaunchSpec(st.manifest)
+	if spec == nil || spec.FamilyFlag == "" {
+		return nil
+	}
+	cli := st.resolvedCLI(rt)
+	if cli == "" {
+		return errors.New("the strata CLI was not found")
+	}
+	family, model, downloadGB, err := strataPickedModel(ctx, cli)
+	if err != nil {
+		return err
+	}
+	current := e.launchStateLocked(engine, st)
+	if !current.Editable {
+		return fmt.Errorf("the launch settings of engine %q cannot be changed: %s", engine, current.Reason)
+	}
+	text, changed, err := withLaunchFlag(current.LaunchText, spec.Flag, model)
+	if err != nil {
+		return err
+	}
+	withFamily, familyChanged, err := withLaunchFlag(text, spec.FamilyFlag, family)
+	if err != nil {
+		return err
+	}
+	text, changed = withFamily, changed || familyChanged
+	if !changed {
+		return nil
+	}
+	if _, err := e.configureLaunchLocked(ctx, st, settings.Configure{
+		Engine:   engine,
+		Settings: settings.Config{ServerPort: current.ServerPort, LaunchText: text},
+	}, func() error { return nil }); err != nil {
+		return err
+	}
+	slog.Info("selected the model strata picked for this computer",
+		"engine", engine, "family", family, "model", model, "download_gb", downloadGB)
+	return nil
 }

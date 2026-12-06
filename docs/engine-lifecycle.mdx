@@ -198,7 +198,11 @@ When you install an engine, consider the following:
   kept would name models the install refuses. No sizes are shown, because that
   engine states a size only for an individual model and PAIR does not guess one.
   **Load** switches models by restarting the engine, and downloads run while the
-  engine is stopped.
+  engine is stopped. On a machine where nobody has chosen a model yet, the first
+  start asks that Strata which of its models fits the computer it is on and
+  starts on that, rather than on a size PAIR guessed when it was built; the
+  answer is saved as the engine's launch settings, so it is visible and editable,
+  and any model you choose yourself is never replaced.
 
 PAIR-managed llama.cpp models sleep after five minutes without inference work.
 This releases model and KV-cache memory, and the next request wakes the model
