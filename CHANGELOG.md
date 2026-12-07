@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.14 — Engine update checks run on each machine's engine manager (#251)
+
+- Each machine now checks its own engines for updates shortly after startup and about every six hours, and the desktop app and terminal show what it finds, instead of each polling on its own.
+
 ## 1.1.13 — Hide the macOS Dock icon while PAIR runs in the background (#193)
 
 - Add an opt-in setting to hide the Dock icon while the main window is hidden or closed and restore it when reopened.
