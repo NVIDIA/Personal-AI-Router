@@ -11,6 +11,11 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.15 — llama.cpp updates on arm64 CUDA nodes (#254)
+
+- Windows on Arm and Linux arm64 nodes, such as DGX Spark, are offered managed llama.cpp updates again after llama.cpp moved its arm64 builds to a newer CUDA 13 release.
+- PAIR updates the llama.cpp server and its CUDA runtime together, using a newer CUDA release only within the same major version.
+
 ## 1.1.14 — Engine update checks run on each machine's engine manager (#251)
 
 - Each machine now checks its own engines for updates shortly after startup and about every six hours, and the desktop app and terminal show what it finds, instead of each polling on its own.
