@@ -234,6 +234,7 @@ func TestWorkloadRelay_SuppressesOutOfOrderStateUpdates(t *testing.T) {
 // node-info response or observed inference from it, and the broker synthesizes
 // the terminal workloads:upsert(state=failed).
 func TestWorkloadRelay_FailsActiveWorkWhenNodeDisappears(t *testing.T) {
+	requireMulticastLoopback(t)
 	// The peer's mDNS instance name and its stable HostUUID differ on purpose:
 	// workloads are stamped/keyed by HostUUID, and the node-loss sweep
 	// must match on that UUID, not the display name. Keying by name would leave
@@ -302,6 +303,7 @@ func TestWorkloadRelay_FailsActiveWorkWhenNodeDisappears(t *testing.T) {
 // workload event that the broker stamps and forwards to the manager, which
 // broadcasts it to a discovered peer.
 func TestWorkloadManager_BroadcastsLocalEventsToPeers(t *testing.T) {
+	requireMulticastLoopback(t)
 	// Fake Ollama upstream the proxy forwards to (200 on any request).
 	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, copyErr := io.Copy(io.Discard, r.Body)

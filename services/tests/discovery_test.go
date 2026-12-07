@@ -19,6 +19,7 @@ import (
 const testDomain = "local."
 
 func TestDiscovery_ResolvesRegisteredNode(t *testing.T) {
+	requireMulticastLoopback(t)
 	const (
 		service  = "_test-disc._tcp"
 		instance = "in-proc-test"
@@ -61,6 +62,7 @@ func TestDiscovery_ResolvesRegisteredNode(t *testing.T) {
 }
 
 func TestDiscovery_ResolvesMultipleRegisteredNodes(t *testing.T) {
+	requireMulticastLoopback(t)
 	const service = "_test-multi._tcp"
 	instances := []string{"node-alpha", "node-beta", "node-gamma"}
 
@@ -101,6 +103,7 @@ func TestDiscovery_ResolvesMultipleRegisteredNodes(t *testing.T) {
 }
 
 func TestDiscovery_RemovesDepartedNode(t *testing.T) {
+	requireMulticastLoopback(t)
 	const (
 		service  = "_test-rmv._tcp"
 		instance = "removable-node"

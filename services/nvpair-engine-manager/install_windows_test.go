@@ -20,6 +20,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Git for Windows and MSYS2 can put a GNU tar ahead of Windows' own on PATH.
+// It reads "C:\..." as a remote host and cannot open a .zip, which is what the
+// Ollama manifest hands tar, so a manifest's tar must be the one Windows ships.
+// The stand-in on PATH here fails outright, so only that tar can pass.
+func TestRunManifestCommand_ExtractsWithWindowsTarWhenAnotherTarIsFirstOnPath(t *testing.T) {
+	shadow := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(shadow, "tar.bat"), []byte("@exit /b 7\r\n"), 0o700))
+	t.Setenv("PATH", shadow+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	entry, err := zw.Create("ollama.exe")
+	require.NoError(t, err)
+	_, err = entry.Write([]byte("engine"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	download := filepath.Join(t.TempDir(), "ollama-windows-amd64.zip")
+	require.NoError(t, os.WriteFile(download, archive.Bytes(), 0o600))
+	installDir := t.TempDir()
+
+	err = runManifestCommand(t.Context(), []string{"tar", "-xf", download, "-C", installDir}, nil)
+
+	require.NoError(t, err, "the manifest's tar step must not run the tar first on PATH")
+	extracted, err := os.ReadFile(filepath.Join(installDir, "ollama.exe"))
+	require.NoError(t, err)
+	assert.Equal(t, "engine", string(extracted))
+}
+
 func TestOllamaDirectoryRename_WaitsForWindowsToReleaseTheDirectory(t *testing.T) {
 	parent := t.TempDir()
 	staged := filepath.Join(parent, "staged")

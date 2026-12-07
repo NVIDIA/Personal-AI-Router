@@ -26,6 +26,7 @@ import (
 // belong to either node, but only this run's daemon advertises the allocated
 // block base.
 func TestBroker_AdvertisesNodeRecord(t *testing.T) {
+	requireMulticastLoopback(t)
 	_, msgs, stderr, cleanup := startBrokerWith(t, "--node-info-path", nodeInfoBin)
 	t.Cleanup(cleanup)
 	// Drain the broker's stdout/stderr so it doesn't stall on a full pipe while

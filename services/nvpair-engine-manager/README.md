@@ -275,6 +275,15 @@ first checks that `nvidia-smi` exists, that the driver supports CUDA 13 or newer
 that at least 25 GB of disk is free for the engine. Model downloads need additional space. It fails with a clear message otherwise,
 before downloading anything. The
 download is several GB, because `torch` and the CUDA libraries come with it.
+On Linux and macOS, each install attempt recreates the managed virtual
+environment with `uv venv --clear`. If a package download fails after the
+environment was created, Retry can install again without manual cleanup.
+On macOS, the core and Metal packages are resolved and installed together, so
+a Metal dependency download failure does not leave a core-only executable
+that would make Retry treat the installation as complete.
+The installer refuses a symlink at the managed virtual environment path before
+replacement, preserving files in its target.
+Downloaded models remain in their separate cache.
 Explicit downloads and loading an uncached selected model fetch weights from Hugging Face into `~/.cache/huggingface`
 (`HF_HOME`), which no removal this service performs will delete.
 
@@ -316,7 +325,7 @@ Requests (caller → service):
 | `engine:describe` | `{ engine }` | the engine's manifest |
 | `engine:status` | `{ engine, port? }` | `EngineStatus`; an error for an engine this host cannot run |
 | `engine:install` | `{ engine, start?, port?, bind? }` | `EngineStatus` (after install; also starts it if `start:true`) |
-| `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` or `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }` for the local engine. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include the vendor's `downloadUrl`. Failed lookups return an RPC error. |
+| `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` or `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }` for the local engine. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include the vendor's `downloadUrl`. Failed lookups return an RPC error. The result also refreshes the `update` field of `EngineStatus`, which the engine manager's own watcher keeps current about every six hours. |
 | `engine:update` | `{ engine }` | `EngineStatus` after updating the PAIR-managed installation. Preserves the prior running or stopped state. |
 | `engine:uninstall` | `{ engine }` | `EngineStatus` (after removal) |
 | `engine:uninstall-managed` | — | `{ engines: [{ engine, removed, error? }] }` — removes every engine this service installed, selected by its install marker, each through the `engine:uninstall` path. Backs "reset all data" in both clients; downloaded models are kept. Neither `removed` nor `error` means the engine was left alone as not ours |

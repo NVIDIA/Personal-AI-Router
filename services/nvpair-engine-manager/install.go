@@ -122,6 +122,7 @@ func (e *Executor) Install(ctx context.Context, engine string) error {
 	}
 	e.reporter.clear(installFailedID(engine))
 	e.emitInstallProgress(engine, "done", 100)
+	retireUpdateOffer(st)
 	e.emitState(engine)
 	return nil
 }
@@ -200,6 +201,7 @@ func (e *Executor) Uninstall(ctx context.Context, engine string) error {
 		st.mu.Lock()
 		st.awaitingModel = false
 		st.mu.Unlock()
+		retireUpdateOffer(st)
 		e.emitState(engine)
 		return e.setDesiredEnabled(engine, false)
 	}
@@ -307,6 +309,7 @@ func (e *Executor) Uninstall(ctx context.Context, engine string) error {
 	st.mu.Unlock()
 	clearInstallMarker(st.installDir)
 	e.reporter.clear(uninstallFailedID(engine))
+	retireUpdateOffer(st)
 	e.emitState(engine)
 	return e.setDesiredEnabled(engine, false)
 }
@@ -481,7 +484,7 @@ func runManifestCommand(ctx context.Context, argv []string, environment map[stri
 	if len(argv) == 0 {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, manifestCommandPath(argv[0]), argv[1:]...)
 	if len(environment) > 0 {
 		cmd.Env = os.Environ()
 		for key, value := range environment {
@@ -500,6 +503,26 @@ func runManifestCommand(ctx context.Context, argv []string, environment map[stri
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// manifestCommandPath resolves a manifest command to the program the manifest
+// means. On Windows, "tar" is the bsdtar Windows ships in System32: the
+// manifests hand it a .zip and drive-letter paths, which a GNU tar earlier on
+// PATH (Git for Windows' usr\bin, MSYS2) cannot open. Every other name, and
+// tar on a Windows without its own, resolves through PATH as before.
+func manifestCommandPath(name string) string {
+	if runtime.GOOS != "windows" || name != "tar" {
+		return name
+	}
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		return name
+	}
+	system := filepath.Join(root, "System32", "tar.exe")
+	if _, err := os.Stat(system); err != nil {
+		return name
+	}
+	return system
 }
 
 func (e *Executor) reportInstallFailed(engine string, err error) {
