@@ -35,7 +35,6 @@ import {
     type ProxyEngine
 } from './proxy-engines'
 import { emitBridgePush } from './broadcaster'
-import { watchEngineUpdates } from './engine-update-checks'
 import { parseEngineSettings } from './engine-settings'
 import { resolvePullCatchError } from './pull-error-handling'
 import { serviceLogLevel } from './service-log-level'
@@ -370,7 +369,6 @@ class ModularSupervisor {
     private firstOpenEngineStartDone = false
     // Light interval that re-polls peers' authoritative engine status.
     private remoteStatusTimer: ReturnType<typeof setInterval> | null = null
-    private engineUpdateChecks?: ReturnType<typeof watchEngineUpdates>
     // Debounced follow-up poll when discovery:nodes-changed lands — the ec peer
     // directory in engine-manager is fed from that relay and may not be ready for
     // the first broker-ready sweep.
@@ -525,7 +523,7 @@ class ModularSupervisor {
         // Mark teardown first so the broker's exit during stop() is treated as a
         // deliberate shutdown, not a crash.
         this.shuttingDown = true
-        this.stopEngineUpdateChecks()
+        this.resetEngineUpdates()
         if (this.remoteStatusDebounceTimer) {
             clearTimeout(this.remoteStatusDebounceTimer)
             this.remoteStatusDebounceTimer = null
@@ -755,7 +753,7 @@ class ModularSupervisor {
             if (!isCurrent()) return
             this.processes.delete(child.name as ModularProcessName)
             if (child.name === 'broker') {
-                this.stopEngineUpdateChecks()
+                this.resetEngineUpdates()
                 this.brokerReady = false
                 this.brokerHydrationDone = false
                 this.isReady = false
@@ -1081,17 +1079,6 @@ class ModularSupervisor {
             const obj = objectValue(result)
             if (!obj || !Array.isArray(obj.engines) || obj.engines.length === 0) return
             getModularBridgeState().applyEngineManagerList(result)
-            this.engineUpdateChecks ??= watchEngineUpdates((nodeId, engineType) => {
-                const engine = engineManagerName(engineType)
-                return nodeId === getModularBridgeState().getSelfId()
-                    ? this.callProcess('broker', 'engine:check-updates', { engine }, 30_000)
-                    : this.callProcess(
-                          'broker',
-                          'engine:remote-check-updates',
-                          { node: nodeId, engine },
-                          30_000
-                      )
-            })
             for (const engine of obj.engines) {
                 this.refreshManagedEngineModels(engine)
             }
@@ -1103,9 +1090,8 @@ class ModularSupervisor {
         }
     }
 
-    private stopEngineUpdateChecks(): void {
-        this.engineUpdateChecks?.stop()
-        this.engineUpdateChecks = undefined
+    private resetEngineUpdates(): void {
+        getModularBridgeState().clearEngineUpdates()
         getModularBridgeState().setClusterPeerIds(new Set())
     }
 
@@ -1941,7 +1927,6 @@ class ModularSupervisor {
                     PULL_TIMEOUT_MS
                 )
                 state.applyRemoteEngineStatusResult(nodeId, engineType, objectValue(result)?.status)
-                state.finishRemoteEngineUpdate(nodeId, engineType)
             } else {
                 await this.callProcess(
                     'broker',

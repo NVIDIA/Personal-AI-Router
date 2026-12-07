@@ -110,9 +110,8 @@ ships in `cli-bin` and the app's updater replaces it.
   which its progress reports carry, so a late report from the ended download
   is not taken for the new one's and does not bring the ended one back.
 
-Opening a local or paired node checks its installed engines for updates. The
-TUI checks again when an engine starts or stops and every six hours while the
-node detail screen is open. A newer release appears as **update** in the
+Each engine manager checks its own engines for updates and reports a newer release
+in the engine's status, so the TUI does not schedule checks. A newer release appears as **update** in the
 **Installed** column. Select the engine to see its installed and available
 versions. For a PAIR-managed engine, press uppercase `U` in **Engines** to
 install the update on the selected node. For an external installation, the

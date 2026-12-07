@@ -190,9 +190,8 @@ first.
 
 ## Updating and Uninstalling an Engine
 
-The desktop app checks local engines at startup and paired engines when it
-first receives the peer's engine list. It checks again every six hours and
-when an engine starts or stops. If the release service is unreachable, the
+Each machine checks its own engines for updates shortly after startup and then
+about every six hours, and the desktop app shows what each one finds. If the release service is unreachable, the
 engine continues normally and PAIR keeps any previously reported offer for
 that installation.
 

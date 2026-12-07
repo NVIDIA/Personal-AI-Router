@@ -288,8 +288,8 @@ immediately. For an externally managed engine, follow the displayed vendor link
 on the machine where the engine is installed. A paired machine checks its own
 installation and runs its own update.
 
-The terminal checks installed engines when you open the node, after an engine
-starts or stops, and every six hours while the node stays open. Checks fail
+Each machine checks its own engines shortly after startup and about every six
+hours, and the terminal shows what it finds. Checks fail
 quietly when the release service is unreachable. Set `NVPAIR_NO_UPDATE_CHECK=1`
 to disable these background checks.
 
