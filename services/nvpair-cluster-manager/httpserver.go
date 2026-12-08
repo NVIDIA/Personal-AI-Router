@@ -279,6 +279,20 @@ func (m *Manager) handlePairingCompletion(w http.ResponseWriter, env *pairingEnv
 		http.Error(w, "eap-noob: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// A locally generated error has a response to send. A peer-supplied EAP
+	// error with the same code is not evidence that we checked a PIN.
+	if len(out.Send) > 0 && out.Err != nil &&
+		(out.Err.Code == eapnoob.ErrUnrecognizedOOBMsgID || out.Err.Code == eapnoob.ErrHMACVerificationFailed) {
+		sess.incorrectPINs++
+		log.Printf("invite %s: incorrect PIN, %d attempts remaining", env.InviteID, maxIncorrectPINs-sess.incorrectPINs)
+		if sess.incorrectPINs == maxIncorrectPINs {
+			m.finishInviteReason(env.InviteID, inviteStateFailed, reasonIncorrectPIN)
+			m.deleteSession(env.InviteID)
+			m.notifyOutboundInviteEndedLocked(env.InviteID, "cluster:invite-failed")
+		}
+		respondPairing(w, out.Send)
+		return
+	}
 	if out.Done && out.Success {
 		if err := m.onInviterPaired(env.InviteID, sess); err != nil {
 			respondPairingCommit(w, out.Send, err)
@@ -487,20 +501,23 @@ func (m *Manager) handlePairingTerminalSignal(env *pairingEnvelope, state Invite
 	m.finishInviteReason(env.InviteID, state, reason)
 	m.deleteSession(env.InviteID)
 	sess.mu.Unlock()
+	m.notifyOutboundInviteEndedLocked(env.InviteID, notifyMethod)
+	m.inviteMu.Unlock()
+}
 
-	inv, ok := m.getInvite(env.InviteID)
+// Called with inviteMu held after the pending invite has been closed.
+func (m *Manager) notifyOutboundInviteEndedLocked(inviteID, notifyMethod string) {
+	inv, ok := m.getInvite(inviteID)
 	if !ok {
-		m.inviteMu.Unlock()
 		return
 	}
 	inv.Pin = nil
 	if err := m.codec.Notify(notifyMethod, inv); err != nil {
 		log.Printf("emit %s: %v", notifyMethod, err)
 	}
-	log.Printf("invite %s: %s by joiner (outbound cleared, reason %q)", env.InviteID, state, reason)
+	log.Printf("invite %s: %s (outbound cleared, reason %q)", inviteID, inv.State, inv.Reason)
 
 	m.maybeLeaveInviteCreatedClusterLocked()
-	m.inviteMu.Unlock()
 }
 
 // prepareJoinerInitialComplete captures the inviter's authenticated PairingInfo

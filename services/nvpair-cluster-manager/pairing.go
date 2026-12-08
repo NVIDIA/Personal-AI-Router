@@ -21,6 +21,9 @@ import (
 // EAP-NOOB ServerInfo/PeerInfo (§7.2).
 const pairingInfoVersion = 2
 
+// A new budget requires a new, locally initiated invite.
+const maxIncorrectPINs = 3
+
 // legacyAdmissionEpoch is the deterministic incarnation assigned to peers from
 // the v1 protocol and pre-admission on-disk state. Those peers had no admission
 // counter and therefore all represent their first admission to the cluster.
@@ -120,12 +123,13 @@ const (
 // kept alive across the separate HTTP requests of the Initial and Completion
 // exchanges and the human PIN step in between (§7.2). Keyed by inviteId.
 type pairingSession struct {
-	inviteID  string
-	role      pairingRole
-	createdAt int64
-	server    *eapnoob.Server // set for roleInviter
-	peer      *eapnoob.Peer   // set for roleJoiner
-	addr      string          // inviter listening host:port (joiner drives Completion here)
+	incorrectPINs int // inviter only, guarded by mu
+	inviteID      string
+	role          pairingRole
+	createdAt     int64
+	server        *eapnoob.Server // set for roleInviter
+	peer          *eapnoob.Peer   // set for roleJoiner
+	addr          string          // inviter listening host:port (joiner drives Completion here)
 	// joinerAddr is the target host:port the inviter POSTed the Initial Exchange
 	// to (set for roleInviter). It lets the inviter best-effort notify the joiner
 	// on cancel so the joiner's pending prompt clears.
