@@ -69,7 +69,11 @@ func (c *interNodeCluster) startModelsPeer(t *testing.T, instance string, models
 // node-info. Tests that need multicast register an announcement separately.
 func (c *interNodeCluster) servePeer(t *testing.T, name, advertisedAddress string, services []noderec.ServiceKey, api http.Handler) int {
 	t.Helper()
-	server := httptest.NewUnstartedServer(nil)
+	return c.startPeerServer(t, httptest.NewUnstartedServer(nil), name, advertisedAddress, services, api)
+}
+
+func (c *interNodeCluster) startPeerServer(t *testing.T, server *httptest.Server, name, advertisedAddress string, services []noderec.ServiceKey, api http.Handler) int {
+	t.Helper()
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	ports := make(map[noderec.ServiceKey]int, len(services))
 	for _, service := range services {

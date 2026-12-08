@@ -470,6 +470,56 @@ func TestManualPeerHints_KeepSurvivingAddressAfterAliasRemoval(t *testing.T) {
 	assert.Empty(t, readManualPeerHints(t, hints))
 }
 
+func TestRosterEndpoints_OfferNewAddressWithStandardAndConfiguredPorts(t *testing.T) {
+	b, hints, alias := manualPeerHintBroker(t)
+	cm := &clusterManagerProcess{}
+	b.setClusterMgr(cm)
+	sendManualStatus(t, b, "node/updated", alias)
+	require.True(t, b.acceptRosterEndpoints(cm, json.RawMessage(`{"nodes":[
+		{"state":"member","nodeUuid":"peer","ipAddress":"192.0.2.65","port":20003}
+	]}`)))
+
+	want := noderec.ManualPeerHint{HostUUID: "peer", DiscoveryRecordID: alias.DiscoveryRecordID, Address: "192.0.2.65", NodeInfoPort: 20000}
+	custom := want
+	custom.NodeInfoPort = alias.NodeInfoPort
+	original := custom
+	original.Address = alias.Address
+	assert.ElementsMatch(t, []noderec.ManualPeerHint{want, custom, original}, readManualPeerHints(t, hints))
+
+	require.True(t, b.acceptRosterEndpoints(cm, json.RawMessage(`{"nodes":[]}`)))
+	assert.Equal(t, []noderec.ManualPeerHint{original}, readManualPeerHints(t, hints))
+}
+
+func TestRosterEndpoints_RequireConfirmedPeerAndUsableAddress(t *testing.T) {
+	for _, row := range []struct{ name, node string }{
+		{"unknown certificate", `{"state":"member","nodeUuid":"stranger","ipAddress":"192.0.2.65","port":20003}`},
+		{"pending invite", `{"state":"pending","nodeUuid":"peer","ipAddress":"192.0.2.65","port":20003}`},
+		{"multicast", `{"state":"member","nodeUuid":"peer","ipAddress":"ff02::1","port":20003}`},
+		{"broadcast", `{"state":"member","nodeUuid":"peer","ipAddress":"255.255.255.255","port":20003}`},
+		{"unspecified", `{"state":"member","nodeUuid":"peer","ipAddress":"0.0.0.0","port":20003}`},
+		{"invalid port", `{"state":"member","nodeUuid":"peer","ipAddress":"192.0.2.65","port":0}`},
+		{"local member", `{"state":"member","nodeUuid":"self","ipAddress":"192.0.2.65","port":20003}`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			b, hints, _ := manualPeerHintBroker(t)
+			cm := &clusterManagerProcess{}
+			b.setClusterMgr(cm)
+			require.True(t, b.acceptRosterEndpoints(cm, json.RawMessage(`{"nodes":[`+row.node+`]}`)))
+			assert.Empty(t, readManualPeerHints(t, hints))
+		})
+	}
+}
+
+func TestRosterEndpoints_IgnoreSnapshotFromReplacedManager(t *testing.T) {
+	b, hints, _ := manualPeerHintBroker(t)
+	old, current := &clusterManagerProcess{}, &clusterManagerProcess{}
+	b.setClusterMgr(old)
+	b.setClusterMgr(current)
+	require.True(t, b.acceptRosterEndpoints(current, json.RawMessage(`{"nodes":[]}`)))
+	assert.False(t, b.acceptRosterEndpoints(old, json.RawMessage(`{"nodes":[{"state":"member","nodeUuid":"peer","ipAddress":"192.0.2.80","port":20003}]}`)))
+	assert.Empty(t, readManualPeerHints(t, hints))
+}
+
 func TestManualPeerHints_KeepVerifiedAddressDuringNodeInfoOutage(t *testing.T) {
 	b, hints, status := manualPeerHintBroker(t)
 	sendManualStatus(t, b, "node/updated", status)

@@ -295,8 +295,8 @@ func (b *Broker) replayPersistedManualNodes(worker *rpcWorker, entries []persist
 	}
 }
 
-// publishManualPeerHints sends only current authenticated peer aliases to the
-// scanner. Callers hold discoveryMu to order complete snapshots with removals
+// publishManualPeerHints sends manual and roster endpoints for current pins.
+// Callers hold discoveryMu to order complete snapshots with removals
 // and scanner replacement.
 func (b *Broker) publishManualPeerHints() {
 	scanner := b.getScanner()
@@ -306,11 +306,23 @@ func (b *Broker) publishManualPeerHints() {
 	mesh := b.currentDiscoveryMesh()
 	mesh.Refresh()
 	hints := make([]noderec.ManualPeerHint, 0)
+	for _, hint := range b.rosterPeerHints {
+		if hint.DiscoveryRecordID == mesh.PeerRecordID(hint.HostUUID) {
+			hints = append(hints, hint)
+		}
+	}
 	b.manualMu.Lock()
 	for _, entry := range b.manualNodeStatuses {
 		hint := entry.peerHint
 		if hint.DiscoveryRecordID != "" && hint.DiscoveryRecordID == mesh.PeerRecordID(hint.HostUUID) {
 			hints = append(hints, hint)
+		}
+		// A saved alias may use a custom node-info port outside the peer's
+		// service block. Try that port on its new roster address as well.
+		if roster, ok := b.rosterPeerHints[entry.peerHostUUID]; ok && entry.status.NodeInfoPort > 0 &&
+			roster.DiscoveryRecordID == mesh.PeerRecordID(entry.peerHostUUID) {
+			roster.NodeInfoPort = entry.status.NodeInfoPort
+			hints = append(hints, roster)
 		}
 	}
 	b.manualMu.Unlock()

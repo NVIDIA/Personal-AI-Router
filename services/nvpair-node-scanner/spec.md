@@ -221,12 +221,20 @@ error reply. `log/set-level` accepts `debug`, `info`, `warn`, or `error`, and
 rejects an invalid level with `-32602` when sent as a request.
 
 `discovery:set-manual-peer-hints` is a private broker-to-scanner request. Each
-snapshot replaces the previous manual candidates and an empty list clears them.
+snapshot replaces the previous endpoint candidates and an empty list clears them.
+The broker supplies configured endpoints and addresses learned from the
+cluster roster. Each roster address is a potential location until the
+scanner verifies node-info there with the current peer pin.
 The scanner accepts candidates for current pinned peer records and independently
 authenticates their node-info endpoints. A configured hostname can supply the
 IP reached by the authenticated read as a local connection candidate. Removing a
 hint withdraws its address contribution and leaves independently available peers
 in the directory.
+
+After a move, the latest successful dial supplies the local address to try
+alongside current interfaces advertised by the peer. A configured or roster
+candidate can be retried after expiry. It supplies no evidence of liveness
+until its authenticated node-info read succeeds.
 
 `discovery:get-nodes` filters by service when one is supplied. An absent, empty,
 or unparseable filter returns all records. Results use a stable order.

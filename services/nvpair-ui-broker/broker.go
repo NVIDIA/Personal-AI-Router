@@ -202,8 +202,9 @@ type Broker struct {
 	discoveryMu        sync.Mutex
 	discoveryMesh      *clustertrust.Mesh
 	discoveryMeshOnce  sync.Once
-	manualGeneration   uint64 // protected by discoveryMu
-	nodeInfoGeneration uint64 // protected by discoveryMu
+	rosterPeerHints    map[string]noderec.ManualPeerHint // protected by discoveryMu
+	manualGeneration   uint64                            // protected by discoveryMu
+	nodeInfoGeneration uint64                            // protected by discoveryMu
 	// Managed-port state is prepared before proxy startup and read by the proxy
 	// supervisor/reader goroutines. Ollama commits its pending backend move after
 	// its proxy reserves :11434; LM Studio moves through engine-manager first,
@@ -631,9 +632,15 @@ func (b *Broker) getScheduler() *rpcWorker {
 }
 
 func (b *Broker) setClusterMgr(c *clusterManagerProcess) {
+	b.discoveryMu.Lock()
+	defer b.discoveryMu.Unlock()
 	b.workersMu.Lock()
 	b.clusterMgr = c
 	b.workersMu.Unlock()
+	if len(b.rosterPeerHints) != 0 {
+		b.rosterPeerHints = nil
+		b.publishManualPeerHints()
+	}
 }
 
 func (b *Broker) getClusterMgr() *clusterManagerProcess {
@@ -1329,6 +1336,7 @@ func (b *Broker) spawnClusterManager() (supervisedHandle, error) {
 	// spawn restores before app:ready/readLoop (no client-visible race); also
 	// covers a crash respawn.
 	b.restoreClusterIdentity(cm)
+	go b.watchRosterEndpoints(cm)
 	// Converge the scanner's advertised uuid= on the cluster principal. The
 	// scanner spawns first and mints its own node-id before cluster-manager
 	// writes identity.json, so on a fresh host its uuid= can start out diverged.

@@ -750,6 +750,75 @@ func TestManualPeerHints_SkipRetiredProofs(t *testing.T) {
 	assert.Zero(t, f.connections.Load())
 }
 
+func TestManualPeerHints_ExpireOfflineServicesAndRecoverWithTheSamePin(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	var offline atomic.Bool
+	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
+		if offline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	}
+	hint := f.manualPeerHint("127.0.0.1")
+	f.setManualPeerHints(t, hint)
+	f.daemon.refreshCandidatesOnce(t.Context())
+	peer, ok := f.daemon.dir.get(hint.HostUUID)
+	require.True(t, ok)
+
+	offline.Store(true)
+	f.daemon.refreshTelemetryOnce(t.Context())
+	_, ok = f.daemon.dir.get(hint.HostUUID)
+	require.True(t, ok, "a brief outage preserves the verified peer")
+	f.daemon.nodeInfoStatus[hint.HostUUID] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * retainedPeerGrace)}
+	require.False(t, f.daemon.refreshNodeTelemetryCandidates(t.Context(), hint.HostUUID, peer.CandidateIPs(), hint.NodeInfoPort))
+	_, ok = f.daemon.dir.get(hint.HostUUID)
+	assert.False(t, ok, "an offline peer's saved address cannot keep its services live")
+	assert.Equal(t, hint.DiscoveryRecordID, f.daemon.mesh.PeerRecordID(hint.HostUUID))
+
+	offline.Store(false)
+	f.daemon.refreshCandidatesOnce(t.Context())
+	recovered, ok := f.daemon.dir.get(hint.HostUUID)
+	require.True(t, ok)
+	assert.Equal(t, peer.DiscoveryRecordID, recovered.DiscoveryRecordID)
+	assert.Equal(t, peer.Services, recovered.Services)
+}
+
+func TestManualPeerHints_ReplaceOldDialAddressAndServicePortsAfterMove(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f.info.Peer.Addresses = []string{"192.0.2.90"}
+	before := f.manualPeerHint("127.0.0.1")
+	f.setManualPeerHints(t, before)
+	f.daemon.refreshCandidatesOnce(t.Context())
+	old, ok := f.daemon.dir.get(before.HostUUID)
+	require.True(t, ok)
+	require.Equal(t, before.Address, old.IP)
+	f.server.Close()
+
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback is unavailable: %v", err)
+	}
+	server := httptest.NewUnstartedServer(f.server.Config.Handler)
+	require.NoError(t, server.Listener.Close())
+	server.Listener = listener
+	server.TLS = f.server.TLS.Clone()
+	port := listener.Addr().(*net.TCPAddr).Port
+	f.info.Peer.Services = map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceVLLM: 39001}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	after := f.manualPeerHint("::1")
+	f.setManualPeerHints(t, before, after)
+	f.daemon.refreshCandidatesOnce(t.Context())
+
+	current, ok := f.daemon.dir.get(after.HostUUID)
+	require.True(t, ok)
+	assert.Equal(t, old.DiscoveryRecordID, current.DiscoveryRecordID)
+	assert.Equal(t, []string{"::1", "192.0.2.90"}, current.CandidateIPs())
+	assert.Equal(t, 39001, current.Services[noderec.ServiceVLLM].Port)
+	assert.False(t, current.HasService(noderec.ServiceOllama))
+}
+
 func TestManualPeerHints_IgnoreResponseAfterHintIsRemoved(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "peer-uuid")
 	started := make(chan struct{})

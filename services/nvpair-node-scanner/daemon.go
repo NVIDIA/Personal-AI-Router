@@ -607,6 +607,16 @@ func (d *daemon) authenticateCandidate(ctx context.Context, id string, candidate
 	if sample.info.HostUUID == d.reg.record().HostUUID {
 		return false
 	}
+	// A new dial-back can be the first evidence of an IP change. Keep the
+	// newly reached address and the peer's current advertised interfaces.
+	// Older configured endpoints remain candidates for a later recovery.
+	if sample.connectedIP != "" {
+		for _, previous := range d.candidates {
+			if previous.peerRecordID == sample.recordID && previous.connectedIP != sample.connectedIP {
+				previous.connectedIP = ""
+			}
+		}
+	}
 	candidate.peerUUID = sample.info.HostUUID
 	candidate.peerRecordID = sample.recordID
 	candidate.connectedIP = sample.connectedIP
@@ -721,7 +731,7 @@ func validPeerMetadata(peer *noderec.PeerMetadata) bool {
 
 const manualPeerCandidatePrefix = "manual-peer:"
 
-// setManualPeerHints updates only manually configured candidates. Their current
+// setManualPeerHints updates candidates from manual entries and the roster. Their current
 // proof constrains whom the scanner may contact, and an authenticated read is
 // still required before contributing addresses or publishing service inventory.
 func (d *daemon) setManualPeerHints(hints []noderec.ManualPeerHint) {

@@ -722,28 +722,39 @@ func (s *scannerProcess) queueManualPeerHints(hints []noderec.ManualPeerHint) {
 	}
 }
 
-func (s *scannerProcess) pushManualPeerHints(hints []noderec.ManualPeerHint) {
+func (s *scannerProcess) pushManualPeerHints(hints []noderec.ManualPeerHint) bool {
 	params, err := json.Marshal(noderec.ManualPeerHintsParams{Hints: hints})
 	if err != nil {
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pushRegisterTimeout)
 	defer cancel()
 	if _, rpcErr, err := s.peer.Call(ctx, noderec.MethodSetManualPeerHints, params); err != nil {
 		slog.Warn("relay manual peer hints to scanner failed", "err", err)
+		return false
 	} else if rpcErr != nil {
 		slog.Warn("scanner rejected manual peer hints", "code", rpcErr.Code, "msg", rpcErr.Message)
+		return false
 	}
+	return true
 }
 
 // drainNodeActivity forwards queued discovery input until the scanner exits.
 func (s *scannerProcess) drainNodeActivity() {
+	var hints []noderec.ManualPeerHint
+	var retry <-chan time.Time
 	for {
 		select {
 		case <-s.done:
 			return
-		case hints := <-s.manualPeerHints:
-			s.pushManualPeerHints(hints)
+		case hints = <-s.manualPeerHints:
+		case <-retry:
+			// Prefer a newer snapshot, including an empty withdrawal, if it
+			// arrived while the failed send was waiting to retry.
+			select {
+			case hints = <-s.manualPeerHints:
+			default:
+			}
 		case observation := <-s.localInfo:
 			capturedAt := time.Now()
 			params := noderec.LocalNodeInfoParams{
@@ -753,6 +764,7 @@ func (s *scannerProcess) drainNodeActivity() {
 			if err := s.peer.Notify(noderec.MethodLocalNodeInfo, params); err != nil {
 				slog.Debug("relay local node-info to daemon failed", "err", err)
 			}
+			continue
 		case report := <-s.activity:
 			// Aged at send time, not enqueue time, so any wait in the queue is
 			// included: the daemon measures freshness against this number.
@@ -762,6 +774,11 @@ func (s *scannerProcess) drainNodeActivity() {
 			}); err != nil {
 				slog.Debug("relay node activity to daemon failed", "host_uuid", report.hostUUID, "err", err)
 			}
+			continue
+		}
+		retry = nil
+		if !s.pushManualPeerHints(hints) {
+			retry = time.After(pushRegisterTimeout)
 		}
 	}
 }

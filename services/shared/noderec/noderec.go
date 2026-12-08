@@ -316,8 +316,8 @@ const (
 	// after cluster-manager writes pins; an announcement alone cannot grant trust.
 	MethodReloadTrust = "discovery:reload-trust"
 
-	// MethodSetManualPeerHints sends a complete snapshot of verified manual
-	// endpoints from the broker to the scanner for independent authentication.
+	// MethodSetManualPeerHints sends configured and roster endpoints for
+	// current pins to the scanner for independent authentication.
 	MethodSetManualPeerHints = "discovery:set-manual-peer-hints"
 
 	// MethodSetClusterIdentity tells nvpair-node-info the cluster principal this
@@ -403,7 +403,7 @@ type ClusterIdentityParams struct {
 	ClusterUUID string `json:"clusterUuid"`
 }
 
-// ManualPeerHintsParams replaces the scanner's manual endpoint candidates.
+// ManualPeerHintsParams replaces the endpoint candidates supplied by the broker.
 type ManualPeerHintsParams struct {
 	Hints []ManualPeerHint `json:"hints"`
 }

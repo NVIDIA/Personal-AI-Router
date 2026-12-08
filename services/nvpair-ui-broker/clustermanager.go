@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os/exec"
 	"sync"
 	"time"
@@ -32,11 +33,12 @@ const clusterManagerCallTimeout = 30 * time.Second
 // notifications the broker forwards to clients. The id-correlation + read pump
 // live in the shared jsonrpc.Peer; this handle owns the OS process lifecycle.
 type clusterManagerProcess struct {
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	peer     *Peer
-	done     chan struct{}
-	onNotify func(method string, params json.RawMessage)
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
+	peer          *Peer
+	done          chan struct{}
+	rosterChanged chan struct{}
+	onNotify      func(method string, params json.RawMessage)
 
 	// relayDir is the broker's LAN directory. When the cluster-manager sends a
 	// discovery:subscribe, the broker subscribes it here and pushes
@@ -96,12 +98,13 @@ func startClusterManager(binaryPath, logLevel, configDir string, relayDir *relay
 	}
 
 	cp := &clusterManagerProcess{
-		cmd:      cmd,
-		stdin:    stdin,
-		peer:     NewPeer(NewCodec(readWriter{stdout, stdin})),
-		done:     make(chan struct{}),
-		onNotify: onNotify,
-		relayDir: relayDir,
+		cmd:           cmd,
+		stdin:         stdin,
+		peer:          NewPeer(NewCodec(readWriter{stdout, stdin})),
+		done:          make(chan struct{}),
+		rosterChanged: make(chan struct{}, 1),
+		onNotify:      onNotify,
+		relayDir:      relayDir,
 	}
 
 	go cp.peer.Serve(nil, cp.handleNotify)
@@ -121,6 +124,12 @@ func startClusterManager(binaryPath, logLevel, configDir string, relayDir *relay
 }
 
 func (c *clusterManagerProcess) handleNotify(method string, params json.RawMessage) {
+	if method == "nodes:changed" || method == "cluster:trust-changed" || method == "cluster:identity-changed" {
+		select {
+		case c.rosterChanged <- struct{}{}:
+		default:
+		}
+	}
 	// The cluster-manager subscribes upward for its peer resolver: wire
 	// it to the relay directory and push events down, rather than forwarding this
 	// as a client-facing event.
@@ -131,6 +140,69 @@ func (c *clusterManagerProcess) handleNotify(method string, params json.RawMessa
 	if c.onNotify != nil {
 		c.onNotify(method, params)
 	}
+}
+
+// Read the durable roster at startup and again on changes. The reader that
+// delivers notifications must remain free to deliver the response to this call.
+func (b *Broker) watchRosterEndpoints(cm *clusterManagerProcess) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), pushRegisterTimeout)
+		raw, rpcErr, err := cm.Call(ctx, "nodes:get-initial", nil)
+		cancel()
+		var retry <-chan time.Time
+		if err != nil || rpcErr != nil || !b.acceptRosterEndpoints(cm, raw) {
+			retry = time.After(pushRegisterTimeout)
+		}
+		select {
+		case <-cm.done:
+			return
+		case <-cm.rosterChanged:
+		case <-retry:
+		}
+	}
+}
+
+// A roster address is only a candidate. Only the scanner's independent,
+// pinned node-info read can supply service addresses, ports and inventory.
+func (b *Broker) acceptRosterEndpoints(cm *clusterManagerProcess, raw json.RawMessage) bool {
+	var roster struct {
+		Nodes []struct {
+			NodeUUID  string `json:"nodeUuid"`
+			IPAddress string `json:"ipAddress"`
+			Port      int    `json:"port"`
+			State     string `json:"state"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(raw, &roster); err != nil || roster.Nodes == nil {
+		return false
+	}
+	b.discoveryMu.Lock()
+	defer b.discoveryMu.Unlock()
+	if cm != b.getClusterMgr() {
+		return false
+	}
+	mesh := b.currentDiscoveryMesh()
+	mesh.Refresh()
+	hints := make(map[string]noderec.ManualPeerHint)
+	clusterOffset, _ := noderec.ServicePort(0, noderec.ServiceCluster)
+	for _, node := range roster.Nodes {
+		ip, err := netip.ParseAddr(node.IPAddress)
+		ip = ip.Unmap()
+		base := node.Port - clusterOffset
+		if err != nil || !(ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) || node.State != "member" ||
+			node.NodeUUID == mesh.NodeUUID() || noderec.ValidatePortBase(base) != nil {
+			continue
+		}
+		recordID := mesh.PeerRecordID(node.NodeUUID)
+		if recordID != "" {
+			hints[node.NodeUUID] = noderec.ManualPeerHint{
+				HostUUID: node.NodeUUID, Address: ip.String(), NodeInfoPort: base, DiscoveryRecordID: recordID,
+			}
+		}
+	}
+	b.rosterPeerHints = hints
+	b.publishManualPeerHints()
+	return true
 }
 
 // handleSubscribe wires the cluster-manager's discovery:subscribe into the relay

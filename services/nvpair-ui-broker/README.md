@@ -661,6 +661,14 @@ configured address, and node-info port. The scanner verifies the peer at that en
 and publishes its service ports and model inventory through normal discovery. Proxies
 and remote engine controls use those ports and the peer's pinned identity.
 
+The broker also reads `nodes:get-initial` when the cluster manager starts,
+when the roster changes, and when trust changes. It supplies confirmed members'
+addresses as node-info candidates on their remote service block. For a bound
+manual entry it also tries the configured node-info port. A successful scanner
+read establishes the current service directory independently for each member.
+The roster persists across restarts. A saved manual address remains a user
+configuration and never grants access to a replacement device at that IP.
+
 **Standalone engines.** The manual proxy bridge adds reachable Ollama and LM Studio
 endpoints to their respective proxies using `node/add-manual`. It withdraws targets
 when an engine goes down, its entry is removed, or its worker exits.
