@@ -150,11 +150,11 @@ as a JSON-RPC `error`. See [Errors](#errors).
 
 // --- pairing (joiner side) ---
 {"jsonrpc":"2.0","id":8,"method":"cluster:respond-to-invite","params":{"inviteId":"inv-9f3a1c","accept":true,"pin":"402199"}}
-//   -> <Invite with state:"paired">   (state:"failed" + reason:"incorrect-pin" on a wrong PIN; state:"declined" if accept:false)
+//   -> <Invite with state:"paired"> on success, or state:"declined" if accept:false.
 //   On decline the joiner also best-effort notifies the inviter (pairing phase "decline"),
 //   so the inviter's invite-status flips to "declined" and it pushes cluster:invite-declined.
-//   On a wrong PIN it likewise notifies the inviter (pairing phase "fail"), so the inviter's
-//   invite-status flips to "failed" (reason:"incorrect-pin") and it pushes cluster:invite-failed.
+//   The first two wrong PINs return state:"pending" with attemptsRemaining:2 or 1.
+//   The third closes the invite on both nodes. A new attempt requires a new invite.
 //   If the user never responds, the invite times out on both sides after the invite TTL
 //   (default 5m): the receiver expires it, clears the PIN prompt, and notifies the inviter
 //   (pairing phase "expire"); both push cluster:invite-expired (see below).
@@ -182,10 +182,9 @@ No `id`; never carry an error; handle them off your read loop.
 // with empty id) so both sides end standalone. An intentional solo cluster is kept.
 {"jsonrpc":"2.0","method":"cluster:invite-declined","params": <Invite with state:"declined", pin:null> }
 
-// Inviter-side: the Completion Exchange failed (today only a wrong PIN). Show an
-// "Incorrect PIN" error keyed on reason:"incorrect-pin" (empty reason for other causes).
+// Inviter-side terminal failure. The reason identifies PIN attempt exhaustion.
 // Same provenance-safe cleanup as decline (a throwaway auto-created solo cluster is left).
-{"jsonrpc":"2.0","method":"cluster:invite-failed","params": <Invite with state:"failed", reason:"incorrect-pin", pin:null> }
+{"jsonrpc":"2.0","method":"cluster:invite-failed","params": <Invite with state:"failed", reason:"pin-attempts-exhausted", pin:null> }
 
 // A pending invite hit its TTL without accept/decline. Emitted on the INVITER
 // (outbound: lost decline / abandoned PIN / offline joiner; same provenance-safe
@@ -290,8 +289,8 @@ signal. Use the standard JSON-RPC `error` object `{code, message, data?}`.
 
 Note the deliberate splits: a **malformed** PIN (not six digits) is
 `-32602` (no attempt spent), but a **well-formed-but-wrong** PIN is a
-`result` with `state:"failed"` and `reason:"incorrect-pin"` (the joiner also
-mirrors this to the inviter, which pushes `cluster:invite-failed`). An
+`result` with `state:"pending"` and `attemptsRemaining` until the third
+failure returns `state:"failed"` and `reason:"pin-attempts-exhausted"`. An
 unreachable peer is likewise a `failed` *result* but with an empty `reason`.
 A target that refuses because it is **already clustered** is a `result` with
 `state:"rejected"` (`reason:"already-clustered"`), also not an error. Full table

@@ -316,6 +316,16 @@ func peerAwaitingSuccess(t *testing.T) *Peer {
 	return peer
 }
 
+func TestPeer_RejectsReplacingVerifiedOOBInput(t *testing.T) {
+	peer := peerAwaitingSuccess(t)
+	require.Error(t, peer.OOBInputNoob(bytes.Repeat([]byte{8}, 16)))
+
+	result, err := peer.Receive(resultBytes(eapSuccess))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Error(t, peer.OOBInputNoob(bytes.Repeat([]byte{8}, 16)))
+}
+
 // Verification applies to the next EAP-Success only. Any other message first
 // invalidates it.
 func TestPeer_RejectsSuccessAfterAnotherMessage(t *testing.T) {

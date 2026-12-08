@@ -49,6 +49,8 @@ const reasonAlreadyClustered = "already-clustered"
 // failed causes (peer unreachable, malformed) leave the reason empty.
 const reasonIncorrectPIN = "incorrect-pin"
 
+const reasonPINAttemptsExhausted = "pin-attempts-exhausted"
+
 // ClusterNode is a cluster member or pending invitee (§6). The logical id is the
 // membership key for display; nodeUuid is the cryptographic principal.
 type ClusterNode struct {
@@ -79,9 +81,11 @@ type Invite struct {
 	// Reason is an optional machine-readable qualifier for a terminal state
 	// (e.g. "incorrect-pin" on a wrong-PIN failure). Empty when no specific
 	// reason applies, so consumers fall back to generic copy.
-	Reason      string `json:"reason,omitempty"`
-	CreatedAt   int64  `json:"createdAt"`
-	RespondedAt *int64 `json:"respondedAt"`
+	Reason string `json:"reason,omitempty"`
+	// Set on a pending invite after the inviter rejected a PIN.
+	AttemptsRemaining int    `json:"attemptsRemaining,omitempty"`
+	CreatedAt         int64  `json:"createdAt"`
+	RespondedAt       *int64 `json:"respondedAt"`
 }
 
 func cloneClusterNode(node *ClusterNode) *ClusterNode {
@@ -105,6 +109,9 @@ func cloneInvite(inv *Invite) *Invite {
 		return nil
 	}
 	cp := *inv
+	if cp.State != inviteStatePending {
+		cp.AttemptsRemaining = 0
+	}
 	if inv.ToNodeID != nil {
 		v := *inv.ToNodeID
 		cp.ToNodeID = &v
@@ -297,6 +304,17 @@ func (m *Manager) putInvite(inv *Invite) {
 	m.memMu.Lock()
 	defer m.memMu.Unlock()
 	m.invites[inv.InviteID] = cloneInvite(inv)
+}
+
+// A retry must never republish an invite removed by cluster teardown.
+func (m *Manager) recordRemainingPINAttempts(id string, remaining int) {
+	m.memMu.Lock()
+	defer m.memMu.Unlock()
+	if inv := m.invites[id]; inv != nil && inv.State == inviteStatePending {
+		cp := *inv
+		cp.AttemptsRemaining = remaining
+		m.invites[id] = &cp
+	}
 }
 
 // getInvite returns a copy of the invite for an id.

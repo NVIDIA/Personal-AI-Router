@@ -43,6 +43,8 @@ type pairingEnvelope struct {
 	// state:"rejected" rather than state:"failed". Empty on normal messages.
 	Rejected bool   `json:"rejected,omitempty"`
 	Reason   string `json:"reason,omitempty"`
+	// Only a PIN rejection carries this field. Zero closes the invite.
+	AttemptsRemaining *int `json:"attemptsRemaining,omitempty"`
 }
 
 // runHTTP starts the inter-node listener on the configured port and blocks until
@@ -284,13 +286,20 @@ func (m *Manager) handlePairingCompletion(w http.ResponseWriter, env *pairingEnv
 	if len(out.Send) > 0 && out.Err != nil &&
 		(out.Err.Code == eapnoob.ErrUnrecognizedOOBMsgID || out.Err.Code == eapnoob.ErrHMACVerificationFailed) {
 		sess.incorrectPINs++
-		log.Printf("invite %s: incorrect PIN, %d attempts remaining", env.InviteID, maxIncorrectPINs-sess.incorrectPINs)
-		if sess.incorrectPINs == maxIncorrectPINs {
-			m.finishInviteReason(env.InviteID, inviteStateFailed, reasonIncorrectPIN)
+		remaining := maxIncorrectPINs - sess.incorrectPINs
+		log.Printf("invite %s: incorrect PIN, %d attempts remaining", env.InviteID, remaining)
+		if remaining == 0 {
+			m.finishInviteReason(env.InviteID, inviteStateFailed, reasonPINAttemptsExhausted)
 			m.deleteSession(env.InviteID)
 			m.notifyOutboundInviteEndedLocked(env.InviteID, "cluster:invite-failed")
+		} else {
+			m.recordRemainingPINAttempts(env.InviteID, remaining)
 		}
-		respondPairing(w, out.Send)
+		writePairingResponse(w, pairingEnvelope{
+			Msg:               base64.StdEncoding.EncodeToString(out.Send),
+			Reason:            reasonIncorrectPIN,
+			AttemptsRemaining: &remaining,
+		})
 		return
 	}
 	if out.Done && out.Success {
@@ -363,15 +372,8 @@ func (m *Manager) handlePairingDecline(w http.ResponseWriter, env *pairingEnvelo
 	m.handlePairingTerminalSignal(env, inviteStateDeclined, "", "cluster:invite-declined", "")
 }
 
-// handlePairingFailed runs the inviter side of a joiner-signaled completion
-// failure (today only a wrong PIN). It is the failure mirror of decline: without
-// it a wrong PIN would strand the inviter on a stale pending invite, because the
-// joiner (EAP Peer) detects the bad MAC first and never drives the Completion
-// round that would otherwise surface the failure here. Only a reason we
-// recognize is honored, so a peer can't stamp arbitrary text onto the invite;
-// any other cause collapses to a generic failure. It flips the outbound invite
-// to failed and runs the shared teardown (emitting cluster:invite-failed). See
-// handlePairingTerminalSignal.
+// A joiner can signal that it abandoned Completion. The inviter enforces the
+// PIN attempt limit independently of this best-effort notification.
 func (m *Manager) handlePairingFailed(w http.ResponseWriter, env *pairingEnvelope) {
 	m.handlePairingFailedFrom(w, env, "")
 }
@@ -831,6 +833,10 @@ func respondPairing(w http.ResponseWriter, send []byte) {
 	if len(send) > 0 {
 		out.Msg = base64.StdEncoding.EncodeToString(send)
 	}
+	writePairingResponse(w, out)
+}
+
+func writePairingResponse(w http.ResponseWriter, out pairingEnvelope) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
