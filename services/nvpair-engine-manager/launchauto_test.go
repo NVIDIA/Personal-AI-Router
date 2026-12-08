@@ -34,7 +34,7 @@ func cachedModel(t *testing.T, id, config string, weightBytes int64) string {
 func cachedModelAt(t *testing.T, cache, id, config string, weightBytes int64) {
 	t.Helper()
 	repo := writeHFRepo(t, cache, id, llmFiles(map[string]string{"config.json": config, "model.safetensors": "x"}))
-	require.NoError(t, os.Truncate(filepath.Join(repo, "blobs", "blob-model.safetensors"), weightBytes))
+	growSparse(t, filepath.Join(repo, "blobs", "blob-model.safetensors"), weightBytes)
 }
 
 // pendingModel stands in for a model this start downloads: fetch puts its
@@ -374,7 +374,7 @@ func TestAutoContext_SizesByTheWeightsVLLMLoadsNotTheDiskTheSnapshotUses(t *test
 	single := cachedModel(t, "Qwen/Qwen3-8B", qwen8BConfig, 16_400_000_000)
 	both := cachedModel(t, "Qwen/Qwen3-8B", qwen8BConfig, 16_400_000_000)
 	repo := writeHFRepo(t, both, "Qwen/Qwen3-8B", map[string]string{"pytorch_model.bin": "x"})
-	require.NoError(t, os.Truncate(filepath.Join(repo, "blobs", "blob-pytorch_model.bin"), 16_400_000_000))
+	growSparse(t, filepath.Join(repo, "blobs", "blob-pytorch_model.bin"), 16_400_000_000)
 
 	alone, _ := planHFContext(t.Context(), []string{"--model", "Qwen/Qwen3-8B"}, single, 65536, nil, nil, "")
 	withCopy, _ := planHFContext(t.Context(), []string{"--model", "Qwen/Qwen3-8B"}, both, 65536, nil, nil, "")

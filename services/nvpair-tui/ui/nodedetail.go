@@ -60,12 +60,13 @@ type nodeDetail struct {
 	client *rpc.Client
 	node   nodeRow
 
-	engines     []engineStatus
-	engineTable table.Model
-	models      modelsResult
-	modelTable  table.Model
-	modelRows   []detailModelRow
-	pane        detailPane
+	engines       []engineStatus
+	engineUpdates map[string]*engineUpdateState
+	engineTable   table.Model
+	models        modelsResult
+	modelTable    table.Model
+	modelRows     []detailModelRow
+	pane          detailPane
 	// proxy carries the client-facing endpoint ports for this machine, so the
 	// port a client connects to sits beside the engine it reaches. Left nil for
 	// a peer, whose proxies we do not configure.
@@ -220,6 +221,7 @@ var (
 	detailBackKey    = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back"))
 	detailPaneKey    = key.NewBinding(key.WithKeys("left", "right", "h", "l"), key.WithHelp("h/l", "pane"))
 	detailInstallKey = key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "install"))
+	detailUpdateKey  = key.NewBinding(key.WithKeys("U"), key.WithHelp("U", "update"))
 	detailStartKey   = key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start"))
 	detailStopKey    = key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "stop"))
 	detailRestartKey = key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "restart"))
@@ -275,12 +277,13 @@ func newNodeDetail(client *rpc.Client, node nodeRow) *nodeDetail {
 	ti := textinput.New()
 	detailRefreshes++
 	d := &nodeDetail{
-		client:      client,
-		node:        node,
-		engineTable: newTable(detailEngineColumns(defaultTableWidth, !node.self)),
-		modelTable:  newTable(detailModelColumns(defaultTableWidth)),
-		input:       ti,
-		refreshGen:  detailRefreshes,
+		client:        client,
+		node:          node,
+		engineTable:   newTable(detailEngineColumns(defaultTableWidth, !node.self)),
+		modelTable:    newTable(detailModelColumns(defaultTableWidth)),
+		input:         ti,
+		refreshGen:    detailRefreshes,
+		engineUpdates: make(map[string]*engineUpdateState),
 	}
 	if node.self {
 		d.proxy = newProxyTracker()
@@ -427,6 +430,7 @@ func (d *nodeDetail) own(cmd tea.Cmd) tea.Cmd {
 // "Online" and "Member" here until the screen was reopened.
 func (d *nodeDetail) followNode(row nodeRow, found bool) {
 	was := d.node.membership
+	oldKey := d.node.key
 	hardwareHeight := d.hardwareHeight()
 	if found {
 		// Manual association can arrive after opening the detail, and its key
@@ -453,8 +457,9 @@ func (d *nodeDetail) followNode(row nodeRow, found bool) {
 	// it was a member offers controls that can no longer do anything. It goes,
 	// and the empty-list hint says why. Rejoining needs nothing here: the
 	// engine poll asks again once the node is queryable.
-	if d.remote() && was == membershipMember && d.node.membership != membershipMember {
+	if d.remote() && (oldKey != d.node.key || was == membershipMember && d.node.membership != membershipMember) {
 		d.engines = nil
+		clear(d.engineUpdates)
 		d.enginesStale = false
 		d.refreshEngines()
 		d.sizeEngineTable()
@@ -620,12 +625,20 @@ func (d *nodeDetail) update(msg tea.Msg) (tea.Cmd, bool) {
 			// behind it. Recorded instead, and rendered as a note beside the
 			// engine list, the way an unreachable node's telemetry already is.
 			d.enginesStale = true
+			d.refreshEngines()
 			return nil, true
 		}
 		d.enginesStale = false
 		d.engines = msg.engines
+		d.dropRemovedEngineUpdates()
 		d.refreshEngines()
 		d.SetSize(d.width, d.height)
+		return nil, true
+
+	case engineUpdateAppliedMsg:
+		return d.finishEngineUpdate(msg), true
+
+	case TickMsg:
 		return nil, true
 
 	case detailModelsMsg:
@@ -758,6 +771,7 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 		for i, existing := range d.engines {
 			if existing.Engine == e.Engine {
 				d.engines[i] = e
+				d.dropRemovedEngineUpdates()
 				d.refreshEngines()
 				return nil
 			}
@@ -766,6 +780,7 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 		d.refreshEngines()
 		// A new engine row changes the split between the two tables.
 		d.sizeEngineTable()
+		return nil
 
 	case "engine:settings-changed":
 		// The saved state, from whoever changed it — this screen, the desktop
@@ -817,6 +832,9 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 			Error   string `json:"error"`
 		}
 		decodeOrLog(msg.Method, msg.Params, &p)
+		if entry := d.engineUpdates[p.Engine]; entry != nil && entry.apply != nil {
+			return d.showEngineUpdateProgress(p.Engine, p.Stage, p.Percent, p.Error)
+		}
 		if d.promptArmed() {
 			return nil
 		}
@@ -865,6 +883,12 @@ func (d *nodeDetail) handleNotification(msg *rpc.Message) tea.Cmd {
 		}
 		decodeOrLog(msg.Method, msg.Params, &p)
 		if p.Node != d.node.key {
+			return nil
+		}
+		if p.Op == "update" {
+			if d.remote() && d.enginesQueryable() {
+				return d.showEngineUpdateProgress(p.Engine, p.Stage, p.Percent, p.Message)
+			}
 			return nil
 		}
 		// A peer's pull reports on the same frames as this machine's, model
@@ -1291,6 +1315,8 @@ func (d *nodeDetail) handleEngineKey(msg tea.KeyMsg) tea.Cmd {
 	switch {
 	case key.Matches(msg, detailInstallKey):
 		return d.lifecycle(engine, "install")
+	case key.Matches(msg, detailUpdateKey):
+		return d.applyEngineUpdate(engine)
 	case key.Matches(msg, detailStartKey):
 		return d.lifecycle(engine, "start")
 	case key.Matches(msg, detailStopKey):
@@ -1940,7 +1966,11 @@ func (d *nodeDetail) refreshEngines() {
 		} else if e.AwaitingModel {
 			running = "no model"
 		}
-		row := table.Row{e.label(), yesNo(e.Installed), running, yesNo(e.Healthy), port}
+		installed := yesNo(e.Installed)
+		if d.engineUpdateOffer(e.Engine) != nil {
+			installed = "update"
+		}
+		row := table.Row{e.label(), installed, running, yesNo(e.Healthy), port}
 		if d.proxy != nil {
 			row = append(row, d.proxyPortCell(e.Engine))
 		}
@@ -2128,6 +2158,17 @@ func (d *nodeDetail) View() string {
 	case d.enginesStale:
 		enginesBody += "\n" + footerStyle.Render(fmt.Sprintf(
 			"  %s is not answering - this list may be out of date.", d.node.name))
+	}
+	if engine := d.selectedEngine(); engine != nil {
+		if offer := d.engineUpdateOffer(engine.Engine); offer != nil {
+			note := fmt.Sprintf("%s %s is available (%s installed).", engine.label(), offer.LatestVersion, offer.CurrentVersion)
+			if offer.InstallType == "external" {
+				note += fmt.Sprintf(" To update it on %s, visit %s", d.node.name, offer.DownloadURL)
+			} else if d.pane == detailEngines {
+				note += " Press U to update."
+			}
+			enginesBody += "\n" + footerStyle.Render(indentWrap(note, d.width))
+		}
 	}
 	modelsEmpty := ""
 	if len(d.modelRows) == 0 {
@@ -2421,6 +2462,11 @@ func (d *nodeDetail) Help() []key.Binding {
 	}
 	bindings := []key.Binding{detailBackKey, detailPaneKey}
 	if d.pane == detailEngines {
+		if engine := d.selectedEngine(); engine != nil {
+			if offer := d.engineUpdateOffer(engine.Engine); offer != nil && offer.InstallType == "managed" {
+				bindings = append(bindings, detailUpdateKey)
+			}
+		}
 		bindings = append(bindings, detailInstallKey, detailStartKey, detailStopKey)
 		// The settings keys are offered on a peer too: the engine manager
 		// relays them, and whether a particular engine will accept the write

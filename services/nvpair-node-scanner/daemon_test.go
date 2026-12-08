@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"nvpair-shared/clocktest"
 	"nvpair-shared/clustertrust"
 	"nvpair-shared/clustertrusttest"
 	"nvpair-shared/nodeid"
@@ -769,7 +770,9 @@ func TestDiscovery_SnapshotAgeIncludesNotificationWait(t *testing.T) {
 		}
 	}
 	assert.Equal(t, peerUUID, snapshot.HostUUID)
-	assert.GreaterOrEqual(t, snapshot.Info.MSSince, int64(fakePeerSampleAgeMillis+100))
+	// The wait is measured with time.Now, which can read the 100 ms delay up
+	// to one clock tick short on Windows.
+	assert.GreaterOrEqual(t, snapshot.Info.MSSince, int64(fakePeerSampleAgeMillis+100)-clocktest.Tick().Milliseconds())
 }
 
 func TestDiscovery_FetchesModelsAfterAuthentication(t *testing.T) {

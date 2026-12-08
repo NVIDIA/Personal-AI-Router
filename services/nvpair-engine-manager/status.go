@@ -225,7 +225,15 @@ func statusLocked(engine string, st *engineState, enabled bool) EngineStatus {
 		AwaitingModel: st.installed && awaitingModel && !st.running && !st.starting && !st.modelSwitching,
 		Healthy:       st.healthy,
 		Port:          st.port,
+		Update:        updateOffer(st),
 	}
+}
+
+func updateOffer(st *engineState) *EngineUpdateInfo {
+	if !st.installed {
+		return nil
+	}
+	return st.update
 }
 
 // refreshPassiveStatus stages filesystem and network observations without an

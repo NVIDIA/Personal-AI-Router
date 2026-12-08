@@ -173,6 +173,11 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	if e.shuttingDown.Load() || e.stopWaiting(st) {
 		return context.Canceled
 	}
+	if st.retryUpdateRecovery {
+		if err := recoverStagedEngineInstall(st); err != nil {
+			return err
+		}
+	}
 
 	st.mu.Lock()
 	running := st.running
@@ -569,6 +574,9 @@ func (e *Executor) Stop(engine string) error {
 	// Explicit commands must finish the client's transitional state even when
 	// the engine was already stopped and doStop had no change to announce.
 	if stopErr == nil {
+		if st.retryUpdateRecovery {
+			stopErr = recoverStagedEngineInstall(st)
+		}
 		e.emitState(engine)
 	}
 	return errors.Join(stopErr, setErr)

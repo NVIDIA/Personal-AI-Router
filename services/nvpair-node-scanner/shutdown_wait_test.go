@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"nvpair-shared/clocktest"
 	"nvpair-shared/clustertrust"
 )
 
@@ -61,8 +62,10 @@ func TestWaitForShutdown_WarnsNamingTheComponentWhenTheWaitExpires(t *testing.T)
 	// some anonymous join lost, not which retraction was lost.
 	logs := captureLogs(t)
 	start := time.Now()
-	waitForShutdown(make(chan struct{}), 10*time.Millisecond, "_nvpair-node mDNS responder")
-	assert.GreaterOrEqual(t, time.Since(start), 10*time.Millisecond,
+	waitForShutdown(make(chan struct{}), 50*time.Millisecond, "_nvpair-node mDNS responder")
+	// time.Since can read the wait up to one clock tick short on Windows; the
+	// timeout is long enough that the bound still catches an early return.
+	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond-clocktest.Tick(),
 		"the wait must honor the timeout it was given, not return early")
 
 	gotLogs := logs.String()

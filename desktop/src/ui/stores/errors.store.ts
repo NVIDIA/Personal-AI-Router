@@ -8,7 +8,7 @@ const MAX_ERRORS = 100
 
 interface ErrorsStore {
     errors: ServiceError[]
-    clearError: (id: string) => void
+    clearError: (id: string, nodeId?: string) => void
     addLocalError: (message: string) => void
     initialize: () => Promise<void>
     refresh: () => void
@@ -20,8 +20,8 @@ let unsubs: Array<() => void> = []
 export const useErrorsStore = create<ErrorsStore>(set => ({
     errors: [],
 
-    clearError: (id: string) => {
-        set(state => ({ errors: state.errors.filter(e => e.id !== id) }))
+    clearError: (id: string, nodeId?: string) => {
+        set(state => ({ errors: state.errors.filter(e => e.id !== id || e.nodeId !== nodeId) }))
         window.pairApi?.errors.clear(id)
     },
 

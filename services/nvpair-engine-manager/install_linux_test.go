@@ -6,9 +6,6 @@
 package main
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -73,24 +70,6 @@ func TestLlamaCPPInstall_PreservesShellArtifactArguments(t *testing.T) {
 		assert.Equal(t, want, string(data), "%s contents", name)
 	}
 	assertNoArtifactTemps(t, manifest.Engine)
-}
-
-func testTarGZIP(t *testing.T, name, contents string) []byte {
-	t.Helper()
-	var buffer bytes.Buffer
-	compressor := gzip.NewWriter(&buffer)
-	archive := tar.NewWriter(compressor)
-	data := []byte(contents)
-	require.NoError(t, archive.WriteHeader(&tar.Header{
-		Name: name,
-		Mode: 0o755,
-		Size: int64(len(data)),
-	}), "write tar header for %s", name)
-	_, err := archive.Write(data)
-	require.NoError(t, err, "write tar contents for %s", name)
-	require.NoError(t, archive.Close(), "close tar archive for %s", name)
-	require.NoError(t, compressor.Close(), "close gzip stream for %s", name)
-	return buffer.Bytes()
 }
 
 // The vLLM wheel is a CUDA 13 build, so an older driver installs cleanly and

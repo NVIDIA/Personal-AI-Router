@@ -740,6 +740,30 @@ func TestManualNodes_RecordReplacementDiscardsTelemetryBeforeDiscovery(t *testin
 	test("unchanged authorization retains the previous measurement", 1, []uint32{oldUtilization})
 }
 
+func TestRelayToEngine_PreservesPeerTerminalUpdateFailure(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	t.Cleanup(func() { assert.NoError(t, server.Close()) })
+	require.NoError(t, client.SetReadDeadline(time.Now().Add(5*time.Second)))
+	b := &Broker{codec: NewCodec(server)}
+	worker, manager := newTestRPCWorkerPipe(t)
+	b.setEngineMgr(worker)
+
+	id := json.RawMessage("1")
+	b.relayToEngine(&Message{ID: &id, Method: "engine:remote-update", Params: json.RawMessage(`{"node":"peer","engine":"ollama"}`)})
+	request, err := manager.Read()
+	require.NoError(t, err)
+	require.Equal(t, "engine:remote-update", request.Method)
+	require.NoError(t, manager.RespondError(request.ID, -32001, "update rejected"))
+
+	reply, err := NewCodec(client).Read()
+	require.NoError(t, err)
+	require.NotNil(t, reply.Error)
+	assert.Equal(t, &id, reply.ID)
+	assert.Equal(t, -32001, reply.Error.Code)
+	assert.Equal(t, "update rejected", reply.Error.Message)
+}
+
 // Engine requests are otherwise each relayed from a goroutine of their own,
 // which can reach the engine manager in any order. A cancel that overtakes the
 // pull it names finds nothing to stop, and the download then runs to

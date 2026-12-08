@@ -46,10 +46,8 @@ func TestStreamOp_EmitsProgressThenResult(t *testing.T) {
 	require.Equal(t, "application/x-ndjson", rec.Header().Get("Content-Type"), "expected ndjson content-type")
 }
 
-// TestStreamOpEmitsErrorFrame verifies a failing op yields a terminal error
-// frame rather than a result.
 func TestStreamOp_EmitsErrorFrame(t *testing.T) {
-	exec := &Executor{progress: newProgressHub()}
+	exec := NewExecutor(NewRegistry(), NewReporter(nil), nil, t.TempDir())
 	s := &controlServer{exec: exec}
 
 	rec := httptest.NewRecorder()
@@ -59,10 +57,14 @@ func TestStreamOp_EmitsErrorFrame(t *testing.T) {
 		return streamFrame{}, context.DeadlineExceeded
 	})
 
-	frames := decodeFrames(t, rec.Body.String())
-	require.Len(t, frames, 1, "expected one error frame")
-	require.Equal(t, "error", frames[0].Type, "expected one error frame (%v)", frames)
-	require.NotEqual(t, "", frames[0].Message, "expected one error frame (%v)", frames)
+	assert.Equal(t, []streamFrame{{
+		Type: "error", OpID: "op2", Engine: "ollama", Op: "install",
+		Message: context.DeadlineExceeded.Error(), Reported: true,
+	}}, decodeFrames(t, rec.Body.String()))
+	assert.Equal(t, []serviceError{{
+		ID: "engine-manager:install-failed:ollama", Message: context.DeadlineExceeded.Error(),
+		Severity: "error", Action: "retry", EngineType: "ollama", Operation: "install",
+	}}, exec.Errors())
 }
 
 // A subscription is per engine, so a pull stream also sees the engine's

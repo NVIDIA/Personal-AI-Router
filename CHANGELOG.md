@@ -11,6 +11,39 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.15 — llama.cpp updates on arm64 CUDA nodes (#254)
+
+- Windows on Arm and Linux arm64 nodes, such as DGX Spark, are offered managed llama.cpp updates again after llama.cpp moved its arm64 builds to a newer CUDA 13 release.
+- PAIR updates the llama.cpp server and its CUDA runtime together, using a newer CUDA release only within the same major version.
+
+## 1.1.14 — Engine update checks run on each machine's engine manager (#251)
+
+- Each machine now checks its own engines for updates shortly after startup and about every six hours, and the desktop app and terminal show what it finds, instead of each polling on its own.
+
+## 1.1.13 — Hide the macOS Dock icon while PAIR runs in the background (#193)
+
+- Add an opt-in setting to hide the Dock icon while the main window is hidden or closed and restore it when reopened.
+
+## 1.1.12 — Manage engine updates from the terminal (#239)
+
+- The terminal shows installed and available engine versions for the selected node.
+- Press Shift+U to apply a managed engine update, or view the vendor’s update instructions for an external installation.
+
+## 1.1.11 — Update an inference engine on a paired node (#238)
+
+- Engine settings now shows updates available on a selected paired node.
+- Apply a managed update on that node and follow its progress, or view the vendor’s instructions for an external installation.
+
+## 1.1.10 — Show and apply updates for llama.cpp, LM Studio, and vLLM (#237)
+
+- Engine settings shows applicable updates for llama.cpp, LM Studio, and vLLM.
+- Apply eligible managed updates in PAIR or open the vendor’s instructions for an external installation.
+
+## 1.1.9 — Check for Ollama updates on the local node (#236)
+
+- The desktop shows installed and available Ollama versions and notifies you once per release in each app session.
+- Update a PAIR-managed Ollama installation from Engine settings or open the vendor’s update instructions for an external installation.
+
 ## 1.1.8 — PAIR no longer claims the computer's hostname on the local network (#235)
 
 - The node scanner advertises a synthetic host record name derived from the node's identity instead of the computer's hostname, so running PAIR no longer makes macOS rename the computer's Local hostname (the `<name>-2` suffix).

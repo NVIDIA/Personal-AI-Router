@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,8 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -61,6 +64,23 @@ func (e *Executor) Install(ctx context.Context, engine string) error {
 		e.reportInstallFailed(engine, err)
 		return err
 	}
+	if st.bundledInstall != nil {
+		if err := os.MkdirAll(filepath.Dir(st.installDir), 0o755); err != nil {
+			return err
+		}
+		guard, err := lockEngineInstall(st.installDir)
+		if err != nil {
+			e.reportInstallFailed(engine, err)
+			return err
+		}
+		defer guard.Close()
+		// Another manager may have completed installation since detection.
+		if found, _ := e.Detect(engine); found {
+			e.reporter.clear(installFailedID(engine))
+			e.emitInstallProgress(engine, "already-installed", 100)
+			return nil
+		}
+	}
 	if err := os.MkdirAll(st.installDir, 0o755); err != nil {
 		return fmt.Errorf("create install dir: %w", err)
 	}
@@ -85,44 +105,9 @@ func (e *Executor) Install(ctx context.Context, engine string) error {
 			e.reportInstallFailed(engine, werr)
 			return werr
 		}
-	} else {
-		if inst.Fetch != nil {
-			e.emitInstallProgress(engine, "downloading", 0)
-			dp, err := e.download(ctx, engine, inst.Fetch)
-			if err != nil {
-				e.reportInstallFailed(engine, err)
-				return err
-			}
-			defer os.Remove(dp)
-			vars["download"] = dp
-			e.emitInstallProgress(engine, "verified", 0)
-		}
-		if len(inst.Artifacts) > 0 {
-			paths, artifactVars, err := e.downloadInstallArtifacts(ctx, engine, inst.Artifacts)
-			defer removeDownloadedFiles(paths)
-			if err != nil {
-				e.reportInstallFailed(engine, err)
-				return err
-			}
-			maps.Copy(vars, artifactVars)
-			e.emitInstallProgress(engine, "verified", 50)
-		}
-		if len(inst.Run) > 0 {
-			e.emitInstallProgress(engine, "installing", 0)
-			args, err := resolveArgs(inst.Run, vars)
-			if err != nil {
-				e.reportInstallFailed(engine, err)
-				return err
-			}
-			for i := range args {
-				args[i] = expandPath(args[i])
-			}
-			if err := e.runCommandWithEnv(ctx, args, installCommandEnv(vars, inst.Artifacts)); err != nil {
-				werr := fmt.Errorf("install command failed: %w", err)
-				e.reportInstallFailed(engine, werr)
-				return werr
-			}
-		}
+	} else if err := e.installArchives(ctx, engine, inst, vars); err != nil {
+		e.reportInstallFailed(engine, err)
+		return err
 	}
 
 	if !e.waitDetect(engine, true, e.detectTimeout) {
@@ -137,7 +122,49 @@ func (e *Executor) Install(ctx context.Context, engine string) error {
 	}
 	e.reporter.clear(installFailedID(engine))
 	e.emitInstallProgress(engine, "done", 100)
+	retireUpdateOffer(st)
 	e.emitState(engine)
+	return nil
+}
+
+func (e *Executor) installArchives(ctx context.Context, engine string, inst *Install, vars map[string]string) error {
+	if inst.Fetch != nil {
+		e.emitInstallProgress(engine, "downloading", 0)
+		dp, err := e.download(ctx, engine, inst.Fetch)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(dp)
+		vars["download"] = dp
+		e.emitInstallProgress(engine, "verified", 0)
+	}
+	if len(inst.Artifacts) > 0 {
+		paths, artifactVars, err := e.downloadInstallArtifacts(ctx, engine, inst.Artifacts)
+		defer removeDownloadedFiles(paths)
+		if err != nil {
+			return err
+		}
+		maps.Copy(vars, artifactVars)
+		e.emitInstallProgress(engine, "verified", 50)
+	}
+	if len(inst.Run) == 0 {
+		return nil
+	}
+	e.emitInstallProgress(engine, "installing", 0)
+	return e.runInstallCommand(ctx, inst, vars)
+}
+
+func (e *Executor) runInstallCommand(ctx context.Context, inst *Install, vars map[string]string, installLock ...*os.File) error {
+	args, err := resolveArgs(inst.Run, vars)
+	if err != nil {
+		return err
+	}
+	for i := range args {
+		args[i] = expandPath(args[i])
+	}
+	if err := runManifestCommand(ctx, args, installCommandEnv(vars, inst.Artifacts), installLock...); err != nil {
+		return fmt.Errorf("install command failed: %w", err)
+	}
 	return nil
 }
 
@@ -150,6 +177,22 @@ func (e *Executor) Uninstall(ctx context.Context, engine string) error {
 	}
 	st.lockOperation()
 	defer st.unlockOperation()
+	if st.bundledInstall != nil {
+		guard, err := lockEngineInstall(st.installDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if guard != nil {
+			defer guard.Close()
+		}
+	}
+	if st.bundledInstall != nil && (engine == "ollama" || engine == "llamacpp" || engine == "vllm") {
+		// An interrupted update can leave both the promoted installation and
+		// its backup. Explicit removal must retire that recovery path too.
+		if err := discardEngineUpdateBackup(st.installDir, engine); err != nil {
+			return err
+		}
+	}
 	if ok, _ := e.Detect(engine); !ok {
 		// Already gone — by its own uninstaller, or by hand. Drop our ownership
 		// claim with it: left behind, it would authorise removing a copy the
@@ -158,6 +201,7 @@ func (e *Executor) Uninstall(ctx context.Context, engine string) error {
 		st.mu.Lock()
 		st.awaitingModel = false
 		st.mu.Unlock()
+		retireUpdateOffer(st)
 		e.emitState(engine)
 		return e.setDesiredEnabled(engine, false)
 	}
@@ -265,6 +309,7 @@ func (e *Executor) Uninstall(ctx context.Context, engine string) error {
 	st.mu.Unlock()
 	clearInstallMarker(st.installDir)
 	e.reporter.clear(uninstallFailedID(engine))
+	retireUpdateOffer(st)
 	e.emitState(engine)
 	return e.setDesiredEnabled(engine, false)
 }
@@ -432,18 +477,14 @@ func (e *Executor) runCommand(ctx context.Context, argv []string) error {
 	return runManifestCommand(ctx, argv, nil)
 }
 
-func (e *Executor) runCommandWithEnv(ctx context.Context, argv []string, environment map[string]string) error {
-	return runManifestCommand(ctx, argv, environment)
-}
-
 // runManifestCommand is independent of any Executor so the standalone
 // --uninstall-managed pass can run a manifest's uninstall command without
 // building the service's full runtime.
-func runManifestCommand(ctx context.Context, argv []string, environment map[string]string) error {
+func runManifestCommand(ctx context.Context, argv []string, environment map[string]string, installLock ...*os.File) error {
 	if len(argv) == 0 {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, manifestCommandPath(argv[0]), argv[1:]...)
 	if len(environment) > 0 {
 		cmd.Env = os.Environ()
 		for key, value := range environment {
@@ -451,11 +492,37 @@ func runManifestCommand(ctx context.Context, argv []string, environment map[stri
 		}
 	}
 	configureSysProcAttr(cmd) // hide the console window on Windows
+	if len(installLock) != 0 && runtime.GOOS != "windows" {
+		// Hold the update lock in the installer too. A replacement manager
+		// must wait for an orphaned installer before restoring the old venv.
+		cmd.ExtraFiles = installLock
+	}
+	cmd.Cancel = func() error { return signalPID(cmd.Process.Pid, true) }
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// manifestCommandPath resolves a manifest command to the program the manifest
+// means. On Windows, "tar" is the bsdtar Windows ships in System32: the
+// manifests hand it a .zip and drive-letter paths, which a GNU tar earlier on
+// PATH (Git for Windows' usr\bin, MSYS2) cannot open. Every other name, and
+// tar on a Windows without its own, resolves through PATH as before.
+func manifestCommandPath(name string) string {
+	if runtime.GOOS != "windows" || name != "tar" {
+		return name
+	}
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		return name
+	}
+	system := filepath.Join(root, "System32", "tar.exe")
+	if _, err := os.Stat(system); err != nil {
+		return name
+	}
+	return system
 }
 
 func (e *Executor) reportInstallFailed(engine string, err error) {

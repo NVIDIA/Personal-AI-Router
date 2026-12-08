@@ -428,6 +428,10 @@ func (g *remotePullGate) forgetGenerations(key remotePullKey) {
 	}
 }
 
+// The peer recorded a terminal install/update failure in its registry. The peer owns
+// the corresponding error. A transport or response timeout belongs to the caller.
+const peerEngineOperationFailed = -32001
+
 // runRemote dispatches an engine:remote-* request. It runs on its own goroutine
 // (like the other long ops) so the read loop stays responsive during a
 // multi-minute remote install/pull. order is the place the read loop gave the
@@ -439,6 +443,9 @@ func (m *Manager) runRemote(ctx context.Context, msg *Message, order remoteOrder
 	}
 	if p.Node == "" {
 		m.codec.RespondError(msg.ID, -32602, "node is required")
+		return
+	}
+	if (msg.Method == "engine:remote-check-updates" || msg.Method == "engine:remote-update") && !m.validUpdateEngine(msg, p.Engine) {
 		return
 	}
 	peer, ok := m.peers.lookup(p.Node)
@@ -457,16 +464,35 @@ func (m *Manager) runRemote(ctx context.Context, msg *Message, order remoteOrder
 		res, err := client.getEngines(ctx)
 		m.respondOrErr(msg, res, err)
 
-	case "engine:remote-install":
+	case "engine:remote-check-updates":
+		ctx, cancel := context.WithTimeout(ctx, remoteResponseHeaderTimeout)
+		defer cancel()
+		data, err := client.postJSON(ctx, controlCheckUpdatesPath, p.Engine, engineUpdateRequest{Engine: p.Engine})
+		var result engineUpdateResult
+		if err == nil {
+			err = json.Unmarshal(data, &result)
+		}
+		m.respondOrErr(msg, result, err)
+
+	case "engine:remote-install", "engine:remote-update":
 		if p.Engine == "" {
 			m.codec.RespondError(msg.ID, -32602, "engine is required")
 			return
 		}
 		opID := newOpID()
-		body := installRequest{OpID: opID, Engine: p.Engine, Start: p.Start}
-		terminal, err := client.stream(ctx, controlInstallPath, body, m.remoteProgressFn(opID, peer.nodeID), nil)
+		path := controlInstallPath
+		var body any = installRequest{OpID: opID, Engine: p.Engine, Start: p.Start}
+		if msg.Method == "engine:remote-update" {
+			path = controlUpdatePath
+			body = engineUpdateRequest{OpID: opID, Engine: p.Engine}
+		}
+		terminal, err := client.stream(ctx, path, body, m.remoteProgressFn(opID, peer.nodeID), nil)
 		if err != nil {
-			m.codec.RespondError(msg.ID, -32000, err.Error())
+			code := -32000
+			if terminal.Type == "error" && terminal.Reported {
+				code = peerEngineOperationFailed
+			}
+			m.codec.RespondError(msg.ID, code, err.Error())
 			return
 		}
 		m.codec.Respond(msg.ID, map[string]any{"opId": opID, "status": terminal.Status})

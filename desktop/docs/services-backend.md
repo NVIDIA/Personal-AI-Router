@@ -170,9 +170,13 @@ one centralized pending-action layer so controls respond immediately while
 waiting for authoritative state. Pending state clears on matching engine state,
 progress, or error pushes.
 
-Local engine operations include install, start, stop, uninstall, update, port
-changes, and model actions. Remote cluster operations use the engine manager's
-remote control surface where supported.
+Local engine operations include install, start, stop, uninstall, port changes,
+and model actions. Each engine manager checks its own engines for updates and reports
+the result as `update` in the `EngineStatus` the desktop already receives, for the
+local node and for each paired peer. The desktop does not schedule checks. The bridge
+projects `update` into `updateAvailable` for the renderer. Selecting **Update**
+sends `engine:update` locally or `engine:remote-update` to the peer. The
+selected node determines ownership and runs its own updater.
 
 ### Cancelling a download
 
