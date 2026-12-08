@@ -60,6 +60,8 @@ type availableNode struct {
 	Models               []string                     `json:"models,omitempty"`
 	ModelsByEngine       map[string][]string          `json:"modelsByEngine,omitempty"`
 	LoadedByEngine       map[string][]string          `json:"loadedByEngine,omitempty"`
+	DownloadedByEngine   map[string][]string          `json:"downloadedByEngine,omitempty"`
+	Clustered            bool                         `json:"clustered"`
 	Info                 *noderec.NodeInfo            `json:"info,omitempty"`
 }
 

@@ -83,13 +83,25 @@ func (c *interNodeCluster) startPeerServer(t *testing.T, server *httptest.Server
 		HostUUID: c.peerUUID, ClusterUUID: &c.peerUUID,
 		Peer: &noderec.PeerMetadata{Name: name, Addresses: []string{advertisedAddress}, Services: ports},
 	}
+	c.servePeerInfo(t, server, info, api)
+	return port
+}
+
+func (c *interNodeCluster) servePeerInfo(t *testing.T, server *httptest.Server, info noderec.NodeInfo, api http.Handler) {
+	t.Helper()
+	routes := http.NewServeMux()
+	routes.HandleFunc("GET /v1/node-info", func(w http.ResponseWriter, _ *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(info))
+	})
+	routes.Handle("/", api)
+	c.startPinnedService(t, server, routes)
+}
+
+func (c *interNodeCluster) startPinnedService(t *testing.T, server *httptest.Server, api http.Handler) {
+	t.Helper()
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := c.peer.VerifyClientPin(r); !ok {
 			http.Error(w, "forbidden: not a pinned cluster peer", http.StatusForbidden)
-			return
-		}
-		if r.URL.Path == "/v1/node-info" {
-			assert.NoError(t, json.NewEncoder(w).Encode(info))
 			return
 		}
 		api.ServeHTTP(w, r)
@@ -97,7 +109,6 @@ func (c *interNodeCluster) startPeerServer(t *testing.T, server *httptest.Server
 	server.TLS = c.peer.ServerTLSConfig()
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	return port
 }
 
 func modelsMatch(models []string) bool {
