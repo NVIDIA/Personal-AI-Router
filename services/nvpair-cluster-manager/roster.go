@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"strconv"
 	"time"
 )
@@ -235,7 +236,9 @@ func (m *Manager) applyMembers(entries []RosterEntry, cid, senderUUID string) bo
 				if err := m.trust.AddEndorsements(e.NodeUUID, e.Endorsements); err != nil {
 					log.Printf("roster: persist endorsements for %s: %v", e.NodeUUID, err)
 				}
-				m.refreshMemberAddr(e)
+				if e.AdmissionEpoch == pin.AdmissionEpoch && e.CertFingerprint == pin.CertFingerprint {
+					m.rememberRosterEndpoint(e)
+				}
 				if e.NodeUUID == senderUUID && m.refreshMemberIdentity(e) {
 					changed = true
 				}
@@ -350,23 +353,24 @@ func (m *Manager) pinEntry(e *RosterEntry, der []byte) error {
 	return nil
 }
 
-// refreshMemberAddr updates a known member's reachable address from a roster
-// entry without disturbing its other fields.
-//
-// A host this node has seen the member connect from outranks the entry's claim,
-// which may be the member's own guess about which of its addresses works from
-// here — or another peer's relayed copy of that guess. The port is taken from the
-// entry either way: a listening port is a fact the member knows and an observer
-// cannot infer, since the source port of an inbound connection is ephemeral.
-func (m *Manager) refreshMemberAddr(e *RosterEntry) {
-	if e.Addr == "" {
+// An address reported by another member may only work from its network.
+// Keep one candidate per member for the next pinned reconcile.
+func (m *Manager) rememberRosterEndpoint(e *RosterEntry) {
+	addr, err := netip.ParseAddrPort(e.Addr)
+	if err != nil || addr.Port() == 0 {
 		return
 	}
-	host, port := splitAddr(e.Addr, m.port)
-	if observed := m.observedPeerHost(e.NodeUUID); observed != "" {
-		host = observed
+	ip := addr.Addr().Unmap()
+	if !(ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+		return
 	}
-	m.setMemberAddr(e.NodeUUID, host, port)
+	m.memMu.Lock()
+	defer m.memMu.Unlock()
+	n := m.members[e.NodeUUID]
+	if n != nil && n.State == stateMember && n.AdmissionEpoch == e.AdmissionEpoch &&
+		(ip.String() != n.IPAddress || int(addr.Port()) != n.Port) {
+		n.alternateAddr = netip.AddrPortFrom(ip, addr.Port()).String()
+	}
 }
 
 // refreshMemberIdentity updates a still-trusted peer's display id/name — in both

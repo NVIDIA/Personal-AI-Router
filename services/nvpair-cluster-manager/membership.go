@@ -62,6 +62,9 @@ type ClusterNode struct {
 	State          MembershipState `json:"state"`
 	JoinedAt       *int64          `json:"joinedAt"`
 	LastSeen       *int64          `json:"lastSeen"`
+	// alternateAddr is a roster hint for this admission. Only a direct
+	// authenticated reconcile can promote it to the persisted address.
+	alternateAddr string
 }
 
 // Invite is the Broker-facing view of a pairing session (§6). Certificates are
@@ -207,39 +210,8 @@ func (m *Manager) setMemberAddr(uuid, host string, port int) bool {
 	}
 	n.IPAddress = host
 	n.Port = port
+	n.alternateAddr = ""
 	return true
-}
-
-// noteObservedPeerHost records the source host an authenticated peer connected
-// from and applies it as that member's address, returning whether anything
-// changed.
-//
-// An address observed on a connection is the only claim about a peer's
-// reachability this node has verified: the peer reached us from it, over a
-// transport pinned to its certificate. A peer's own advertised address — or worse,
-// a third peer's relayed copy of it — is that peer guessing which of its addresses
-// works from here, which is exactly the guess that goes wrong on a multi-homed
-// host. So the observation is remembered, and refreshMemberAddr will not overwrite
-// it with a claim.
-func (m *Manager) noteObservedPeerHost(uuid, host string) bool {
-	if uuid == "" || host == "" {
-		return false
-	}
-	m.observedMu.Lock()
-	if m.observedPeerHosts == nil {
-		m.observedPeerHosts = make(map[string]string)
-	}
-	m.observedPeerHosts[uuid] = host
-	m.observedMu.Unlock()
-	return m.setMemberAddr(uuid, host, 0)
-}
-
-// observedPeerHost returns the source host this peer was last seen connecting
-// from, or "" if it never has been.
-func (m *Manager) observedPeerHost(uuid string) string {
-	m.observedMu.Lock()
-	defer m.observedMu.Unlock()
-	return m.observedPeerHosts[uuid]
 }
 
 // updateMemberIdentity refreshes a member's display fields (id/name) in place,

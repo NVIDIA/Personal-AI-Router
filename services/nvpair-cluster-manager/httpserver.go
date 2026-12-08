@@ -645,13 +645,10 @@ func (m *Manager) onInviterPaired(inviteID string, sess *pairingSession) error {
 	}
 	// Reconcile address: take the joiner's advertised listening port but prefer
 	// the source IP we actually observed (more reliable than the joiner's own
-	// guess under NAT / multi-homing) for the host. Recording it as an observation
-	// keeps that preference standing: a later roster entry carrying the joiner's
-	// own claim, or another peer's relay of it, must not replace a verified host.
+	// guess under NAT / multi-homing) for the host saved at pairing commit.
 	host, port := splitAddr(pi.Addr, m.port)
 	if sess.peerSrcIP != "" {
 		host = sess.peerSrcIP
-		m.noteObservedPeerHost(pi.NodeUUID, host)
 	}
 	if host != "" {
 		pi.Addr = net.JoinHostPort(host, strconv.Itoa(port))

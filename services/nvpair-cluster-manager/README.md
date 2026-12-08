@@ -343,6 +343,13 @@ stored with the pin); members then exchange **rosters** over the mTLS
 `POST /v1/cluster/roster` endpoint and pin any peer endorsed by a node they
 already trust, iterating to a fixpoint.
 
+After a peer changes IP, its next authenticated roster request refreshes its
+saved source host. Other members can learn the new cluster endpoint through
+roster exchange. For a known peer, each member keeps a relayed address as a
+dial candidate and saves it after a successful roster exchange with that
+peer's current certificate. The broker then asks scanner to verify node-info
+at the new address and refresh services and model inventory.
+
 Pairing also assigns each node a durable, monotonic **admission epoch**. A
 removal is an admission-targeted proof containing the original remover's
 signature/cert plus endorsements from relays. This lets a machine that was

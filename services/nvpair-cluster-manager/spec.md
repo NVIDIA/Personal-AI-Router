@@ -440,6 +440,15 @@ The exact `<config-dir>` is the per-user data dir shared by every component: `%L
 
 ### 7.5 Discovery (peer address resolution)
 
+An inbound roster reconcile can refresh the sender's saved IP after its
+certificate and cluster admission are checked. The source port is ephemeral,
+so the receiving node retains the peer's listening port. When a neighbor
+reports a different endpoint for an existing member, the receiver can try it
+as an additional address on its next reconcile. A valid roster response from
+that endpoint must match the current pin, cluster, and pending candidate
+before the receiver persists the new address and emits `nodes:changed`.
+The broker uses the persisted roster at startup to resume discovery.
+
 The Cluster Manager runs no responder or browser of its own. `nvpair-node-scanner` is the single discovery daemon on the node: the Broker registers this service's `cl` service key and listening port with that daemon, the daemon carries the key on this node's one consolidated `_nvpair-node._tcp` record, and the Cluster Manager learns peers by subscribing upward — `discovery:subscribe` filtered to the `cl` service — and consuming the `discovery:nodes` snapshots the Broker relays back.
 
 - **Registered port**: the inter-node listener, **`14321`** (one above `nvpair-workload-manager`'s `14320`; the pairing channel and the mTLS endpoints share it, distinguished by path and by whether the TLS handshake presents a client cert). It reaches the record as the `cl` service key.
