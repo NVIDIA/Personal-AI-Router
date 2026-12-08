@@ -78,6 +78,7 @@ type EnrichedNode struct {
 	// engine-manager /v1/models downloadedByEngine field. Carried through to
 	// AvailableNode so a remote node's model manager keeps its rows.
 	DownloadedByEngine map[string][]string `json:"downloadedByEngine,omitempty"`
+	manualPeerHostUUID string
 }
 
 // directoryToEnriched preserves scanner provenance in the client-facing store.
@@ -392,6 +393,15 @@ func (s *discoveryStore) snapshot(scheduling bool) []AvailableNode {
 	s.mu.RLock()
 	out := make([]AvailableNode, 0, len(s.nodes))
 	for _, sn := range s.nodes {
+		if sn.scanner == nil && sn.manual != nil && sn.manual.manualPeerHostUUID != "" && sn.manual.IdentityVerification != noderec.IdentityPinned {
+			// Keep the configuration visible during an outage unless the same
+			// peer has a verified scanner record. Its stale manual observation
+			// supplies neither scanner state nor a direct scheduling target.
+			peer := s.nodes[sn.manual.manualPeerHostUUID].scanner
+			if scheduling || (peer != nil && peer.IdentityVerification == noderec.IdentityPinned && peer.Trusted) {
+				continue
+			}
+		}
 		// Explicit manual configurations independently authorize engine routing.
 		if scheduling && sn.manual == nil {
 			verification := sn.scanner.IdentityVerification
@@ -509,6 +519,7 @@ type scannerProcess struct {
 	onLocalNode        func(noderec.DirectoryNode)
 	onNodeInfo         func(noderec.NodeInfoEvent)
 	localInfo          chan localInfoObservation
+	manualPeerHints    chan []noderec.ManualPeerHint
 	// activity queues peer liveness reports for the scanner. It exists so the
 	// proxy-reader goroutine that receives them never waits on the scanner's
 	// pipe: reports arrive while inference is streaming, and a wedged scanner
@@ -594,6 +605,7 @@ func startScanner(
 		onLocalNode:        onLocalNode,
 		onNodeInfo:         onNodeInfo,
 		localInfo:          make(chan localInfoObservation, 1),
+		manualPeerHints:    make(chan []noderec.ManualPeerHint, 1),
 		activity:           make(chan nodeActivityReport, activityQueueDepth),
 		done:               make(chan struct{}),
 	}
@@ -697,17 +709,41 @@ func (s *scannerProcess) reportLocalInfo(observation localInfoObservation) {
 	}
 }
 
-// drainNodeActivity forwards queued liveness reports and owned inventory to the
-// daemon until the scanner exits.
-//
-// They go as notifications, not requests. The daemon has nothing to say back —
-// it records the report and returns — so an id-bearing call would buy a pending
-// entry and a blocked goroutine per report in exchange for an ack nobody reads.
+// queueManualPeerHints replaces any unsent snapshot with the latest one. The
+// broker serializes producers through discoveryMu. Scanner I/O runs outside it.
+func (s *scannerProcess) queueManualPeerHints(hints []noderec.ManualPeerHint) {
+	select {
+	case <-s.manualPeerHints:
+	default:
+	}
+	select {
+	case s.manualPeerHints <- hints:
+	default:
+	}
+}
+
+func (s *scannerProcess) pushManualPeerHints(hints []noderec.ManualPeerHint) {
+	params, err := json.Marshal(noderec.ManualPeerHintsParams{Hints: hints})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pushRegisterTimeout)
+	defer cancel()
+	if _, rpcErr, err := s.peer.Call(ctx, noderec.MethodSetManualPeerHints, params); err != nil {
+		slog.Warn("relay manual peer hints to scanner failed", "err", err)
+	} else if rpcErr != nil {
+		slog.Warn("scanner rejected manual peer hints", "code", rpcErr.Code, "msg", rpcErr.Message)
+	}
+}
+
+// drainNodeActivity forwards queued discovery input until the scanner exits.
 func (s *scannerProcess) drainNodeActivity() {
 	for {
 		select {
 		case <-s.done:
 			return
+		case hints := <-s.manualPeerHints:
+			s.pushManualPeerHints(hints)
 		case observation := <-s.localInfo:
 			capturedAt := time.Now()
 			params := noderec.LocalNodeInfoParams{

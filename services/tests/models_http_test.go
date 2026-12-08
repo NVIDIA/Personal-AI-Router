@@ -9,15 +9,13 @@ package tests
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"nvpair-shared/noderec"
 )
@@ -57,38 +55,45 @@ func TestDiscovery_EnrichesModelsThroughHTTP(t *testing.T) {
 // the same pinned identity. The one announcement remains fixed during refresh tests.
 func (c *interNodeCluster) startModelsPeer(t *testing.T, instance string, models http.Handler) {
 	t.Helper()
-	var port int
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/node-info", func(w http.ResponseWriter, r *http.Request) {
-		info := noderec.NodeInfo{
-			HostUUID: c.peerUUID, ClusterUUID: &c.peerUUID,
-			Peer: &noderec.PeerMetadata{
-				Name: instance, Addresses: []string{"127.0.0.1"},
-				Services: map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceEngineManager: port},
-			},
-		}
-		assert.NoError(t, json.NewEncoder(w).Encode(info))
-	})
-	mux.Handle("/v1/models", models)
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := c.peer.VerifyClientPin(r); !ok {
-			http.Error(w, "forbidden: not a pinned cluster peer", http.StatusForbidden)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	}))
-	server.TLS = c.peer.ServerTLSConfig()
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	u, err := url.Parse(server.URL)
-	require.NoError(t, err, "parse model peer URL")
-	port, err = strconv.Atoi(u.Port())
-	require.NoError(t, err, "model peer port")
+	routes := http.NewServeMux()
+	routes.Handle("/v1/models", models)
+	port := c.servePeer(t, instance, "127.0.0.1", []noderec.ServiceKey{noderec.ServiceNodeInfo, noderec.ServiceEngineManager}, routes)
 
 	txt := []string{"v=1", "uuid=" + c.peerUUID, "cluster-uuid=" + c.peerUUID, "ip=127.0.0.1",
 		fmt.Sprintf("ni=%d", port), fmt.Sprintf("em=%d", port)}
 	registerTestAdvertisement(t, instance, nodeRecordService, testHostSeven, port, txt)
 	t.Logf("advertising %s with pinned node-info and models (port=%d, host=%s)", instance, port, testHostSeven)
+}
+
+// servePeer publishes the supplied service ports only through authenticated
+// node-info. Tests that need multicast register an announcement separately.
+func (c *interNodeCluster) servePeer(t *testing.T, name, advertisedAddress string, services []noderec.ServiceKey, api http.Handler) int {
+	t.Helper()
+	server := httptest.NewUnstartedServer(nil)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	ports := make(map[noderec.ServiceKey]int, len(services))
+	for _, service := range services {
+		ports[service] = port
+	}
+	info := noderec.NodeInfo{
+		HostUUID: c.peerUUID, ClusterUUID: &c.peerUUID,
+		Peer: &noderec.PeerMetadata{Name: name, Addresses: []string{advertisedAddress}, Services: ports},
+	}
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := c.peer.VerifyClientPin(r); !ok {
+			http.Error(w, "forbidden: not a pinned cluster peer", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/v1/node-info" {
+			assert.NoError(t, json.NewEncoder(w).Encode(info))
+			return
+		}
+		api.ServeHTTP(w, r)
+	})
+	server.TLS = c.peer.ServerTLSConfig()
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return port
 }
 
 func modelsMatch(models []string) bool {

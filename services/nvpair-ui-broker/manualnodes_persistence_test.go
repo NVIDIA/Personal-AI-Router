@@ -34,7 +34,9 @@ func TestPersistManualNode_RoundTripsAndRemoves(t *testing.T) {
 
 func TestReplayPersistedManualNodes_ResendsSavedNodesToWorker(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "configs", "manual-nodes.json")
-	require.NoError(t, writePersistedManualNodes(path, []persistedManualNode{{ID: "lab", Address: "node.local", Name: "lab"}}))
+	require.NoError(t, writePersistedManualNodes(path, []persistedManualNode{{
+		ID: "lab", Address: "node.local", Name: "lab", PeerHostUUID: "peer",
+	}}))
 
 	brokerSide, workerSide := net.Pipe()
 	defer brokerSide.Close()
@@ -56,8 +58,9 @@ func TestReplayPersistedManualNodes_ResendsSavedNodesToWorker(t *testing.T) {
 		_ = codec.Respond(msg.ID, map[string]string{"id": "lab"})
 	}()
 
-	b := &Broker{manualNodesConfigPath: path}
-	b.replayPersistedManualNodes(worker)
+	b := newManualTestBroker()
+	b.manualNodesConfigPath = path
+	b.restoreManualNodes(worker)
 
 	select {
 	case entry := <-got:
@@ -66,6 +69,15 @@ func TestReplayPersistedManualNodes_ResendsSavedNodesToWorker(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "persisted manual node was not replayed")
 	}
+
+	sendManualStatus(t, b, "node/updated", manualNodeStatus{
+		ID: "lab", Address: "node.local", OllamaUp: true, OllamaPort: 11434,
+		OllamaModels: []string{"model"},
+	})
+	nodes := b.store.Snapshot()
+	require.Len(t, nodes, 1)
+	assert.Empty(t, nodes[0].Models)
+	assert.Empty(t, b.store.SchedulingSnapshot())
 }
 
 func TestManualNodeRelay_PersistsSuccessfulAdd(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,8 +175,9 @@ type daemon struct {
 }
 
 type peerInfoStatus struct {
-	lastAcceptedAt time.Time
-	down           bool
+	lastAcceptedAt      time.Time
+	advertisedAddresses []string
+	down                bool
 }
 
 // nodeInfoFetchTimeout bounds authenticated node-info requests after origin queuing.
@@ -510,6 +512,10 @@ type discoveryCandidate struct {
 	// peerRecordID binds that association to the exact authenticated proof.
 	peerRecordID string
 	pending      bool
+	// A manual candidate carries the broker's proof and contributes the
+	// address the scanner itself reached once its handshake also succeeds.
+	manualRecordID string
+	connectedIP    string
 }
 
 type peerInfoSample struct {
@@ -517,6 +523,7 @@ type peerInfoSample struct {
 	certificate *x509.Certificate
 	recordID    string
 	receivedAt  time.Time
+	connectedIP string
 }
 
 func newNodeInfoClients(mesh *clustertrust.Mesh) *clustertrust.PeerClientPool {
@@ -582,7 +589,7 @@ func (d *daemon) dispatchCandidates(ctx context.Context, sem chan struct{}, work
 }
 
 func (d *daemon) authenticateCandidate(ctx context.Context, id string, candidate *discoveryCandidate) bool {
-	sample, ok := d.readPeerInfo(ctx, candidate.node)
+	sample, ok := d.readPeerInfo(ctx, candidate.node, candidate.manualRecordID)
 	if !ok {
 		return false
 	}
@@ -594,7 +601,7 @@ func (d *daemon) authenticateCandidate(ctx context.Context, id string, candidate
 		}
 		return false
 	}
-	if !d.currentPin(sample) {
+	if !d.currentPin(sample) || (candidate.manualRecordID != "" && candidate.manualRecordID != sample.recordID) {
 		return false
 	}
 	if sample.info.HostUUID == d.reg.record().HostUUID {
@@ -602,14 +609,16 @@ func (d *daemon) authenticateCandidate(ctx context.Context, id string, candidate
 	}
 	candidate.peerUUID = sample.info.HostUUID
 	candidate.peerRecordID = sample.recordID
+	candidate.connectedIP = sample.connectedIP
 	candidate.pending = false
 	d.publishPeerInfo(id, sample)
 	return true
 }
 
 // readPeerInfo authenticates the exact endpoint and response together. Claimed
-// host identity cannot switch a known host to another pinned principal.
-func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode) (peerInfoSample, bool) {
+// host identity cannot switch a known host to another pinned principal. A
+// configured endpoint also carries the record ID under which it was verified.
+func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode, manualRecordID string) (peerInfoSample, bool) {
 	principal := node.ClusterUUID
 	if known, ok := d.dir.get(node.HostUUID); ok && known.IdentityVerification == noderec.IdentityPinned {
 		principal = known.ClusterUUID
@@ -642,6 +651,9 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode) (
 		requestCtx, cancel := context.WithTimeout(ctx, nodeInfoFetchTimeout)
 		defer cancel()
 		recordID := d.mesh.PeerRecordID(principal)
+		if manualRecordID != "" && manualRecordID != recordID {
+			return peerInfoSample{}, false
+		}
 		client, ok := d.nodeInfoClients.Client(principal)
 		if !ok {
 			return peerInfoSample{}, false
@@ -649,6 +661,16 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode) (
 		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, origin+"/v1/node-info", nil)
 		if err != nil {
 			return peerInfoSample{}, false
+		}
+		var connectedIP string
+		if manualRecordID != "" {
+			trace := &httptrace.ClientTrace{GotConn: func(connection httptrace.GotConnInfo) {
+				host, _, err := net.SplitHostPort(connection.Conn.RemoteAddr().String())
+				if ip := net.ParseIP(host); err == nil && ip != nil {
+					connectedIP = ip.String()
+				}
+			}}
+			req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 		}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -665,7 +687,7 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode) (
 		if info.HostUUID != principal || info.ClusterUUID == nil || *info.ClusterUUID != principal || !validPeerMetadata(info.Peer) {
 			return peerInfoSample{}, false
 		}
-		sample := peerInfoSample{info: info.Aged(time.Since(started)), certificate: resp.TLS.PeerCertificates[0], recordID: recordID, receivedAt: time.Now()}
+		sample := peerInfoSample{info: info.Aged(time.Since(started)), certificate: resp.TLS.PeerCertificates[0], recordID: recordID, receivedAt: time.Now(), connectedIP: connectedIP}
 		if !d.currentPin(sample) {
 			return peerInfoSample{}, false
 		}
@@ -695,6 +717,113 @@ func validPeerMetadata(peer *noderec.PeerMetadata) bool {
 		}
 	}
 	return true
+}
+
+const manualPeerCandidatePrefix = "manual-peer:"
+
+// setManualPeerHints updates only manually configured candidates. Their current
+// proof constrains whom the scanner may contact, and an authenticated read is
+// still required before contributing addresses or publishing service inventory.
+func (d *daemon) setManualPeerHints(hints []noderec.ManualPeerHint) {
+	d.peerMu.Lock()
+	defer d.peerMu.Unlock()
+	d.mesh.Refresh()
+
+	hintsByID := make(map[string]noderec.ManualPeerHint, len(hints))
+	for _, hint := range hints {
+		if hint.HostUUID == "" || hint.HostUUID == d.mesh.NodeUUID() ||
+			hint.DiscoveryRecordID == "" || hint.DiscoveryRecordID != d.mesh.PeerRecordID(hint.HostUUID) ||
+			hint.Address == "" || hint.NodeInfoPort < 1 || hint.NodeInfoPort > 65535 {
+			continue
+		}
+		id := manualPeerCandidatePrefix + hint.HostUUID + "/" + net.JoinHostPort(hint.Address, strconv.Itoa(hint.NodeInfoPort))
+		hintsByID[id] = hint
+	}
+
+	changedPeers := make(map[string]struct{})
+	for id, candidate := range d.candidates {
+		if candidate.manualRecordID == "" || hintsByID[id].DiscoveryRecordID == candidate.manualRecordID {
+			continue
+		}
+		d.removeManualPeerCandidate(id)
+		if candidate.connectedIP != "" {
+			changedPeers[candidate.node.HostUUID] = struct{}{}
+		}
+	}
+	for uuid := range changedPeers {
+		d.withdrawManualPeerAddresses(uuid)
+	}
+
+	if d.candidates == nil {
+		d.candidates = make(map[string]*discoveryCandidate)
+	}
+	for id, hint := range hintsByID {
+		if d.candidates[id] != nil {
+			continue
+		}
+		d.candidates[id] = &discoveryCandidate{
+			manualRecordID: hint.DiscoveryRecordID,
+			pending:        true,
+			node: noderec.DirectoryNode{
+				DiscoveryRecordID: id,
+				HostUUID:          hint.HostUUID,
+				ClusterUUID:       hint.HostUUID,
+				IP:                hint.Address,
+				Services:          map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceNodeInfo: {Port: hint.NodeInfoPort}},
+			},
+		}
+		d.wakeAuthentication()
+	}
+}
+
+// removeManualPeerCandidate invalidates pending reads for one configured
+// endpoint. The caller holds peerMu.
+func (d *daemon) removeManualPeerCandidate(id string) {
+	delete(d.candidates, id)
+	d.authRetries.forget(id)
+	d.enrichHosts.forget(hostKey{recordKey: id, service: noderec.ServiceNodeInfo})
+}
+
+// peerServiceAddresses keeps authenticated manual addresses locally, ahead of
+// the peer's ranked addresses. Scanner never republishes them as its own
+// announcement or modifies the peer's service descriptor. Caller holds peerMu.
+func (d *daemon) peerServiceAddresses(uuid, recordID string, advertised []string) []string {
+	var manual []string
+	for _, candidate := range d.candidates {
+		if candidate.manualRecordID == recordID && candidate.peerUUID == uuid &&
+			candidate.connectedIP != "" && !slices.Contains(advertised, candidate.connectedIP) {
+			manual = append(manual, candidate.connectedIP)
+		}
+	}
+	if len(manual) == 0 {
+		return advertised
+	}
+	slices.Sort(manual)
+	addresses := append(slices.Compact(manual), advertised...)
+	return addresses[:min(len(addresses), noderec.MaxAdvertisedIPs)]
+}
+
+// withdrawManualPeerAddresses removes a retired endpoint contribution while
+// the observed peer continues through ordinary authenticated refresh and expiry.
+func (d *daemon) withdrawManualPeerAddresses(uuid string) {
+	node, ok := d.dir.get(uuid)
+	if !ok || !d.currentPeerRecord(node) {
+		return
+	}
+	d.infoMu.Lock()
+	advertised := d.nodeInfoStatus[uuid].advertisedAddresses
+	d.infoMu.Unlock()
+	if len(advertised) == 0 {
+		return
+	}
+	addresses := d.peerServiceAddresses(uuid, node.DiscoveryRecordID, advertised)
+	if slices.Equal(addresses, node.CandidateIPs()) {
+		return
+	}
+	node.IP, node.IPs = addresses[0], addresses
+	// The previous model snapshot was authenticated for the previous endpoints.
+	(modelInventory{}).applyTo(&node)
+	d.publishPeerDirectory("", node)
 }
 
 func (d *daemon) currentPin(sample peerInfoSample) bool {
@@ -727,7 +856,7 @@ func (d *daemon) currentPeerResult(target noderec.DirectoryNode, sample peerInfo
 	return ok && node.IdentityVerification == noderec.IdentityPinned && node.DiscoveryRecordID == sample.recordID && node.DiscoveryRecordID == target.DiscoveryRecordID && node.ClusterUUID == target.ClusterUUID && node.Services[noderec.ServiceNodeInfo].Port == target.Services[noderec.ServiceNodeInfo].Port && slices.Equal(node.CandidateIPs(), target.CandidateIPs())
 }
 
-func (d *daemon) recordPeerInfoSuccess(uuid string) {
+func (d *daemon) recordPeerInfoSuccess(uuid string, advertisedAddresses []string) {
 	d.infoMu.Lock()
 	defer d.infoMu.Unlock()
 	if d.nodeInfoStatus == nil {
@@ -735,6 +864,7 @@ func (d *daemon) recordPeerInfoSuccess(uuid string) {
 	}
 	status := d.nodeInfoStatus[uuid]
 	status.lastAcceptedAt = time.Now()
+	status.advertisedAddresses = advertisedAddresses
 	d.nodeInfoStatus[uuid] = status
 }
 
@@ -747,14 +877,31 @@ func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
 	for key, port := range info.Peer.Services {
 		services[key] = noderec.ServiceStatus{Port: port}
 	}
+	addresses := d.peerServiceAddresses(info.HostUUID, sample.recordID, info.Peer.Addresses)
 	node := noderec.DirectoryNode{
 		DiscoveryRecordID: sample.recordID, IdentityVerification: noderec.IdentityPinned,
 		HostUUID: info.HostUUID, ClusterUUID: *info.ClusterUUID, Trusted: true,
-		Name: info.Peer.Name, IP: info.Peer.Addresses[0], IPs: info.Peer.Addresses, Services: services,
+		Name: info.Peer.Name, IP: addresses[0], IPs: addresses, Services: services,
 		GPUs: info.GPUs, CPU: info.CPU, Memory: info.Memory,
 	}
-	d.recordPeerInfoSuccess(info.HostUUID)
-	previous, present := d.dir.get(info.HostUUID)
+	d.recordPeerInfoSuccess(info.HostUUID, info.Peer.Addresses)
+	d.publishPeerDirectory(candidateID, node)
+
+	var utilization uint32
+	for _, gpu := range info.GPUs {
+		if gpu.UtilizationPercent > utilization {
+			utilization = gpu.UtilizationPercent
+		}
+	}
+	info = sample.info.Aged(time.Since(sample.receivedAt))
+	d.emitTelemetry(noderec.NodeTelemetry{HostUUID: info.HostUUID, GPUUtilizationPct: utilization, TelemetryValid: info.TelemetryValid, MSSince: info.MSSince})
+	d.emitNodeInfo(node, info)
+}
+
+// publishPeerDirectory publishes a canonical peer and prompts an inventory
+// refresh when the set of eligible model endpoints changes. Caller holds peerMu.
+func (d *daemon) publishPeerDirectory(candidateID string, node noderec.DirectoryNode) {
+	previous, present := d.dir.get(node.HostUUID)
 	refreshModels := node.HasService(noderec.ServiceEngineManager) && (!present || !sameModelSource(previous, node))
 	removed, discovered, changed := d.dir.promote(candidateID, node)
 	if removed.DiscoveryRecordID != "" {
@@ -766,7 +913,7 @@ func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
 		if discovered {
 			method = noderec.NotifyNodeDiscovered
 		}
-		current, _ := d.dir.get(info.HostUUID)
+		current, _ := d.dir.get(node.HostUUID)
 		d.emit(method, current)
 	}
 	if refreshModels {
@@ -775,15 +922,6 @@ func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
 		default:
 		}
 	}
-	var utilization uint32
-	for _, gpu := range info.GPUs {
-		if gpu.UtilizationPercent > utilization {
-			utilization = gpu.UtilizationPercent
-		}
-	}
-	info = sample.info.Aged(time.Since(sample.receivedAt))
-	d.emitTelemetry(noderec.NodeTelemetry{HostUUID: info.HostUUID, GPUUtilizationPct: utilization, TelemetryValid: info.TelemetryValid, MSSince: info.MSSince})
-	d.emitNodeInfo(node, sample.info.Aged(time.Since(sample.receivedAt)))
 }
 
 // onBrowse stores each discovery independently. Network claims never mutate a
@@ -892,7 +1030,13 @@ func (d *daemon) reconcileTrust() {
 		d.dir.remove(node.HostUUID)
 		d.emit(noderec.NotifyNodeRemoved, node)
 	}
-	for _, candidate := range d.candidates {
+	for id, candidate := range d.candidates {
+		if candidate.manualRecordID != "" {
+			if candidate.manualRecordID != d.mesh.PeerRecordID(candidate.node.HostUUID) {
+				d.removeManualPeerCandidate(id)
+			}
+			continue
+		}
 		if candidate.peerUUID == "" || d.candidatePeerCurrent(candidate) {
 			continue
 		}
@@ -1453,7 +1597,7 @@ func (d *daemon) refreshNodeTelemetryCandidates(ctx context.Context, hostUUID st
 	if !ok || node.IdentityVerification != noderec.IdentityPinned || node.Services[noderec.ServiceNodeInfo].Port != niPort || !slices.Equal(node.CandidateIPs(), hosts) {
 		return false
 	}
-	sample, ok := d.readPeerInfo(ctx, node)
+	sample, ok := d.readPeerInfo(ctx, node, "")
 	if !ok {
 		if ctx.Err() == nil {
 			d.noteNodeInfo(hostUUID, net.JoinHostPort(node.IP, strconv.Itoa(niPort)), false)
@@ -1476,11 +1620,6 @@ func (d *daemon) refreshNodeTelemetryCandidates(ctx context.Context, hostUUID st
 func (d *daemon) expireRetainedPeer(target noderec.DirectoryNode) {
 	d.peerMu.Lock()
 	defer d.peerMu.Unlock()
-	for _, candidate := range d.candidates {
-		if candidate.peerUUID == target.HostUUID {
-			return
-		}
-	}
 	peer, present := d.dir.get(target.HostUUID)
 	if !present || peer.IdentityVerification != noderec.IdentityPinned ||
 		peer.DiscoveryRecordID != target.DiscoveryRecordID || peer.ClusterUUID != target.ClusterUUID ||
@@ -1488,12 +1627,31 @@ func (d *daemon) expireRetainedPeer(target noderec.DirectoryNode) {
 		!slices.Equal(peer.CandidateIPs(), target.CandidateIPs()) {
 		return
 	}
+	// The retained IP can go stale while the configured hostname still leads
+	// to this peer. Retry that hostname without making the directory wait for
+	// the retained peer's liveness grace period.
+	for _, candidate := range d.candidates {
+		if candidate.manualRecordID == peer.DiscoveryRecordID && !candidate.pending {
+			candidate.pending = true
+			d.wakeAuthentication()
+		}
+	}
+	for _, candidate := range d.candidates {
+		if candidate.manualRecordID == "" && candidate.peerUUID == target.HostUUID {
+			return
+		}
+	}
 	if d.peerEvidenceFresh(peer.HostUUID) {
 		return
 	}
 	d.forget(peer.HostUUID)
 	d.dir.remove(peer.HostUUID)
 	d.emit(noderec.NotifyNodeRemoved, peer)
+	for _, candidate := range d.candidates {
+		if candidate.manualRecordID == peer.DiscoveryRecordID {
+			candidate.peerUUID, candidate.peerRecordID, candidate.connectedIP = "", "", ""
+		}
+	}
 }
 
 // refreshModelsOnce refreshes local and authenticated peer model inventories.
@@ -1711,6 +1869,20 @@ func (d *daemon) handle(msg *Message) bool {
 
 	case noderec.MethodReloadTrust:
 		d.reloadTrust()
+		if msg.IsRequest() {
+			_ = d.codec.Respond(msg.ID, map[string]bool{"ok": true})
+		}
+		return true
+
+	case noderec.MethodSetManualPeerHints:
+		var p noderec.ManualPeerHintsParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			if msg.IsRequest() {
+				_ = d.codec.RespondError(msg.ID, -32602, err.Error())
+			}
+			return true
+		}
+		d.setManualPeerHints(p.Hints)
 		if msg.IsRequest() {
 			_ = d.codec.Respond(msg.ID, map[string]bool{"ok": true})
 		}

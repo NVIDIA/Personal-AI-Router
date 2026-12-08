@@ -316,6 +316,10 @@ const (
 	// after cluster-manager writes pins; an announcement alone cannot grant trust.
 	MethodReloadTrust = "discovery:reload-trust"
 
+	// MethodSetManualPeerHints sends a complete snapshot of verified manual
+	// endpoints from the broker to the scanner for independent authentication.
+	MethodSetManualPeerHints = "discovery:set-manual-peer-hints"
+
 	// MethodSetClusterIdentity tells nvpair-node-info the cluster principal this
 	// node currently holds, so it can report it on /v1/node-info.
 	//
@@ -397,6 +401,20 @@ type UnregisterParams struct {
 // announced — so the field is always sent.
 type ClusterIdentityParams struct {
 	ClusterUUID string `json:"clusterUuid"`
+}
+
+// ManualPeerHintsParams replaces the scanner's manual endpoint candidates.
+type ManualPeerHintsParams struct {
+	Hints []ManualPeerHint `json:"hints"`
+}
+
+// ManualPeerHint is a connection candidate tied to a current peer record.
+// The scanner still authenticates the endpoint before using its inventory.
+type ManualPeerHint struct {
+	HostUUID          string `json:"hostUuid"`
+	Address           string `json:"address"`
+	NodeInfoPort      int    `json:"nodeInfoPort"`
+	DiscoveryRecordID string `json:"discoveryRecordId"`
 }
 
 // ObservedAddressesParams carries the local addresses remote peers have reached

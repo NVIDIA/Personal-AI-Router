@@ -122,6 +122,7 @@ Bidirectional newline-delimited JSON-RPC 2.0. Stdio by default; `--ipc <path>` s
 | `discovery:reload-identity` | — | `{ok:true}` — re-resolve and re-advertise this node's identity |
 | `discovery:reload-trust` | — | `{ok:true}` — invalidate stale peer proofs and schedule authentication against current pins |
 | `discovery:set-observed-addresses` | `{addresses}` | `{ok:true}` — the local addresses peers have actually reached this node on, so address selection can rank a peer-proven address above an inferred one |
+| `discovery:set-manual-peer-hints` | `{hints:[{hostUuid, discoveryRecordId, address, nodeInfoPort}]}` | `{ok:true}` — replace the broker's set of manual peer endpoints. The scanner verifies each endpoint against its current pin before publishing its service directory. |
 | `shutdown` | — | `null` |
 
 `log/set-level` is also accepted.

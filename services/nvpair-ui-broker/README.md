@@ -655,7 +655,15 @@ Relayed to `nvpair-manual-nodes`. `node/add` (`{ address, name?, tls_port?, mtls
 
 Manually added nodes also surface in the shared `discovery:get-nodes` / `discovery:nodes-changed` snapshot — the broker merges `nvpair-manual-nodes`' `node/discovered|updated|removed` into the same store the scanner feeds. The broker persists successful `node/add` operations to `configs/manual-nodes.json` in the per-user data directory and replays them into a replacement `nvpair-manual-nodes` worker after startup. Successful `node/remove` operations update the same durable list. Error `-32000 "manual-nodes not available"` when no manual-nodes worker is supervised.
 
-**Manual → proxy bridge.** When the broker supervises both `nvpair-manual-nodes` and a proxy, it bridges a manual node whose engine is reachable into that proxy via `node/add-manual` (host/port from the node's per-engine status). This is per-engine: a node whose `ollama_*` status is up is bridged into `ollama-proxy` (host/port from `ollama_port`), and one whose `lmstudio_*` status is up into `lmstudio-proxy` (from `lmstudio_port`) — a node running both is bridged into both. Manual configuration provides an engine route independently of mDNS discovery. The bridge tracks reachability: an engine that goes down (or a node that is removed, or whose prober crashes) is pulled back out with `node/remove-manual`. Manual nodes appear in discovery snapshots independently of proxy supervision; bridge updates apply to supervised proxies.
+**Paired nodes.** The broker supplies authenticated manual endpoints to the scanner via
+`discovery:set-manual-peer-hints`. Each hint includes the peer UUID, current pin record ID,
+configured address, and node-info port. The scanner verifies the peer at that endpoint
+and publishes its service ports and model inventory through normal discovery. Proxies
+and remote engine controls use those ports and the peer's pinned identity.
+
+**Standalone engines.** The manual proxy bridge adds reachable Ollama and LM Studio
+endpoints to their respective proxies using `node/add-manual`. It withdraws targets
+when an engine goes down, its entry is removed, or its worker exits.
 
 Each engine has one ordered bridge sender outside the discovery lock. It keeps the latest desired target per key, coalescing intermediate status updates while the proxy is slow. Withdrawals follow any in-flight add, and a later status update retries a failed add or removal. A replacement proxy receives the current targets after its facades are enabled; a canceled configuration is not replayed. Manual bridge calls therefore do not hold the discovery lock while waiting for a proxy.
 

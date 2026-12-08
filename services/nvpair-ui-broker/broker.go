@@ -668,7 +668,10 @@ func (b *Broker) spawnScanner() (supervisedHandle, error) {
 	if err != nil {
 		return nil, err
 	}
+	b.discoveryMu.Lock()
 	b.setScanner(sp)
+	b.publishManualPeerHints()
+	b.discoveryMu.Unlock()
 	b.replayLocalInfo(sp)
 	// Replay cached registrations to the (re)started daemon so it re-advertises
 	// this node's services without any worker reconnect logic (epoch replay).
@@ -1236,8 +1239,7 @@ func (b *Broker) spawnManualNodes() (supervisedHandle, error) {
 	if err != nil {
 		return nil, err
 	}
-	b.setManualNodes(w)
-	go b.replayPersistedManualNodes(w)
+	b.restoreManualNodes(w)
 	slog.Info("manual-nodes started", "path", b.manualNodesPath, "pid", w.cmd.Process.Pid)
 	return w, nil
 }
@@ -1710,14 +1712,52 @@ func (b *Broker) upsertManualNode(s manualNodeStatus) {
 
 // upsertManualNodeAt retains worker receipt time across discovery processing.
 func (b *Broker) upsertManualNodeAt(s manualNodeStatus, receivedAt time.Time) {
-	en := manualToEnriched(s, receivedAt)
-	key := en.storeKey()
-
 	b.manualMu.Lock()
 	previous, existed := b.manualNodeStatuses[s.ID]
-	b.manualNodeStatuses[s.ID] = manualNodeStatusEntry{key: key, status: s, receivedAt: receivedAt}
+	entry := previous
+	if entry.peerHint.Address != s.Address || entry.peerHint.NodeInfoPort != s.NodeInfoPort {
+		entry.peerHint = noderec.ManualPeerHint{}
+	}
+	if entry.peerHostUUID != "" && s.HostUUID != entry.peerHostUUID {
+		if s.IdentityVerification == noderec.IdentityPinned {
+			entry.peerHint = noderec.ManualPeerHint{}
+		}
+		s = s.withoutVerification()
+	}
+	if s.IdentityVerification == noderec.IdentityPinned && s.HostUUID != "" {
+		entry.peerHostUUID = s.HostUUID
+		if s.DiscoveryRecordID != "" && s.Address != "" && s.NodeInfoPort > 0 && s.NodeInfoPort <= 65535 {
+			entry.peerHint = noderec.ManualPeerHint{
+				HostUUID: s.HostUUID, DiscoveryRecordID: s.DiscoveryRecordID, Address: s.Address, NodeInfoPort: s.NodeInfoPort,
+			}
+		}
+	}
+	if entry.peerHostUUID != "" {
+		// An alias that authenticated as a PAIR peer never becomes a plaintext
+		// inference route when the peer is unavailable, changed, or revoked.
+		s.OllamaUp, s.LMStudioUp = false, false
+		s.OllamaModels, s.LMStudioModels = nil, nil
+		s.Preview = nil
+	}
+	entry.status, entry.receivedAt = s, receivedAt
+	en := entry.enriched()
+	key := en.storeKey()
+	entry.key = key
+	b.manualNodeStatuses[s.ID] = entry
 	b.manualMu.Unlock()
 
+	if s.IdentityVerification == noderec.IdentityPinned && !entry.peerBindingSaved {
+		saved, err := b.persistManualPeerBinding(s)
+		if err != nil {
+			slog.Warn("failed to save manual PAIR peer binding", "id", s.ID, "err", err)
+		}
+		if saved {
+			b.manualMu.Lock()
+			entry.peerBindingSaved = true
+			b.manualNodeStatuses[s.ID] = entry
+			b.manualMu.Unlock()
+		}
+	}
 	// Discard the old measurement before the replacement record becomes visible
 	// to scheduler replay, which checks authorization against the current record.
 	if previous, present := b.store.sourceNode(key, sourceManual); present && previous.DiscoveryRecordID != en.DiscoveryRecordID {
@@ -1739,6 +1779,7 @@ func (b *Broker) upsertManualNodeAt(s manualNodeStatus, receivedAt time.Time) {
 		// release its store/proxy claim if this was its last owner.
 		b.reprojectOrRelease(previous.key)
 	}
+	b.publishManualPeerHints()
 }
 
 // removeManualNode forgets a manual alias, then reprojects or releases the key
@@ -1755,6 +1796,7 @@ func (b *Broker) removeManualNode(id string) {
 		return
 	}
 	b.reprojectOrRelease(entry.key)
+	b.publishManualPeerHints()
 }
 
 // reprojectOrRelease refreshes or drops a key's manual claim after an alias
@@ -1778,7 +1820,7 @@ func (b *Broker) reprojectOrRelease(key string) {
 				return
 			}
 		}
-		b.store.Upsert(manualToEnriched(survivor.status, survivor.receivedAt), sourceManual)
+		b.store.Upsert(survivor.enriched(), sourceManual)
 		b.bridgeManualNode(survivor.status, key)
 		if survivor.status.IdentityVerification == noderec.IdentityPinned {
 			b.ingestTelemetryAt(sourceManual, manualNodeTelemetry(survivor.status, key), survivor.receivedAt)
@@ -1822,12 +1864,20 @@ func (b *Broker) clearManualNodesState() {
 	b.manualMu.Lock()
 	entries := b.manualNodeStatuses
 	b.manualNodeStatuses = make(map[string]manualNodeStatusEntry)
+	for id, entry := range entries {
+		if entry.peerHostUUID != "" && !entry.peerBindingSaved {
+			// A worker restart must not undo a binding that is waiting for a
+			// successful write to the broker's manual node configuration.
+			b.manualNodeStatuses[id] = manualNodeStatusEntry{peerHostUUID: entry.peerHostUUID}
+		}
+	}
 	b.manualMu.Unlock()
+	b.publishManualPeerHints()
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		key := entry.key
 		// Aliases can share a key; drop each unique claim once.
-		if seen[key] {
+		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -2976,6 +3026,7 @@ func (b *Broker) reconcileDiscoveryTrust() {
 	for _, status := range invalid {
 		b.upsertManualNode(status)
 	}
+	b.publishManualPeerHints()
 }
 
 // failWorkloadsForWithdrawnPeer checks the old record against live trust and any
@@ -3852,9 +3903,7 @@ func (b *Broker) relayToManualNodes(msg *Message) {
 			}
 		default:
 			if method == "node/add" && added.Address != "" {
-				var status struct {
-					ID string `json:"id"`
-				}
+				var status manualNodeStatus
 				if json.Unmarshal(result, &status) == nil {
 					added.ID = status.ID
 				}
@@ -3862,6 +3911,7 @@ func (b *Broker) relayToManualNodes(msg *Message) {
 					_ = b.codec.RespondError(id, -32000, fmt.Sprintf("manual-nodes persistence failed: %v", err))
 					return
 				}
+				b.applyManualEntryChange(mn, status)
 			}
 			if method == "node/remove" && removeID != "" {
 				if err := b.removePersistedManualNode(removeID); err != nil {

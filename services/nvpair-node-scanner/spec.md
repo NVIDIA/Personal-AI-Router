@@ -197,6 +197,7 @@ Requests (caller → Scanner):
 | `discovery:get-nodes` | `{service?}` | `{nodes:[DirectoryNode]}` |
 | `discovery:reload-identity` | — | `{ok:true}` |
 | `discovery:reload-trust` | — | `{ok:true}` |
+| `discovery:set-manual-peer-hints` | `{hints: [{hostUuid, address, nodeInfoPort, discoveryRecordId}]}` | `{ok:true}` |
 | `discovery:set-observed-addresses` | `{addresses}` | `{ok:true}` |
 | `discovery:node-activity` | `{hostUuid, msSince}` | `{ok:true}` |
 | `log/set-level` | `{level}` | `{level}`, the accepted log level |
@@ -218,6 +219,14 @@ return JSON-RPC error `-32602` (invalid parameters), without changing state.
 Unknown requests return `-32601` (method not found). Notifications receive no
 error reply. `log/set-level` accepts `debug`, `info`, `warn`, or `error`, and
 rejects an invalid level with `-32602` when sent as a request.
+
+`discovery:set-manual-peer-hints` is a private broker-to-scanner request. Each
+snapshot replaces the previous manual candidates and an empty list clears them.
+The scanner accepts candidates for current pinned peer records and independently
+authenticates their node-info endpoints. A configured hostname can supply the
+IP reached by the authenticated read as a local connection candidate. Removing a
+hint withdraws its address contribution and leaves independently available peers
+in the directory.
 
 `discovery:get-nodes` filters by service when one is supplied. An absent, empty,
 or unparseable filter returns all records. Results use a stable order.
@@ -355,7 +364,9 @@ same port:
 
 Workers collect public hardware previews for unverified records. Desktop and
 TUI receive hardware through broker snapshots and pushes. Discovery and pairing
-use the addresses and service ports supplied by mDNS.
+use the addresses and service ports supplied by mDNS or configured endpoints.
+A manual peer hint supplies the bootstrap node-info address and port. The
+authenticated peer response supplies the service inventory used by workers.
 The split listener keeps public HTTP available while live membership gates the
 peer node inventory handler. Neither plaintext HTTP nor TLS without a
 matching peer pin can supply authenticated remote data to services.

@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## 1. Purpose
 
-`nvpair-manual-nodes` owns the set of user-entered peer node addresses on networks where mDNS discovery is unavailable, filtered, or incomplete. A client hands it a bare host (`node/add`), and it becomes the authority for whether that host is currently reachable and what it serves: it probes each entered address for an Ollama engine, an LM Studio engine, and an `nvpair-node-info` telemetry endpoint every ten seconds, and reports the aggregate as a `ManualNodeStatus` on `node/discovered` / `node/updated` / `node/removed`. Its purpose is to make an address the user asserts routable — the supervising `nvpair-ui-broker` merges its events into the same discovery snapshot `nvpair-node-scanner` feeds, bridges reachable manual nodes into the matching Ollama or LM Studio facade of `nvpair-proxy`, and feeds their GPU telemetry to `nvpair-job-scheduler`, so for those two engines a manual node is routable and schedulable like a discovered one. It does not cover llama.cpp: a manual-only node is never a llama.cpp target (§4).
+`nvpair-manual-nodes` periodically probes user-entered addresses for standalone Ollama and LM Studio endpoints and for PAIR node info. When a pinned node-info read identifies a paired device, the broker supplies its endpoint to the scanner. The scanner discovers that peer's engine proxies, model inventory and control services through its authenticated directory.
 
 This worker provides address-based discovery through outbound probes. It keeps
 current entries and probe results in memory. The supervising broker owns the
@@ -57,14 +57,12 @@ durable entry list and replays it after a restart (§7.6, §9).
 
 - **Worker restart**: current probe results are lost. The broker withdraws the retired worker's records and samples, then replays durable entries to the replacement worker. Restored configurations start unverified and must authenticate again before supplying service hardware data; eligible entries can independently supply public previews.
 - **Hardware refresh cost**: every accepted authenticated hardware snapshot emits a full `node/updated`, even when measurements are unchanged, so scheduler caches keep observing live samples. Each one makes the broker re-project the discovery snapshot, re-bridge the node into `nvpair-proxy`, and re-ingest its telemetry. Change detection covers configuration, identity, engine models, and service availability rather than hardware values.
-- **llama.cpp is not supported (open — gap)**: llama.cpp is the third registered engine, but the prober checks only `11434` and `1234`, `ManualNodeStatus` has no llama.cpp fields, and the broker's `bridgeManualNode`, `removeManualNodeFromProxies`, and `manualModelsByEngine` handle only `ollama` and `lmstudio`. A manual-only node therefore never enters the llama.cpp facade's candidate set and advertises no llama.cpp models. A machine that mDNS also discovers still reaches that facade through the broker's discovery relay under its `lc` record.
-- **Risk — fixed engine and telemetry ports**: `11434` (Ollama), `1234` (LM Studio), and `14318` (pinned node-info) are compiled in. A remote engine on a non-default port is invisible, and an address entered as `host:port` produces a malformed probe URL, so the node reads permanently down. Only `tls_port` lets a caller move a probe port, and only for the node-info leg.
+- **Standalone engines**: the worker probes Ollama on 11434 and LM Studio on 1234. Paired PAIR nodes supply actual service ports through pinned node-info, including llama.cpp and vLLM when available. An explicit `tls_port` selects the node-info port for the initial manual probe.
 - **Risk — non-EOF read errors loop**: `readLoop` treats every non-`io.EOF` read error as recoverable and continues. `nvpair-shared/jsonrpc` distinguishes a per-frame `DecodeError` from a terminal transport error, but the manager ignores that distinction, so a permanently failing pipe spins the loop logging on each iteration.
 - **Risk — IP-literal entries cannot self-heal**: an entry added by raw IP is dead once the device is reassigned an address; only a hostname entry re-resolves (engine keep-alives are disabled so each engine probe re-resolves). The probe-failed message says so, but nothing re-discovers the node.
 - **Risk — no address validation**: any non-empty string is accepted as an address. A typo is indistinguishable from a powered-off node until the 30-second failure threshold reports it.
 - **Configuration hints**: `tls_port` selects the node-info port and `mtls` is echoed as a configuration hint. Service hardware reads always require pinned mTLS, including when both hints are absent. Either hint disables public previews. Neither hint changes the independently configured plain HTTP engine routes.
 - **Firewall inventory divergence (open — needs reconciliation)**: the Windows NSIS installer adds an inbound rule `"NVPAIR Manual Nodes"` for a binary that opens no listening socket, while `MODULAR_RUNTIME_BINARIES` marks it `needsFirewallAccess: false` and the macOS privileged helper grants it no rule. The inbound rule is unnecessary.
-- **Future — engine port discovery**: if `nvpair-engine-manager` ever reports remote engine ports, the hardcoded `11434` / `1234` probes should be replaced by the reported values rather than extended with more entry-level hints.
 
 ## 5. Requirements
 
@@ -248,13 +246,12 @@ from `node_info_port`, `Models` from the de-duplicated union of both engines'
 lists, and `ModelsByEngine` from `{"ollama": …, "lmstudio": …}`. The store key is
 the authenticated `hostUuid`, otherwise the independent `manual:<entry-id>` record
 key, so manual and mDNS nodes share one `discovery:get-nodes` /
-`discovery:nodes-changed` snapshot. In parallel, `bridgeManualNode` upserts the
-node into the `nvpair-proxy` Ollama and LM Studio facades whose engine is
-reachable, with the engine-addressed `ollama:node/add-manual` or
-`lmstudio:node/add-manual`, and withdraws it from either facade whose engine is
-not with `<engine>:node/remove-manual`. The llama.cpp facade receives no manual
-nodes (§4). The candidate is keyed identically, so `nvpair-job-scheduler` priority
-and `scheduledOn` resolve to it.
+`discovery:nodes-changed` snapshot. For standalone servers `bridgeManualNode`
+registers each reachable Ollama or LM Studio endpoint with its proxy and
+withdraws it when the engine goes down. For an authenticated PAIR peer the
+broker supplies the address and node-info port to the scanner. The scanner
+authenticates that endpoint, publishes the service directory under the peer's
+UUID, and reads model inventory for all advertised engines.
 
 The broker reduces only pinned statuses to the highest `utilization_percent` across its GPUs plus `telemetryValid` and `msSince`, and caches that as the manual telemetry source for the same key. A scanner observation of the same host takes precedence. The broker ages the cached sample and relays it to `nvpair-job-scheduler`, which is how a manual node gets GPU pressure in scheduling.
 
@@ -269,11 +266,18 @@ timestamps inside public responses cannot select the displayed observation time.
 Broker delivery receipt time remains separate, so only additional broker cache
 time is added to the GPU age already reported by the worker.
 
-`node/removed` drops the alias and either reprojects the key from a surviving alias or releases the store, telemetry, and proxy claims. `nvpair-node-scanner` participates in none of this — it has no manual concept.
+`node/removed` drops the alias and its scanner hint. The broker updates the
+store, telemetry, and proxy claims using the remaining sources for that peer.
 
 ### 7.6 Durable entry list and replay
 
-This worker persists nothing. The broker owns a JSON array of `{ id, address, name?, tls_port?, mtls? }` at `configs/manual-nodes.json` beneath its shared application-data directory (§9). It persists successful add/remove operations atomically through a temporary file and rename, and replays entries as `node/add` whenever the worker starts. Entries without an address are skipped; unreadable or malformed configuration is reported rather than silently overwritten. The broker serializes configuration mutations and replay. It restores configuration, not cached proof or measurements, so each new worker must authenticate hardware again.
+The broker persists manual configurations in `configs/manual-nodes.json`.
+After an alias authenticates as a PAIR peer, the broker also saves its
+`peerHostUuid` to require that identity on subsequent observations. This
+binding carries no proof of current trust. Each worker authenticates the peer
+again after restart. Successful add/remove operations use a temporary file
+and rename. The broker serializes configuration changes and replay and reports
+unreadable or malformed configurations.
 
 ### 7.7 Error codes
 
