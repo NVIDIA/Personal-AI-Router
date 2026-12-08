@@ -88,7 +88,7 @@ function InviteForm({ shown, active }: { shown: Invite; active: boolean }) {
             } else if (result.state === 'failed') {
                 setError(
                     result.reason === 'pin-attempts-exhausted'
-                        ? 'Too many incorrect attempts. Ask the other person to send a new invite.'
+                        ? 'This invitation closed after three incorrect PIN attempts. To try again, send a new invitation from the other device.'
                         : result.reason === 'incorrect-pin'
                           ? INCORRECT_PIN_RECEIVER_MESSAGE
                           : 'Pairing failed. Ask the other person to send a new invite.'

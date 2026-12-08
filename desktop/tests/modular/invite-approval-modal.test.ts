@@ -107,8 +107,11 @@ it('keeps the same PIN field through two retries and closes on success', async (
 })
 
 it.each([
-    ['pin-attempts-exhausted', 'Too many incorrect attempts.'],
-    ['', 'Pairing failed.']
+    [
+        'pin-attempts-exhausted',
+        'This invitation closed after three incorrect PIN attempts. To try again, send a new invitation from the other device.'
+    ],
+    ['', 'Pairing failed. Ask the other person to send a new invite.']
 ])(
     'keeps the terminal result visible after the invite is removed (%s)',
     async (reason, expected) => {
@@ -118,7 +121,6 @@ it.each([
         })
         await submitPIN()
         expect(host.textContent).toContain(expected)
-        expect(host.textContent).toContain('send a new invite')
         expect(host.querySelector('input')).toBeNull()
         const close = Array.from(host.querySelectorAll('button')).find(
             b => b.textContent === 'Close'
