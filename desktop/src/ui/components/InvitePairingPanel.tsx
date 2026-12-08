@@ -77,14 +77,20 @@ export function InvitePairingPanel({
         )
     }
 
-    // A wrong PIN entered on the joiner is a terminal, non-retryable failure —
-    // the backend evicts the session, so there is no in-session retry. Mirror
-    // the joiner's "Incorrect PIN" error here so the inviter knows to send a
-    // fresh invite (returns to the pre-invite form via Try again → onReset).
-    if (invite.state === 'failed' && invite.reason === 'incorrect-pin') {
+    if (
+        invite.state === 'failed' &&
+        (invite.reason === 'pin-attempts-exhausted' || invite.reason === 'incorrect-pin')
+    ) {
         return (
             <Stack gap="2">
-                <InlineErrorBanner message={INCORRECT_PIN_SENDER_MESSAGE} onClose={onReset} />
+                <InlineErrorBanner
+                    message={
+                        invite.reason === 'pin-attempts-exhausted'
+                            ? 'Too many incorrect PIN attempts on the other node. Send a new invite to try again.'
+                            : INCORRECT_PIN_SENDER_MESSAGE
+                    }
+                    onClose={onReset}
+                />
                 <Flex justify="end">
                     <Button kind="secondary" size="small" onClick={onReset}>
                         Try again
