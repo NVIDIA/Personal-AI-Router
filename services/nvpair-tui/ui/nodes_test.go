@@ -18,6 +18,58 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPairingResult_KeepsPINPromptForRemainingAttempts(t *testing.T) {
+	test := func(name string, remaining int, message string) {
+		t.Run(name, func(t *testing.T) {
+			v := newNodesView(nil)
+			v.Update(inviteReceived(t, "open-invite", "Spark"))
+			v.answering = "open-invite"
+			v.Update(pairingResultMsg{inviteID: "open-invite", state: inviteStatePending, attemptsRemaining: remaining})
+
+			require.NotNil(t, v.inbound)
+			assert.Equal(t, "open-invite", v.inbound.InviteID)
+			assert.Equal(t, nodesInputPin, v.mode)
+			assert.Empty(t, v.input.Value())
+			assert.Contains(t, v.inboundPrompt(), message)
+		})
+	}
+	test("first incorrect PIN", 2, "2 attempts remaining")
+	test("second incorrect PIN", 1, "1 attempt remaining")
+}
+
+func TestPairingResult_ExpiredInviteCannotReopenPINPrompt(t *testing.T) {
+	v := newNodesView(nil)
+	v.Update(inviteReceived(t, "old", "Spark"))
+	v.Update(inviteReceived(t, "new", "Mac"))
+	v.Update(inviteEvent(t, "cluster:invite-expired", "old"))
+	v.Update(pairingResultMsg{inviteID: "old", state: inviteStatePending, attemptsRemaining: 1})
+
+	require.NotNil(t, v.inbound)
+	assert.Equal(t, "new", v.inbound.InviteID)
+	assert.Equal(t, nodesInputNone, v.mode)
+	assert.NotContains(t, v.inboundPrompt(), "remaining")
+}
+
+func TestPairingResult_ExhaustedAttemptsRequireANewInvite(t *testing.T) {
+	v := newNodesView(nil)
+	v.Update(inviteReceived(t, "open", "Spark"))
+	v.Update(pairingResultMsg{inviteID: "open", from: "Spark", state: "failed", reason: reasonPINAttemptsExhausted})
+
+	assert.Nil(t, v.inbound)
+	assert.Contains(t, v.status.render(), "ask Spark to send a new invite")
+}
+
+func TestInviteFailure_ExhaustedAttemptsRetireTheDisplayedPIN(t *testing.T) {
+	v := newNodesView(nil)
+	v.Update(nodeInviteMsg{name: "Mac", inviteID: "open", pin: "123456"})
+	payload, err := json.Marshal(inviteRef{InviteID: "open", Reason: reasonPINAttemptsExhausted})
+	require.NoError(t, err)
+	v.Update(NotificationMsg{Msg: &rpc.Message{Method: "cluster:invite-failed", Params: payload}})
+
+	assert.Empty(t, v.outboundPIN)
+	assert.Contains(t, v.status.render(), "send a new invite")
+}
+
 // discoveryPush builds a discovery:nodes-changed notification.
 func discoveryPush(t *testing.T, nodes ...availableNode) NotificationMsg {
 	t.Helper()
