@@ -1,0 +1,6 @@
+{
+  "query": "alpha beta gamma delta epsilon",
+  "model_id": "demo",
+  "cold": {"device_id": "local", "model_id": "demo", "instance_id": "local-demo"},
+  "warm": {"device_id": "edge", "model_id": "demo", "instance_id": "edge-demo"}
+}
