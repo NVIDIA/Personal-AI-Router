@@ -63,7 +63,7 @@ func loadOrMintIdentity(clusterDir string) (*NodeIdentity, error) {
 	idData, idErr := os.ReadFile(idPath)
 	if idErr == nil {
 		var idf identityFile
-		if err := json.Unmarshal(idData, &idf); err != nil || idf.NodeUUID == "" {
+		if err := json.Unmarshal(idData, &idf); err != nil || !isCanonicalUUID(idf.NodeUUID) {
 			return nil, fmt.Errorf("identity.json is present but unreadable (%v); refusing to mint a new UUID — restore the file or remove the cluster dir to re-pair", err)
 		}
 		certPEM, keyPEM, kerr := readKeypair(crtPath, keyPath)
@@ -200,18 +200,47 @@ func certFingerprintFromDER(der []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// isCanonicalUUID reports whether s is a lowercase 8-4-4-4-12 hexadecimal UUID,
+// the only form this node mints. Peer identifiers become filenames in the trust
+// store and map keys everywhere else, so anything else is rejected at the edge.
+func isCanonicalUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch i {
+		case 8, 13, 18, 23:
+			if s[i] != '-' {
+				return false
+			}
+		default:
+			if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // uuidFromCert extracts the claimed node UUID from a parsed certificate's URI
-// SAN (preferred) or subject CN. Returns "" if neither carries a UUID.
+// SAN (preferred) or subject CN. Returns "" if neither carries a canonical UUID,
+// so a certificate with a malformed principal never matches any identifier.
 func uuidFromCert(cert *x509.Certificate) string {
 	for _, u := range cert.URIs {
 		if u != nil {
 			s := u.String()
 			if len(s) > len(nodeURISANPrefix) && s[:len(nodeURISANPrefix)] == nodeURISANPrefix {
-				return s[len(nodeURISANPrefix):]
+				if id := s[len(nodeURISANPrefix):]; isCanonicalUUID(id) {
+					return id
+				}
+				return ""
 			}
 		}
 	}
-	return cert.Subject.CommonName
+	if cn := cert.Subject.CommonName; isCanonicalUUID(cn) {
+		return cn
+	}
+	return ""
 }
 
 // newUUIDv4 generates a random RFC 4122 version-4 UUID string without pulling

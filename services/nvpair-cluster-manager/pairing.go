@@ -64,6 +64,9 @@ func parsePairingInfo(raw []byte) (*eapnoob.PairingInfo, *x509.Certificate, erro
 	if pi.NodeUUID == "" {
 		return nil, nil, fmt.Errorf("PairingInfo missing nodeUuid")
 	}
+	if !isCanonicalUUID(pi.NodeUUID) {
+		return nil, nil, fmt.Errorf("PairingInfo nodeUuid is not a canonical UUID")
+	}
 	block, _ := pem.Decode([]byte(pi.Cert))
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, nil, fmt.Errorf("PairingInfo has no CERTIFICATE block")
