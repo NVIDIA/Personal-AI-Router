@@ -87,6 +87,23 @@ The following scenarios describe categories of attacks PAIR strives to defend ag
   new requests from the removed node. Other approved identities must be removed
   separately.
 
+### Upgrading mutual TLS
+
+Cluster mTLS and standalone node-info with `--client-ca` require TLS 1.3
+and `X25519MLKEM768`, which combines X25519 with ML-KEM-768 for key exchange.
+Cluster peers still authenticate with their pinned Ed25519 certificates.
+Standalone node-info still verifies client certificates against the operator's
+CA bundle.
+
+Upgrade every node to enforce the requirement across the cluster. Existing
+identities, certificates, pins, and membership can be reused. Check that
+external `--client-ca` clients support `X25519MLKEM768` before upgrading their
+node-info servers. Clients limited to TLS 1.2 or classical key exchange will
+fail the handshake.
+
+Go's `GODEBUG=tlsmlkem=0` disables the required group in supported PAIR release
+toolchains. Remove that setting from PAIR service environments before upgrading.
+
 ### Known/Acceptable Limitations
 
 - **Pairing bootstrap.** The six-digit PIN has low entropy and limited protection
