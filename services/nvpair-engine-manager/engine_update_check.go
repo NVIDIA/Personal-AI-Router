@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,8 @@ type engineUpdateSnapshot struct {
 	running     bool
 	adopted     bool
 }
+
+var errGitHubReleaseMissing = errors.New("GitHub release not found")
 
 type githubReleaseAsset struct {
 	Name               string `json:"name"`
@@ -60,7 +63,12 @@ func (e *Executor) checkInstalledEngineUpdate(
 	if _, ok := manifest.HostPlatform(); !ok {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	timeout := 20 * time.Second
+	// Resolving Python dependencies may need several metadata requests.
+	if engine == "vllm" {
+		timeout = vllmCheckTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	st, err := e.state(engine)
 	if err != nil {
@@ -179,6 +187,9 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 			}
 			e.mu.Unlock()
 			return nil, fmt.Errorf("check %s releases: HTTP %d: %w", repo, resp.StatusCode, githubRateLimitError(retryAt))
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%s %s: %w", repo, ref, errGitHubReleaseMissing)
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			return nil, fmt.Errorf("GitHub denied access to %s release metadata (HTTP 403). Check this node's access to api.github.com", repo)

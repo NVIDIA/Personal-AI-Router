@@ -465,7 +465,11 @@ func (m *Manager) runRemote(ctx context.Context, msg *Message, order remoteOrder
 		m.respondOrErr(msg, res, err)
 
 	case "engine:remote-check-updates":
-		ctx, cancel := context.WithTimeout(ctx, remoteResponseHeaderTimeout)
+		timeout := remoteResponseHeaderTimeout
+		if p.Engine == "vllm" {
+			timeout = vllmCheckTimeout + time.Second
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		data, err := client.postJSON(ctx, controlCheckUpdatesPath, p.Engine, engineUpdateRequest{Engine: p.Engine})
 		var result engineUpdateResult

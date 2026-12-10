@@ -68,16 +68,26 @@ func TestCheckVLLMRelease_OffersAnExternalUpdateOnlyForAnIdentifiedServer(t *tes
 }
 
 func TestUpdateVLLM_RebuildsAtTheCanonicalPathAndPreservesModels(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("vLLM is supported on Linux and Apple Silicon")
+	}
+
 	// Create package metadata in a real, empty venv. The bundled fake server
 	// stands in for the vllm executable; no vLLM wheel or GPU is needed.
 	python := pythontest.Python3(t)
 	const build = `import os, pathlib, shutil, sys, venv
-server, root, version = sys.argv[1:]
+server, root, version = sys.argv[1:4]
+if len(sys.argv) == 5:
+    lock = pathlib.Path(sys.argv[4]).read_text()
+    assert "--hash=sha256:" in lock and version in lock
 env = pathlib.Path(root) / "venv"
 venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(env)
 scripts = env / ("Scripts" if os.name == "nt" else "bin")
 shutil.copy2(server, scripts / pathlib.Path(server).name)
 site = env / ("Lib" if os.name == "nt" else "lib/python%d.%d" % sys.version_info[:2]) / "site-packages"
+tags = site / "packaging"
+tags.mkdir()
+(tags / "tags.py").write_text("def sys_tags(): return ['cp38-abi3-manylinux_2_28_aarch64', 'cp312-cp312-macosx_15_0_arm64', 'cp38-abi3-macosx_11_0_arm64']")
 for package in ["vllm", "vllm-metal"]:
     dist = site / (package.replace("-", "_") + "-" + version + ".dist-info")
     dist.mkdir()
@@ -105,28 +115,27 @@ for package in ["vllm", "vllm-metal"]:
 	ex.reg.bundledRaw["vllm"] = raw
 	st, err := ex.state("vllm")
 	require.NoError(t, err)
-	out, err := exec.CommandContext(t.Context(), python, "-I", "-c", build, fakeEngineBin, st.installDir, "0.30.0").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), python, "-I", "-c", build, fakeEngineBin, st.installDir, "0.34.0").CombinedOutput()
 	require.NoError(t, err, string(out))
 	require.NoError(t, writeInstallMarker(st.installDir, "vllm"))
 	weights := filepath.Join(platform.ModelsDir, "weights")
 	require.NoError(t, os.WriteFile(weights, []byte("model data"), 0o600))
-	ex.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != platform.Install.Fetch.URL {
-			return nil, fmt.Errorf("unexpected request: %s", req.URL)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("test bootstrap"))}, nil
-	})
-
-	offer, err := ex.CheckVLLMUpdate(t.Context())
+	mockVLLMManagedRelease(t, ex, st.installDir)
+	offer, err := ex.CheckEngineUpdate(t.Context(), "vllm")
 	require.NoError(t, err)
 	require.NotNil(t, offer)
 	assert.Equal(t, "managed", offer.InstallType)
-	assert.Equal(t, "0.34.0", offer.LatestVersion)
-	require.NoError(t, ex.UpdateVLLM(t.Context()))
+	assert.Equal(t, "0.35.0", offer.LatestVersion)
 
-	offer, err = ex.CheckVLLMUpdate(t.Context())
+	// After discovery, only the verified bootstrap should need a release request.
+	ex.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, platform.Install.Fetch.URL, req.URL.String())
+		return releaseAPIResponse(http.StatusOK, nil, "test bootstrap")
+	})
+	require.NoError(t, ex.UpdateVLLM(t.Context()))
+	versions, err := installedVLLMVersions(t.Context(), filepath.Join(st.installDir, "venv", "bin", filepath.Base(fakeEngineBin)), runtime.GOOS == "darwin")
 	require.NoError(t, err)
-	assert.Nil(t, offer)
+	require.Equal(t, "0.35.0", versions.Core)
 	builtAt, err := os.ReadFile(filepath.Join(st.installDir, "venv", "built-at"))
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(st.installDir, "venv"), filepath.Clean(string(builtAt)))

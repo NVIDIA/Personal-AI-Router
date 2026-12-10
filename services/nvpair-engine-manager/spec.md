@@ -250,6 +250,15 @@ implementation is used.
 - Fully testable end-to-end with no real engines, network, or installers in the test path.
 - Small, readable, minimal-dependency.
 
+Managed vLLM discovery and installation use the same resolved package set. The
+resolver selects a stable release with compatible Python wheels, verifies the
+published CUDA variant on Linux or the matching Metal release on macOS, and
+locks the binary dependencies and hashes. When Metal requires build metadata
+from commit-pinned MLX projects, explicit Update completes the dependency lock
+before stopping the engine. Background checks never run source builds. Compatibility
+warnings use the existing service error stream. The bundled recipe supplies
+the version for a fresh installation.
+
 ## 6. Inputs and Outputs
 
 **Inputs** — from the orchestrator (`nvpair-ui-broker`) over stdio / `--ipc`, plus engine manifests from disk. Newline-delimited JSON-RPC 2.0 `engine:*` requests; manifest JSON (`engine`, `display_name`, `manifest_version`, `platforms{<os/arch>{detect, install, runtime}}`, `actions`). Every manifest is validated on load and rejected with a specific, human-readable error if malformed; manifests are read-only to this service.

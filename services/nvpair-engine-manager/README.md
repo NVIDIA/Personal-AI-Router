@@ -275,6 +275,18 @@ first checks that `nvidia-smi` exists, that the driver supports CUDA 13 or newer
 that at least 25 GB of disk is free for the engine. Model downloads need additional space. It fails with a clear message otherwise,
 before downloading anything. The
 download is several GB, because `torch` and the CUDA libraries come with it.
+Subsequent managed vLLM checks consider newer stable releases in descending
+version order. On Linux the selected PyPI wheel must match the interpreter and
+a CUDA wheel the vendor identifies for the driver. On Apple Silicon both the
+core and Metal plugin need compatible wheels for the same release. PAIR uses
+the managed environment’s `uv` to resolve binary dependencies before offering
+an update. If the Metal plugin needs build metadata for its commit-pinned MLX
+sources, PAIR verifies the wheel pair during discovery and resolves the full set
+when the user selects Update, before stopping the current engine. The installer
+uses the selected wheel hashes and exact source commits.
+When a newer release lacks compatible packages, PAIR reports the constraint
+and can offer an older compatible release.
+
 On Linux and macOS, each install attempt recreates the managed virtual
 environment with `uv venv --clear`. If a package download fails after the
 environment was created, Retry can install again without manual cleanup.

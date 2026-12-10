@@ -308,6 +308,9 @@ func (e *Executor) Uninstall(ctx context.Context, engine string) error {
 	st.binPath = ""
 	st.mu.Unlock()
 	clearInstallMarker(st.installDir)
+	if engine == "vllm" {
+		e.reporter.clear(vllmCompatibilityID)
+	}
 	e.reporter.clear(uninstallFailedID(engine))
 	retireUpdateOffer(st)
 	e.emitState(engine)
