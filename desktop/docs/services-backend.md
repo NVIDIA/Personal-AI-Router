@@ -176,7 +176,9 @@ the result as `update` in the `EngineStatus` the desktop already receives, for t
 local node and for each paired peer. The desktop does not schedule checks. The bridge
 projects `update` into `updateAvailable` for the renderer. Selecting **Update**
 sends `engine:update` locally or `engine:remote-update` to the peer. The
-selected node determines ownership and runs its own updater.
+selected node determines ownership and runs its own updater. If GitHub rate-limits
+the operation, the error dialog displays the retry deadline in the viewing device’s
+local time zone and enables **Retry** at the deadline.
 
 ### Cancelling a download
 

@@ -198,6 +198,15 @@ type githubRateLimit struct {
 	primary bool
 }
 
+// The deadline travels as Unix milliseconds so each desktop can display it locally.
+func githubUpdateRetryAt(err error) int64 {
+	var limit *githubRateLimit
+	if errors.As(err, &limit) {
+		return limit.retryAt.UnixMilli()
+	}
+	return 0
+}
+
 func (limit *githubRateLimit) Error() string {
 	return fmt.Sprintf("GitHub's API rate limit was reached. Retry after %s", limit.retryAt.UTC().Format(time.RFC1123))
 }

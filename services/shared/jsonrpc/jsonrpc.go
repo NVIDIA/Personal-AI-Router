@@ -192,14 +192,12 @@ func (c *Codec) Respond(id *json.RawMessage, result any) error {
 
 // RespondError sends an error response for the given request id.
 func (c *Codec) RespondError(id *json.RawMessage, code int, message string) error {
-	return c.write(&Message{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error: &RPCError{
-			Code:    code,
-			Message: message,
-		},
-	})
+	return c.RespondRPCError(id, &RPCError{Code: code, Message: message})
+}
+
+// RespondRPCError forwards an error, including any structured data from the worker.
+func (c *Codec) RespondRPCError(id *json.RawMessage, rpcErr *RPCError) error {
+	return c.write(&Message{JSONRPC: "2.0", ID: id, Error: rpcErr})
 }
 
 // RespondErrorData is like RespondError but carries an optional structured
@@ -213,9 +211,5 @@ func (c *Codec) RespondErrorData(id *json.RawMessage, code int, message string, 
 		}
 		raw = b
 	}
-	return c.write(&Message{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error:   &RPCError{Code: code, Message: message, Data: raw},
-	})
+	return c.RespondRPCError(id, &RPCError{Code: code, Message: message, Data: raw})
 }

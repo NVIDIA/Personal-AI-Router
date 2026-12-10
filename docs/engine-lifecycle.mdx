@@ -214,9 +214,10 @@ exits before that point, it restores the previous installation and honors the
 saved ON or OFF setting. If a listener still occupies the replacement's port,
 PAIR keeps both copies until the port is free.
 
-If GitHub rate-limits a release lookup, wait until the time in the error
-message, then select **Retry** in the desktop app or press **Shift+U** in
-the TUI's engine list.
+If GitHub rate-limits an engine update and PAIR cannot obtain verified release
+metadata, the desktop error dialog shows when you can retry in your local time
+zone, including when you update another node. **Retry** becomes available at
+that time. In the TUI, press **Shift+U** after the cooldown.
 
 | Engine | Release PAIR checks |
 | --- | --- |

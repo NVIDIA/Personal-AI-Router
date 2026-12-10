@@ -389,6 +389,8 @@ function parseServiceError(value: JsonValue | undefined): ServiceError | null {
     if (operation) error.operation = operation
     const modelName = stringValue(obj.modelName)
     if (modelName) error.modelName = modelName
+    const retryAt = numberValue(obj.retryAt)
+    if (retryAt > 0 && Number.isFinite(new Date(retryAt).getTime())) error.retryAt = retryAt
     return error
 }
 

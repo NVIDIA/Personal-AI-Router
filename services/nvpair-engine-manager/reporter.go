@@ -6,27 +6,11 @@ package main
 import (
 	"log/slog"
 	"sync"
+
+	sharederrors "nvpair-shared/errors"
 )
 
-// serviceError mirrors nvpair-shared/errors.ServiceError on the wire. Keeping
-// the JSON tags identical preserves the shared producer-to-broker contract.
-// Engine-manager emits these as errors:report / errors:clear notifications on
-// its own stdio; the supervising broker forwards them to nvpair-errors and
-// stamps NodeID/Timestamp, so producers leave those zero.
-type serviceError struct {
-	ID      string `json:"id"`
-	Message string `json:"message"`
-	// Timestamp has no omitempty: the canonical nvpair-shared/errors tag is
-	// `json:"timestamp"` (a required field). Producers emit it as 0 for the
-	// broker to stamp, matching the nvpair-manual-nodes producer byte-for-byte.
-	Timestamp  int64  `json:"timestamp"`
-	NodeID     string `json:"nodeId,omitempty"`
-	Severity   string `json:"severity,omitempty"`
-	Action     string `json:"action,omitempty"`
-	EngineType string `json:"engineType,omitempty"`
-	Operation  string `json:"operation,omitempty"`
-	ModelName  string `json:"modelName,omitempty"`
-}
+type serviceError = sharederrors.ServiceError
 
 // clearParams mirrors nvpair-shared/errors.ClearParams. ClearedBy is
 // broker-stamped; producers leave it empty, so omitempty keeps the wire

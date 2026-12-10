@@ -299,14 +299,27 @@ func TestBroker_AcceptsClientErrorsReport(t *testing.T) {
 	waitForMethod(t, msgs, "app:ready", 10*time.Second)
 
 	const id = "client:leg-b-notif"
-	report := fmt.Sprintf(`{"jsonrpc":"2.0","method":"errors:report","params":{"id":%q,"message":"client-synthesized","severity":"error"}}`, id) + "\n"
+	report := fmt.Sprintf(`{"jsonrpc":"2.0","method":"errors:report","params":{"id":%q,"message":"client-synthesized","severity":"error","operation":"update","retryAt":1893456000000}}`, id) + "\n"
 	_, err := stdin.Write([]byte(report))
 	require.NoError(t, err, "write errors:report notification")
 
 	// The broker forwards it into nvpair-errors, which stores it and pushes an
 	// errors:update the broker relays back unconditionally.
 	waitForErrorsUpdateContaining(t, msgs, id, 10*time.Second)
-	t.Logf("client errors:report %q reflected in errors:update", id)
+	reply := callRPC(t, stdin, msgs, "errors:get-initial", nil, 10*time.Second)
+	require.Nil(t, reply.Error)
+	var entries []struct {
+		ID      string `json:"id"`
+		RetryAt int64  `json:"retryAt"`
+	}
+	require.NoError(t, json.Unmarshal(reply.Result, &entries))
+	for _, entry := range entries {
+		if entry.ID == id {
+			assert.Equal(t, int64(1893456000000), entry.RetryAt)
+			return
+		}
+	}
+	t.Fatalf("error snapshot is missing %q", id)
 }
 
 // TestBrokerAcceptsClientErrorsReportRequest covers the request form of

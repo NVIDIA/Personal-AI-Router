@@ -3734,7 +3734,7 @@ func (b *Broker) relayToEngineNow(msg *Message) {
 			log.Printf("failed to relay engine error for %s: %v", method, e)
 		}
 	case rpcErr != nil:
-		if e := b.codec.RespondError(id, rpcErr.Code, rpcErr.Message); e != nil {
+		if e := b.codec.RespondRPCError(id, rpcErr); e != nil {
 			log.Printf("failed to relay engine error for %s: %v", method, e)
 		}
 	default:

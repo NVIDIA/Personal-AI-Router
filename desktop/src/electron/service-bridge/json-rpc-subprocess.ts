@@ -23,7 +23,8 @@ interface JsonRpcError {
 export class JsonRpcResponseError extends Error {
     constructor(
         readonly code: number,
-        message: string
+        message: string,
+        readonly data?: JsonValue
     ) {
         super(`${code}: ${message}`)
     }
@@ -360,7 +361,13 @@ export class JsonRpcSubprocess extends EventEmitter<JsonRpcSubprocessEvents> {
         if (pending.timeout) clearTimeout(pending.timeout)
 
         if (message.error) {
-            pending.reject(new JsonRpcResponseError(message.error.code, message.error.message))
+            pending.reject(
+                new JsonRpcResponseError(
+                    message.error.code,
+                    message.error.message,
+                    message.error.data
+                )
+            )
             return
         }
 
