@@ -45,9 +45,16 @@ func parseLlamaBuild(tag string) (llamaBuild, error) {
 var llamaVersionLine = regexp.MustCompile(`(?m)^version: (?:[^\s]+ \(build ([0-9]+), commit [^()\s]+\)|([0-9]+) \([^()\s]+\))\r?$`)
 
 func llamaBinaryBuild(ctx context.Context, binPath string) (llamaBuild, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeout := 5 * time.Second
+	if runtime.GOOS == "darwin" {
+		// macOS can spend several seconds assessing a new executable and its libraries.
+		timeout = 30 * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binPath, "--version")
+	cmd := exec.CommandContext(probeCtx, binPath, "--version")
+	// A subprocess inheriting stdout or stderr must not keep a timed-out probe waiting.
+	cmd.WaitDelay = time.Second
 	if runtime.GOOS == "linux" {
 		// The Linux release ships libllama and its CUDA libraries beside the
 		// executable. A staged probe must load that copy of the libraries.
@@ -60,7 +67,13 @@ func llamaBinaryBuild(ctx context.Context, binPath string) (llamaBuild, error) {
 	configureSysProcAttr(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return 0, fmt.Errorf("read installed llama.cpp build: %w", err)
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return 0, fmt.Errorf("llama-server --version timed out after %s: %w", timeout, context.DeadlineExceeded)
+		}
+		return 0, fmt.Errorf("run llama-server --version: %w", err)
 	}
 	match := llamaVersionLine.FindSubmatch(out)
 	if match == nil {
@@ -360,7 +373,7 @@ func (e *Executor) UpdateLlamaCpp(ctx context.Context) error {
 		}
 		version, err := llamaBinaryBuild(ctx, candidate)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("could not verify the downloaded llama.cpp build: %w. Your current installation is still available", err)
 		}
 		if version != target {
 			return false, fmt.Errorf("the downloaded llama.cpp reports build %s, expected %s", version.tag(), target.tag())

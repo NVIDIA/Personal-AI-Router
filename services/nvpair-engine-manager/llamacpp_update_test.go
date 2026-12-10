@@ -289,6 +289,13 @@ func TestLlamaUpdateRelease_KeepsTheBundledBuildWithoutACompatibleCUDAPair(t *te
 
 func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string) {
 	t.Helper()
+	binary, err := os.ReadFile(fakeEngineBin)
+	require.NoError(t, err)
+	return llamaManagedFixtureWithBinary(t, stagedVersion, binary)
+}
+
+func llamaManagedFixtureWithBinary(t *testing.T, stagedVersion string, binary []byte) (*Executor, string) {
+	t.Helper()
 	name := "llama-server" + filepath.Ext(fakeEngineBin)
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
@@ -298,8 +305,6 @@ func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string)
 		_, err := writer.Write(data)
 		require.NoError(t, err)
 	}
-	binary, err := os.ReadFile(fakeEngineBin)
-	require.NoError(t, err)
 	add(name, binary)
 	add(name+".version-output", []byte("version: 1.0.0 (build "+stagedVersion+", commit 12abcd)\n"))
 	require.NoError(t, writer.Close())
