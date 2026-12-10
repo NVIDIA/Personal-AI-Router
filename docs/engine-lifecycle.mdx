@@ -221,7 +221,7 @@ the TUI's engine list.
 | Engine | Release PAIR checks |
 | --- | --- |
 | Ollama | The latest stable Ollama release. PAIR updates a managed copy in its standard install folder when the official package is available for this platform. |
-| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation when it controls the daemon or the daemon is stopped. |
+| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation. If the daemon is still running after a PAIR reinstall, PAIR verifies that the running executable belongs to the retained installation before offering **Update**. |
 | llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. A CUDA build can move to a newer CUDA release with the same major version, such as 13.4 to 13.5, when both the server and CUDA runtime archives are published for it. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
 | vLLM | For a managed install, the version pinned by PAIR for Linux or the matching vLLM and vLLM-Metal versions for Apple Silicon. For an external install, the upstream release for that platform. |
 

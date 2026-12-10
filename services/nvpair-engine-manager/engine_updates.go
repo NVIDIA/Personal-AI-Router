@@ -50,18 +50,10 @@ func (e *Executor) CheckEngineUpdate(ctx context.Context, engine string) (*Engin
 	if !ok {
 		return nil, fmt.Errorf("update checks are not supported for engine %q", engine)
 	}
-	st, err := e.state(engine)
-	if err != nil {
+	if _, err := e.state(engine); err != nil {
 		return nil, err
 	}
-	st.mu.Lock()
-	gen := st.installGen
-	st.mu.Unlock()
-	info, err := provider.check(e, ctx)
-	if err == nil {
-		e.recordUpdate(engine, st, gen, info)
-	}
-	return info, err
+	return provider.check(e, ctx)
 }
 
 func (e *Executor) UpdateEngine(ctx context.Context, engine string) error {

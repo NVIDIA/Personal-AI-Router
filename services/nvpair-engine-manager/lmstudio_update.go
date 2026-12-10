@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,12 +24,13 @@ const lmStudioDaemonGuide = "https://lmstudio.ai/docs/cli/daemon/daemon-update"
 
 // LM Studio publishes numeric builds separately from its three-part version.
 var lmStudioVersionRE = regexp.MustCompile(`^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9]{1,9})?$`)
-var lmStudioHostRE = regexp.MustCompile(`^(llmster|LM Studio|Bionic) v([^ ]+) is running \(PID: [0-9]+\)$`)
+var lmStudioHostRE = regexp.MustCompile(`^(llmster|LM Studio|Bionic) v([^ ]+) is running \(PID: ([0-9]+)\)$`)
 
 type lmStudioTarget struct {
 	version string
 	daemon  bool
 	path    string // Versioned llmster executable selected by the vendor.
+	pid     int    // Host PID reported by the selected local CLI.
 	running bool   // Host process, including when its HTTP server is off.
 }
 
@@ -90,6 +92,7 @@ func (e *Executor) lmStudioTarget(ctx context.Context, cli string) (lmStudioTarg
 	}
 	status := strings.TrimSpace(output)
 	var liveVersion string
+	var pid int
 	if status != "LM Studio is not running" {
 		match := lmStudioHostRE.FindStringSubmatch(status)
 		if match == nil {
@@ -98,6 +101,10 @@ func (e *Executor) lmStudioTarget(ctx context.Context, cli string) (lmStudioTarg
 		liveVersion = strings.Replace(match[2], "+", "-", 1)
 		if !lmStudioVersionRE.MatchString(liveVersion) {
 			return lmStudioTarget{}, errors.New("unrecognized LM Studio host version")
+		}
+		pid, err = strconv.Atoi(match[3])
+		if err != nil || pid <= 0 {
+			return lmStudioTarget{}, errors.New("invalid LM Studio host PID")
 		}
 		switch match[1] {
 		case "Bionic":
@@ -115,6 +122,7 @@ func (e *Executor) lmStudioTarget(ctx context.Context, cli string) (lmStudioTarg
 			return lmStudioTarget{version: liveVersion, daemon: true, running: true}, nil
 		}
 		target.running = true
+		target.pid = pid
 	}
 	if err != nil || target.daemon {
 		return target, err
@@ -168,7 +176,7 @@ func (e *Executor) latestLMStudio(ctx context.Context, target lmStudioTarget) (s
 }
 
 func managedLMStudio(st *engineState, cli string, target lmStudioTarget, running, adopted bool) bool {
-	if !target.daemon || target.path == "" || adopted || target.running != running {
+	if !target.daemon || target.path == "" || target.running != running {
 		return false
 	}
 	st.mu.Lock()
@@ -196,8 +204,17 @@ func managedLMStudio(st *engineState, cli string, target lmStudioTarget, running
 	resolved, err := filepath.EvalSymlinks(target.path)
 	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
 	resolvedCLI, cliErr := filepath.EvalSymlinks(cli)
-	return err == nil && rootErr == nil && cliErr == nil && isManagedInstallPath(resolvedCLI, resolvedRoot) &&
-		resolved == filepath.Join(resolvedRoot, "llmster", target.version, filepath.Base(target.path))
+	if err != nil || rootErr != nil || cliErr != nil || !isManagedInstallPath(resolvedCLI, resolvedRoot) ||
+		resolved != filepath.Join(resolvedRoot, "llmster", target.version, filepath.Base(target.path)) {
+		return false
+	}
+	if adopted {
+		// A marker describes the installation on disk. Verify which copy of
+		// llmster survived the previous manager before offering to update it.
+		image, err := filepath.EvalSymlinks(procImage(target.pid))
+		return err == nil && image == resolved
+	}
+	return true
 }
 
 func (e *Executor) CheckLMStudioUpdate(ctx context.Context) (*EngineUpdateInfo, error) {
@@ -210,21 +227,60 @@ func (e *Executor) CheckLMStudioUpdate(ctx context.Context) (*EngineUpdateInfo, 
 		if err != nil || !lmStudioNewer(latest, target.version) {
 			return nil, err
 		}
-		info := &EngineUpdateInfo{
-			CurrentVersion: target.version,
-			LatestVersion:  latest,
-			InstallType:    "external",
-			ReleaseURL:     "https://lmstudio.ai/changelog/lmstudio",
-			DownloadURL:    "https://lmstudio.ai/download#lm-studio-download-heading",
-		}
-		if target.daemon {
-			info.ReleaseURL, info.DownloadURL = lmStudioDaemonGuide, lmStudioDaemonGuide
-		}
+		return lmStudioOffer(st, snap, target, latest), nil
+	})
+}
+
+func lmStudioOffer(st *engineState, snap engineUpdateSnapshot, target lmStudioTarget, latest string) *EngineUpdateInfo {
+	info := &EngineUpdateInfo{
+		CurrentVersion: target.version,
+		LatestVersion:  latest,
+		InstallType:    "external",
+		ReleaseURL:     "https://lmstudio.ai/changelog/lmstudio",
+		DownloadURL:    "https://lmstudio.ai/download#lm-studio-download-heading",
+	}
+	if target.daemon {
+		info.ReleaseURL, info.DownloadURL = lmStudioDaemonGuide, lmStudioDaemonGuide
 		if managedLMStudio(st, snap.binPath, target, snap.running, snap.adopted) {
 			info.InstallType, info.DownloadURL = "managed", ""
 		}
-		return info, nil
-	})
+	}
+	return info
+}
+
+// The CLI can switch between the desktop app and llmster as hosts start or
+// stop. Reuse the advertised release only for the same product and version.
+func (e *Executor) refreshLMStudioOffer(ctx context.Context, st *engineState) {
+	if st.manifest.Engine != "lmstudio" || e.shuttingDown.Load() {
+		return
+	}
+	st.mu.Lock()
+	st.installGen++
+	offer := st.update
+	if offer == nil {
+		if !st.updateDue.IsZero() {
+			st.updateDue = time.Now()
+		}
+		st.mu.Unlock()
+		return
+	}
+	gen := st.installGen
+	snap := engineUpdateSnapshot{binPath: st.binPath, running: st.running, adopted: st.adopted}
+	st.mu.Unlock()
+
+	target, err := e.lmStudioTarget(ctx, snap.binPath)
+	var refreshed *EngineUpdateInfo
+	if err == nil && target.version == offer.CurrentVersion && target.daemon == (offer.ReleaseURL == lmStudioDaemonGuide) {
+		refreshed = lmStudioOffer(st, snap, target, offer.LatestVersion)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.installGen == gen && st.update == offer {
+		st.update = refreshed
+		if refreshed == nil {
+			st.updateDue = time.Now()
+		}
+	}
 }
 
 func (e *Executor) UpdateLMStudio(ctx context.Context) error {

@@ -74,8 +74,12 @@ func (e *Executor) checkInstalledEngineUpdate(
 		st.mu.Unlock()
 		return nil, fmt.Errorf("%s is changing state", engine)
 	}
+	// Presence reconciliation can adopt a retained daemon. Publish against
+	// the installation as observed, including any change in eligibility.
+	gen := st.installGen
 	if !st.installed {
 		st.mu.Unlock()
+		e.recordUpdate(engine, st, gen, nil)
 		return nil, nil
 	}
 	snapshot := engineUpdateSnapshot{binPath: st.binPath, port: st.port, running: st.running, adopted: st.adopted}
@@ -90,10 +94,12 @@ func (e *Executor) checkInstalledEngineUpdate(
 		return nil, err
 	}
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.revision != revision {
+	changed := st.revision != revision || st.installGen != gen
+	st.mu.Unlock()
+	if changed {
 		return nil, fmt.Errorf("%s changed during the update check", engine)
 	}
+	e.recordUpdate(engine, st, gen, result)
 	return result, nil
 }
 
