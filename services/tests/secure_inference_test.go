@@ -344,7 +344,8 @@ func mtlsClientWithIdentity(t *testing.T, clusterDir string) *http.Client {
 			TLSClientConfig: &tls.Config{
 				Certificates:       []tls.Certificate{cert},
 				InsecureSkipVerify: true,
-				MinVersion:         tls.VersionTLS12,
+				MinVersion:         tls.VersionTLS13,
+				CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768},
 			},
 		},
 	}

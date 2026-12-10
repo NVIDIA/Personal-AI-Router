@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"nvpair-shared/mtls"
 )
 
 // ClusterUUIDTXTKey is the mDNS TXT key carrying a node's cluster principal —
@@ -293,16 +295,15 @@ func (m *Mesh) matchDER(uuid string, der []byte) bool {
 // arriving after a join is served with the freshly-minted leaf — no rebind, and
 // no process restart. The per-request pin match is VerifyClientPin.
 func (m *Mesh) ServerTLSConfig() *tls.Config {
-	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
-			id, ok := m.identity()
-			if !ok || !m.Clustered() {
-				return nil, ErrNotClustered
-			}
-			return ServerTLSConfig(id.Cert), nil
-		},
+	cfg := mtls.NewConfig()
+	cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		id, ok := m.identity()
+		if !ok || !m.Clustered() {
+			return nil, ErrNotClustered
+		}
+		return ServerTLSConfig(id.Cert), nil
 	}
+	return cfg
 }
 
 // VerifyClientPin is the per-request server gate: the authenticated client must
@@ -347,22 +348,21 @@ func (m *Mesh) ClientTLSConfigAny() (*tls.Config, bool) {
 	if !ok || !m.Clustered() {
 		return nil, false
 	}
-	return &tls.Config{
-		Certificates:       []tls.Certificate{id.Cert},
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true, // the exact pinned-DER check below is the gate
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				return fmt.Errorf("server presented no certificate")
-			}
-			cert, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				return fmt.Errorf("parse server cert: %w", err)
-			}
-			if !m.matchDER(UUIDFromCert(cert), rawCerts[0]) {
-				return fmt.Errorf("server cert is not a pinned cluster member")
-			}
-			return nil
-		},
-	}, true
+	cfg := mtls.NewConfig()
+	cfg.Certificates = []tls.Certificate{id.Cert}
+	cfg.InsecureSkipVerify = true // the exact pinned-DER check below is the gate
+	cfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+		if len(rawCerts) == 0 {
+			return fmt.Errorf("server presented no certificate")
+		}
+		cert, err := x509.ParseCertificate(rawCerts[0])
+		if err != nil {
+			return fmt.Errorf("parse server cert: %w", err)
+		}
+		if !m.matchDER(UUIDFromCert(cert), rawCerts[0]) {
+			return fmt.Errorf("server cert is not a pinned cluster member")
+		}
+		return nil
+	}
+	return cfg, true
 }
