@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Divider, Stack } from '@nvidia/foundations-react-core'
 import type { BackendInfo } from '@/ui/types/engine-info'
-import type { EngineProcessStatus } from '@/shared/types/engines'
+import type { EngineProcessStatus, EngineUpdateCheckFailure } from '@/shared/types/engines'
 
 import { engineProgressKey } from '@/shared/utils/engine-progress'
 import { useConnectionStore } from '@/ui/stores/connection.store'
@@ -17,6 +17,7 @@ import { useEngineUpdateAvailableStore } from '@/ui/stores/engine-update-availab
 import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
 import type { EngineCommandType } from '@/shared/types/engine-api'
 
+import { InlineErrorBanner } from '@/ui/components/InlineErrorBanner'
 import { ConfirmModal } from '@/ui/components/ConfirmModal'
 import { ModelSection } from '@/ui/components/ModelManager/ModelSection'
 import { BackendHeader } from './BackendHeader'
@@ -55,6 +56,20 @@ function syntheticPendingStatus(
         default:
             return null
     }
+}
+
+function updateCheckMessage(failure: EngineUpdateCheckFailure): string {
+    const message = ['Couldn’t check for updates.']
+    if (failure.reason === 'github-rate-limit')
+        message.push('GitHub temporarily limited release requests from this network.')
+    message.push(
+        failure.lastSuccessAt
+            ? `Last successful check at ${new Date(failure.lastSuccessAt).toLocaleString()}.`
+            : 'No successful check this session.'
+    )
+    if (failure.nextRetryAt)
+        message.push(`PAIR will retry around ${new Date(failure.nextRetryAt).toLocaleString()}.`)
+    return message.join(' ')
 }
 
 export function BackendRow({
@@ -97,6 +112,10 @@ export function BackendRow({
     const isLocalNode = nodeId === selfId
     const updateAvailable = useEngineUpdateAvailableStore(state =>
         state.getInfo(nodeId, backend.type)
+    )
+
+    const checkFailure = useEngineStatusStore(
+        state => state.statusByNode.get(nodeId)?.get(backend.type)?.updateCheckFailure
     )
 
     const displayBackend = useMemo((): BackendInfo => {
@@ -234,6 +253,13 @@ export function BackendRow({
                         targetOs={targetOs}
                         onInstall={handleInstall}
                     />
+                    {checkFailure && (
+                        <InlineErrorBanner
+                            className="mt-4"
+                            severity="warning"
+                            message={updateCheckMessage(checkFailure)}
+                        />
+                    )}
                     <BackendUpdateBanner
                         backend={displayBackend}
                         remoteNodeName={isLocalNode ? undefined : node?.name}

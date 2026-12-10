@@ -275,10 +275,15 @@ the version for a fresh installation.
   healthy: boolean
   port: number
   update?: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? }
+  updateCheckFailure?: { reason, lastSuccessAt?, nextRetryAt? }
 }
 ```
 
 `update` is the newer release the engine manager's own update watcher last found for an installed engine, and is absent when none is known. The watcher checks the vendor shortly after startup and then about every six hours, with jitter, and publishes any change through `engine:state-changed`. Clients render `update` and do not schedule checks. Setting `NVPAIR_NO_UPDATE_CHECK` to a non-empty value turns the watcher off.
+
+A failed check publishes `updateCheckFailure` and keeps the last confirmed offer. The reason is `github-rate-limit` or `check-failed`. Times are Unix milliseconds. `lastSuccessAt` is present after a successful check for this installation in the current service session. `nextRetryAt` is the scheduled retry when automatic checks are enabled. The next successful check clears the failure. GitHub quota errors are retried around the reported reset. Other errors are retried in about 30 minutes.
+
+When the hourly GitHub REST quota is exhausted, llama.cpp, Ollama and managed vLLM on Apple Silicon can use the selected release’s public GitHub metadata. External vLLM installations use the public latest-release redirect. Managed Linux vLLM and LM Studio use their own upstream sources. Managed offers still require matching platform archives and their published SHA-256 digests. A missing or unreadable list fails the check.
 
 `LogLine` object (entry in `engine:logs`):
 ```json

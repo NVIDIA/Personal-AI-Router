@@ -53,6 +53,36 @@ describe('engine update offers reported by an engine manager', () => {
         expect(patches).toEqual(['1.2.0', null])
     })
 
+    it('publishes a failed check separately from the confirmed offer and clears it on recovery', () => {
+        const failure = {
+            reason: 'github-rate-limit',
+            lastSuccessAt: 1796810400000,
+            nextRetryAt: 1796814000000
+        }
+        const status = { engine: 'ollama', installed: true, update: available }
+        const reasons: (string | undefined)[] = []
+        unsubscribe = subscribePush(event => {
+            if (
+                event.channel === 'engines:state-changed' &&
+                event.payload.status?.engineType === 'ollama'
+            ) {
+                reasons.push(event.payload.status.updateCheckFailure?.reason)
+            }
+        })
+        state.applyEngineManagerStatus({ ...status, updateCheckFailure: failure })
+        const initial = state.getEngineInitialState()
+        expect(
+            initial.statuses.find(item => item.engineType === 'ollama')?.updateCheckFailure
+        ).toEqual(failure)
+        expect(initial.updateAvailable).toHaveLength(1)
+        state.applyEngineManagerStatus(status)
+        expect(reasons).toEqual(['github-rate-limit', undefined])
+        expect(
+            state.getEngineInitialState().statuses.find(item => item.engineType === 'ollama')
+                ?.updateCheckFailure
+        ).toBeUndefined()
+    })
+
     it('keeps offers independent per engine and drops the offer of an engine that is no longer listed', () => {
         const lmStudio = {
             currentVersion: '0.4.0',

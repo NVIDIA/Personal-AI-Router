@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -63,8 +64,8 @@ func (e *Executor) sweepUpdates(ctx context.Context) {
 		now := time.Now()
 		st.mu.Lock()
 		switch {
-		case !status.Installed:
-			st.update, st.updateDue = nil, time.Time{}
+		case !st.installed:
+			st.clearUpdateCheckLocked()
 			st.mu.Unlock()
 			continue
 		case status.Starting:
@@ -78,22 +79,9 @@ func (e *Executor) sweepUpdates(ctx context.Context) {
 		if !due {
 			continue
 		}
-		next := updateCheckInterval
-		st.mu.Lock()
-		gen := st.installGen
-		st.mu.Unlock()
-		if _, err := e.CheckEngineUpdate(ctx, engine); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
+		if _, err := e.CheckEngineUpdate(ctx, engine); err != nil && ctx.Err() == nil {
 			slog.Debug("engine update check failed", "engine", engine, "err", err)
-			next = updateRetryInterval
 		}
-		st.mu.Lock()
-		if st.installGen == gen {
-			st.updateDue = time.Now().Add(jitter(next))
-		}
-		st.mu.Unlock()
 	}
 }
 
@@ -102,28 +90,50 @@ func jitter(d time.Duration) time.Duration {
 	return d + time.Duration((rand.Float64()*0.2-0.1)*float64(d))
 }
 
-// recordUpdate stores an engine's latest offer and tells clients when it differs.
-// A result measured against an installation that has since been replaced is dropped.
-func (e *Executor) recordUpdate(engine string, st *engineState, gen uint64, info *EngineUpdateInfo) {
+// Publish the result only if it still describes the current installation and check.
+func (e *Executor) recordUpdate(engine string, st *engineState, gen uint64, info *EngineUpdateInfo, checkErr error) {
 	st.mu.Lock()
-	if st.installGen != gen {
+	if st.updateCheckGen != gen || !st.installed {
 		st.mu.Unlock()
 		return
 	}
-	changed := !reflect.DeepEqual(st.update, info)
-	st.update = info
+	now := time.Now()
+	changed := true
+	if checkErr == nil {
+		changed = st.updateCheckFailure != nil || !reflect.DeepEqual(st.update, info)
+		st.update, st.updateCheckFailure = info, nil
+		st.lastUpdateSuccess = now.UnixMilli()
+		st.updateDue = now.Add(jitter(updateCheckInterval))
+	} else {
+		failure := &EngineUpdateCheckFailure{Reason: "check-failed", LastSuccessAt: st.lastUpdateSuccess}
+		due := now.Add(jitter(updateRetryInterval))
+		var limit *githubRateLimit
+		if errors.As(checkErr, &limit) {
+			failure.Reason = "github-rate-limit"
+			if limit.retryAt.After(now) {
+				due = limit.retryAt.Add(time.Duration(rand.Float64() * float64(updateSweepInterval)))
+			}
+		}
+		if strings.TrimSpace(os.Getenv(disableUpdateCheckEnv)) == "" {
+			failure.NextRetryAt = due.UnixMilli()
+		}
+		st.updateCheckFailure, st.updateDue = failure, due
+	}
 	st.mu.Unlock()
 	if changed {
 		e.emitState(engine)
 	}
 }
 
-// retireUpdateOffer forgets the offer and its schedule when an install,
-// uninstall or update replaces the installation it was measured against. The
-// watcher then checks the replacement afresh.
+func (st *engineState) clearUpdateCheckLocked() {
+	st.update, st.updateCheckFailure, st.updateDue = nil, nil, time.Time{}
+	st.lastUpdateSuccess = 0
+	st.updateCheckGen++
+}
+
+// A replacement installation starts with a fresh schedule and check history.
 func retireUpdateOffer(st *engineState) {
 	st.mu.Lock()
-	st.update, st.updateDue = nil, time.Time{}
-	st.installGen++
+	st.clearUpdateCheckLocked()
 	st.mu.Unlock()
 }

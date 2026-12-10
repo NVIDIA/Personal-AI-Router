@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { subscribeEngineUpdateNotifications } from '@/electron/updater/engine-update-notification'
 import { publishPush } from '@/electron/service-bridge/push-bus'
 import { dismissOverviewMessage, showOverviewMessage } from '@/electron/window'
-import type { EngineUpdateAvailable } from '@/shared/types/engines'
+import type { EngineStatusData, EngineUpdateAvailable } from '@/shared/types/engines'
 import type { ServiceError } from '@/shared/types/errors'
 import type { NodeItem } from '@/shared/types/nodes'
 import type { IEngineApi } from '@/ui/api/engine-api'
@@ -89,6 +89,7 @@ afterEach(async () => {
     useErrorsStore.setState({ errors: [] })
     useConnectionStore.setState({ selfId: null })
     useNodesStore.setState({ nodes: new Map() })
+    useEngineStatusStore.setState({ statusByNode: new Map() })
     useEngineUpdateAvailableStore.setState({ entries: new Map() })
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -200,6 +201,40 @@ it('updates the selected peer using its own available version', async () => {
         useNodesStore.setState({ nodes: new Map([[peer.id, { ...peer, status: 'offline' }]]) })
     )
     expect(button('Update')?.disabled).toBe(true)
+})
+
+it('shows a failed background check in the collapsed engine row and clears it after recovery', async () => {
+    useConnectionStore.setState({ selfId: 'local-node' })
+    const status: EngineStatusData = {
+        engineType: 'ollama',
+        nodeId: 'local-node',
+        processStatus: 'stopped',
+        enginePort: null,
+        proxyPort: null
+    }
+    const nextRetryAt = new Date('2026-12-09T09:52:00Z').getTime()
+    const failure: EngineStatusData = {
+        ...status,
+        updateCheckFailure: { reason: 'github-rate-limit', nextRetryAt }
+    }
+    useEngineStatusStore.setState({
+        statusByNode: new Map([['local-node', new Map([['ollama', failure]])]])
+    })
+    await act(() =>
+        root.render(
+            createElement(BackendRow, { backend: engine, nodeId: 'local-node', statusKnown: true })
+        )
+    )
+    expect(document.body.textContent).toContain('GitHub temporarily limited release requests')
+    expect(document.body.textContent).toContain('No successful check this session.')
+    expect(document.body.textContent).toContain(new Date(nextRetryAt).toLocaleString())
+    expect(button('Update')).toBeUndefined()
+    await act(() =>
+        useEngineStatusStore.setState({
+            statusByNode: new Map([['local-node', new Map([['ollama', status]])]])
+        })
+    )
+    expect(document.body.textContent).not.toContain('Couldn’t check for updates.')
 })
 
 it('shows the managed llama.cpp build tags and dispatches Update', async () => {

@@ -368,7 +368,8 @@ expires or a status check cannot complete, allowing other devices to keep their
 previous model lists. Individual model-list fetch failures can still produce a
 successful response containing results from other engines.
 
-`EngineStatus` = `{ engine, display_name, installed, running, starting?, healthy, port }`.
+`EngineStatus` = `{ engine, display_name, installed, running, starting?, healthy, port, update?, updateCheckFailure? }`.
+A failed update check keeps the last confirmed offer. `updateCheckFailure` includes a reason (`github-rate-limit` or `check-failed`), the last successful check time for this installation in this session when known, and the scheduled retry time when enabled. See [the status contract](spec.md#6-inputs-and-outputs) for field names and units.
 `starting` is true while a start launches the engine and waits for it to be
 ready, whoever began it (a Start, install-then-start, a settings restart, a
 Load, or the restore at launch); `engine:state-changed` is pushed when it

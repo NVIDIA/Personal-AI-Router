@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -158,11 +159,11 @@ func TestRecordUpdate_DropsAResultMeasuredAgainstAReplacedInstallation(t *testin
 	st, err := e.state("ollama")
 	require.NoError(t, err)
 	st.mu.Lock()
-	startedAt := st.installGen
+	startedAt := st.updateCheckGen
 	st.mu.Unlock()
 
 	retireUpdateOffer(st)
-	e.recordUpdate("ollama", st, startedAt, &EngineUpdateInfo{LatestVersion: "1.1.0"})
+	e.recordUpdate("ollama", st, startedAt, &EngineUpdateInfo{LatestVersion: "1.1.0"}, nil)
 
 	offer, _ := cachedOffer(t, e, "ollama")
 	assert.Nil(t, offer, "a check that began before the replacement must not publish afterwards")
@@ -187,4 +188,53 @@ func TestUpdateWatcher_KeepsTheOfferWhenALaterCheckFails(t *testing.T) {
 	kept, due := cachedOffer(t, e, "ollama")
 	assert.Equal(t, offer, kept, "a transient failure keeps the last confirmed offer")
 	assert.Less(t, time.Until(due), time.Hour, "a failed check is retried soon")
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	require.NotNil(t, status.UpdateCheckFailure)
+	assert.Equal(t, "check-failed", status.UpdateCheckFailure.Reason)
+	assert.Positive(t, status.UpdateCheckFailure.LastSuccessAt)
+	assert.Equal(t, due.UnixMilli(), status.UpdateCheckFailure.NextRetryAt)
+}
+
+func TestUpdateWatcher_PublishesGitHubRateLimitAndClearsItAfterRecovery(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	releaseTransport := e.client.Transport
+	changes := &stateChanges{}
+	e.emit = changes.record
+	reset := time.Now().Add(time.Hour).Truncate(time.Second)
+	e.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "api.github.com" {
+			headers := make(http.Header)
+			headers.Set("X-RateLimit-Remaining", "0")
+			headers.Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+			return releaseAPIResponse(http.StatusForbidden, headers, "")
+		}
+		if req.URL.Host == "github.com" {
+			return releaseAPIResponse(http.StatusServiceUnavailable, nil, "")
+		}
+		return releaseTransport.RoundTrip(req)
+	})
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+
+	require.NotZero(t, changes.count(), "a failed first check must reach the desktop")
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	assert.Nil(t, status.Update)
+	require.NotNil(t, status.UpdateCheckFailure)
+	assert.Equal(t, "github-rate-limit", status.UpdateCheckFailure.Reason)
+	assert.GreaterOrEqual(t, status.UpdateCheckFailure.NextRetryAt, reset.UnixMilli())
+	assert.Zero(t, status.UpdateCheckFailure.LastSuccessAt)
+
+	e.githubLimit = githubRateLimit{} // simulate expiration of the shared quota window
+	e.client.Transport = releaseTransport
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+
+	status, err = e.Status("ollama")
+	require.NoError(t, err)
+	assert.Nil(t, status.UpdateCheckFailure)
+	require.NotNil(t, status.Update)
+	assert.Equal(t, "1.1.0", status.Update.LatestVersion)
+	assert.Equal(t, 2, changes.count())
 }

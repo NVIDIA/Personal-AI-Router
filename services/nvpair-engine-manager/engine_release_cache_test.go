@@ -23,7 +23,7 @@ func releaseAPIResponse(status int, headers http.Header, body string) (*http.Res
 }
 
 func TestGitHubRelease_PausesOtherRepositoriesUntilTheRateLimitResets(t *testing.T) {
-	check := func(name string, status int, headers http.Header, body string, wait time.Duration) {
+	check := func(name string, status int, headers http.Header, body string, wait time.Duration, publicReads int) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
@@ -32,7 +32,13 @@ func TestGitHubRelease_PausesOtherRepositoriesUntilTheRateLimitResets(t *testing
 					headers.Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
 				}
 				calls := 0
+				publicCalls := 0
 				e.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "github.com" {
+						publicCalls++
+						return releaseAPIResponse(http.StatusServiceUnavailable, nil, "")
+					}
+					require.Equal(t, "api.github.com", req.URL.Host)
 					calls++
 					if calls == 1 {
 						return releaseAPIResponse(status, headers, body)
@@ -46,6 +52,7 @@ func TestGitHubRelease_PausesOtherRepositoriesUntilTheRateLimitResets(t *testing
 				_, err = e.githubRelease(t.Context(), "ollama/ollama", "latest")
 				require.ErrorContains(t, err, reset.UTC().Format(time.RFC1123))
 				require.Equal(t, 1, calls)
+				assert.Equal(t, publicReads, publicCalls)
 
 				time.Sleep(time.Second)
 				release, err := e.githubRelease(t.Context(), "ollama/ollama", "latest")
@@ -55,9 +62,11 @@ func TestGitHubRelease_PausesOtherRepositoriesUntilTheRateLimitResets(t *testing
 			})
 		})
 	}
-	check("exhausted hourly quota", http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, "", 5*time.Minute)
-	check("explicit retry delay", http.StatusTooManyRequests, http.Header{"Retry-After": {"90"}}, "", 90*time.Second)
-	check("secondary limit without a retry header", http.StatusForbidden, nil, `{"message":"You have exceeded a secondary rate limit."}`, time.Minute)
+	check("exhausted hourly quota", http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, "", 5*time.Minute, 2)
+	check("explicit retry delay", http.StatusTooManyRequests, http.Header{"Retry-After": {"90"}}, "", 90*time.Second, 0)
+	check("secondary limit without a retry header", http.StatusForbidden, nil, `{"message":"You have exceeded a secondary rate limit."}`, time.Minute, 0)
+	check("hourly quota returned as HTTP 429", http.StatusTooManyRequests, http.Header{"X-Ratelimit-Remaining": {"0"}}, "", 5*time.Minute, 2)
+	check("secondary limit with exhausted quota", http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, `{"message":"You have exceeded a secondary rate limit."}`, 5*time.Minute, 0)
 }
 
 func TestGitHubRelease_LeavesOtherRepositoriesAvailableAfterAnAccessDenial(t *testing.T) {
