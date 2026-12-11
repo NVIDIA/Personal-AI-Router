@@ -394,13 +394,9 @@ func (s *discoveryStore) snapshot(scheduling bool) []AvailableNode {
 	out := make([]AvailableNode, 0, len(s.nodes))
 	for _, sn := range s.nodes {
 		if sn.scanner == nil && sn.manual != nil && sn.manual.manualPeerHostUUID != "" && sn.manual.IdentityVerification != noderec.IdentityPinned {
-			// Keep the configuration visible during an outage unless the same
-			// peer has a verified scanner record. Its stale manual observation
-			// supplies neither scanner state nor a direct scheduling target.
-			peer := s.nodes[sn.manual.manualPeerHostUUID].scanner
-			if scheduling || (peer != nil && peer.IdentityVerification == noderec.IdentityPinned && peer.Trusted) {
-				continue
-			}
+			// A saved address stays in nodes/list for management. Only its verified
+			// peer belongs in discovery and can be presented as a cluster node.
+			continue
 		}
 		// Explicit manual configurations independently authorize engine routing.
 		if scheduling && sn.manual == nil {

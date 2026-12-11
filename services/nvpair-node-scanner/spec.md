@@ -374,7 +374,12 @@ Workers collect public hardware previews for unverified records. Desktop and
 TUI receive hardware through broker snapshots and pushes. Discovery and pairing
 use the addresses and service ports supplied by mDNS or configured endpoints.
 A manual peer hint supplies the bootstrap node-info address and port. The
-authenticated peer response supplies the service inventory used by workers.
+authenticated peer response supplies the service inventory used by workers. For
+both discovery sources, the scanner keeps the IP reached through pinned TLS if
+the peer omits it from its own addresses. A failed refresh withdraws the peer
+once both the last verified inventory and recent inference activity are at least
+one minute old. A multicast announcement alone cannot extend that window.
+The cluster retains the peer's pin and admission across the outage.
 The split listener keeps public HTTP available while live membership gates the
 peer node inventory handler. Neither plaintext HTTP nor TLS without a
 matching peer pin can supply authenticated remote data to services.
@@ -585,7 +590,7 @@ and service ports (§7.1).
 | Malformed service or address fields | Unusable fields are ignored; usable unverified data is retained within discovery limits |
 | Missing host UUID or local-host claim | The announcement is rejected and its cached discovery observation is removed; verified peers keep their independent authenticated availability checks |
 | Peer authentication or identity mismatch | The discovery is not marked verified, the existing peer record is unchanged, and no unencrypted retry occurs |
-| Inventory/model timeout or unreachable peer | Previously read inventory is retained, measurements age, and retries use increasing intervals up to the limit |
+| Inventory/model timeout or unreachable peer | Measurements age as retries back off. A failed node-info refresh withdraws services once both authenticated inventory and successful inference are older than the availability grace period. Cluster membership persists |
 | Pin removal/replacement or local departure | Verification is cleared, affected idle connections close, routing stops using the peer, and scheduling samples are discarded; in-flight results are checked against current trust before acceptance |
 | Response arriving after a trust change | The response is discarded before records are updated or telemetry is sent |
 | Unverified UUID/name/address collision | Discovery and configuration records remain separate and cannot overwrite local or verified data |

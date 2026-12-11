@@ -369,7 +369,7 @@ func manualNodeTelemetry(status manualNodeStatus, hostUUID string) noderec.NodeT
 // manualToEnriched projects a manual node's status onto the EnrichedNode
 // the discovery store holds, so manual nodes share the single
 // discovery:get-nodes / discovery:nodes-changed snapshot with mDNS nodes.
-// Port is the node-info HTTPS port the prober attempted; scanner uses the
+// Port is populated only for an authenticated node-info response; scanner uses the
 // advertised ni port for discovered nodes. The user-entered address
 // becomes the node's host/address so the snapshot's ipAddress projection
 // can resolve it when the address is an IP literal.
@@ -391,11 +391,11 @@ func manualToEnriched(s manualNodeStatus, receivedAt time.Time) EnrichedNode {
 		ID:                   s.ID,
 		HostUUID:             hostUUID,
 		Host:                 s.Address,
-		Port:                 s.NodeInfoPort,
 		Models:               mergeModels(s.OllamaModels, s.LMStudioModels),
 		ModelsByEngine:       manualModelsByEngine(s),
 	}
 	if s.IdentityVerification == noderec.IdentityPinned {
+		en.Port = s.NodeInfoPort
 		en.DiscoveryRecordID = s.DiscoveryRecordID
 		en.Trusted = true
 		en.Clustered = true

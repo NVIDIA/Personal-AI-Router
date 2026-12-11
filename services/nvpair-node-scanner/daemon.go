@@ -607,16 +607,6 @@ func (d *daemon) authenticateCandidate(ctx context.Context, id string, candidate
 	if sample.info.HostUUID == d.reg.record().HostUUID {
 		return false
 	}
-	// A new dial-back can be the first evidence of an IP change. Keep the
-	// newly reached address and the peer's current advertised interfaces.
-	// Older configured endpoints remain candidates for a later recovery.
-	if sample.connectedIP != "" {
-		for _, previous := range d.candidates {
-			if previous.peerRecordID == sample.recordID && previous.connectedIP != sample.connectedIP {
-				previous.connectedIP = ""
-			}
-		}
-	}
 	candidate.peerUUID = sample.info.HostUUID
 	candidate.peerRecordID = sample.recordID
 	candidate.connectedIP = sample.connectedIP
@@ -673,15 +663,13 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode, m
 			return peerInfoSample{}, false
 		}
 		var connectedIP string
-		if manualRecordID != "" {
-			trace := &httptrace.ClientTrace{GotConn: func(connection httptrace.GotConnInfo) {
-				host, _, err := net.SplitHostPort(connection.Conn.RemoteAddr().String())
-				if ip := net.ParseIP(host); err == nil && ip != nil {
-					connectedIP = ip.String()
-				}
-			}}
-			req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-		}
+		trace := &httptrace.ClientTrace{GotConn: func(connection httptrace.GotConnInfo) {
+			host, _, err := net.SplitHostPort(connection.Conn.RemoteAddr().String())
+			if ip := net.ParseIP(host); err == nil && ip != nil {
+				connectedIP = ip.String()
+			}
+		}}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 		resp, err := client.Do(req)
 		if err != nil {
 			return peerInfoSample{}, false
@@ -794,23 +782,22 @@ func (d *daemon) removeManualPeerCandidate(id string) {
 	d.enrichHosts.forget(hostKey{recordKey: id, service: noderec.ServiceNodeInfo})
 }
 
-// peerServiceAddresses keeps authenticated manual addresses locally, ahead of
+// peerServiceAddresses keeps authenticated dial addresses locally, ahead of
 // the peer's ranked addresses. Scanner never republishes them as its own
 // announcement or modifies the peer's service descriptor. Caller holds peerMu.
-func (d *daemon) peerServiceAddresses(uuid, recordID string, advertised []string) []string {
-	var manual []string
-	for _, candidate := range d.candidates {
-		if candidate.manualRecordID == recordID && candidate.peerUUID == uuid &&
-			candidate.connectedIP != "" && !slices.Contains(advertised, candidate.connectedIP) {
-			manual = append(manual, candidate.connectedIP)
+func (d *daemon) peerServiceAddresses(uuid, recordID string, advertised []string, connectedIP string) []string {
+	if connectedIP == "" {
+		for _, candidate := range d.candidates {
+			if candidate.peerRecordID == recordID && candidate.peerUUID == uuid && candidate.connectedIP != "" {
+				connectedIP = candidate.connectedIP
+				break
+			}
 		}
 	}
-	if len(manual) == 0 {
+	if connectedIP == "" || slices.Contains(advertised, connectedIP) {
 		return advertised
 	}
-	slices.Sort(manual)
-	addresses := append(slices.Compact(manual), advertised...)
-	return addresses[:min(len(addresses), noderec.MaxAdvertisedIPs)]
+	return append([]string{connectedIP}, advertised[:min(len(advertised), noderec.MaxAdvertisedIPs-1)]...)
 }
 
 // withdrawManualPeerAddresses removes a retired endpoint contribution while
@@ -826,7 +813,7 @@ func (d *daemon) withdrawManualPeerAddresses(uuid string) {
 	if len(advertised) == 0 {
 		return
 	}
-	addresses := d.peerServiceAddresses(uuid, node.DiscoveryRecordID, advertised)
+	addresses := d.peerServiceAddresses(uuid, node.DiscoveryRecordID, advertised, "")
 	if slices.Equal(addresses, node.CandidateIPs()) {
 		return
 	}
@@ -887,7 +874,17 @@ func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
 	for key, port := range info.Peer.Services {
 		services[key] = noderec.ServiceStatus{Port: port}
 	}
-	addresses := d.peerServiceAddresses(info.HostUUID, sample.recordID, info.Peer.Addresses)
+	// An authenticated refresh or dial-back can reveal an IP change. Keep the
+	// newly reached address and the peer's current advertised interfaces.
+	// Older configured endpoints remain candidates for a later recovery.
+	if sample.connectedIP != "" {
+		for _, previous := range d.candidates {
+			if previous.peerRecordID == sample.recordID && previous.connectedIP != sample.connectedIP {
+				previous.connectedIP = ""
+			}
+		}
+	}
+	addresses := d.peerServiceAddresses(info.HostUUID, sample.recordID, info.Peer.Addresses, sample.connectedIP)
 	node := noderec.DirectoryNode{
 		DiscoveryRecordID: sample.recordID, IdentityVerification: noderec.IdentityPinned,
 		HostUUID: info.HostUUID, ClusterUUID: *info.ClusterUUID, Trusted: true,
@@ -972,7 +969,7 @@ func (d *daemon) onBrowse(ev DiscoveryEvent) {
 	candidate := &discoveryCandidate{node: node, pending: true}
 	if previous := d.candidates[node.DiscoveryRecordID]; previous != nil &&
 		previous.node.HostUUID == node.HostUUID && previous.node.ClusterUUID == node.ClusterUUID {
-		candidate.peerUUID, candidate.peerRecordID = previous.peerUUID, previous.peerRecordID
+		candidate.peerUUID, candidate.peerRecordID, candidate.connectedIP = previous.peerUUID, previous.peerRecordID, previous.connectedIP
 	}
 	d.candidates[node.DiscoveryRecordID] = candidate
 	if node.HostUUID == candidate.peerUUID && d.candidatePeerCurrent(candidate) {
@@ -1360,7 +1357,7 @@ func (d *daemon) watchAddress(ctx context.Context) {
 	}
 }
 
-// retainedPeerGrace gives peers without an associated discovery a minute without
+// retainedPeerGrace gives peers a minute without
 // authenticated inventory before removal. Recent inference also keeps them.
 const retainedPeerGrace = time.Minute
 
@@ -1601,7 +1598,7 @@ func (d *daemon) dispatchTelemetry(
 
 // refreshNodeTelemetryCandidates reads the current canonical peer target once
 // for inventory and scheduling. Failed reads retain inventory while samples age;
-// a retained peer can expire after its discoveries and availability evidence end.
+// an announcement alone cannot keep stale services routable.
 func (d *daemon) refreshNodeTelemetryCandidates(ctx context.Context, hostUUID string, hosts []string, niPort int) bool {
 	node, ok := d.dir.get(hostUUID)
 	if !ok || node.IdentityVerification != noderec.IdentityPinned || node.Services[noderec.ServiceNodeInfo].Port != niPort || !slices.Equal(node.CandidateIPs(), hosts) {
@@ -1625,7 +1622,7 @@ func (d *daemon) refreshNodeTelemetryCandidates(ctx context.Context, hostUUID st
 	return true
 }
 
-// expireRetainedPeer removes an unavailable peer with no associated discovery.
+// expireRetainedPeer withdraws services when authenticated evidence expires.
 // The caller has just failed to refresh target. Membership and pins stay.
 func (d *daemon) expireRetainedPeer(target noderec.DirectoryNode) {
 	d.peerMu.Lock()
@@ -1641,14 +1638,9 @@ func (d *daemon) expireRetainedPeer(target noderec.DirectoryNode) {
 	// to this peer. Retry that hostname without making the directory wait for
 	// the retained peer's liveness grace period.
 	for _, candidate := range d.candidates {
-		if candidate.manualRecordID == peer.DiscoveryRecordID && !candidate.pending {
+		if candidate.peerRecordID == peer.DiscoveryRecordID && !candidate.pending {
 			candidate.pending = true
 			d.wakeAuthentication()
-		}
-	}
-	for _, candidate := range d.candidates {
-		if candidate.manualRecordID == "" && candidate.peerUUID == target.HostUUID {
-			return
 		}
 	}
 	if d.peerEvidenceFresh(peer.HostUUID) {
@@ -1658,7 +1650,7 @@ func (d *daemon) expireRetainedPeer(target noderec.DirectoryNode) {
 	d.dir.remove(peer.HostUUID)
 	d.emit(noderec.NotifyNodeRemoved, peer)
 	for _, candidate := range d.candidates {
-		if candidate.manualRecordID == peer.DiscoveryRecordID {
+		if candidate.peerRecordID == peer.DiscoveryRecordID {
 			candidate.peerUUID, candidate.peerRecordID, candidate.connectedIP = "", "", ""
 		}
 	}

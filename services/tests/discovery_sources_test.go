@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"nvpair-shared/clustertrust"
+	"nvpair-shared/enginesettings"
 	serviceerrors "nvpair-shared/errors"
 	"nvpair-shared/jsonrpc"
 	"nvpair-shared/noderec"
@@ -44,11 +45,12 @@ func startPairedServices(t *testing.T, cluster *interNodeCluster) pairedServiceF
 		return mux
 	}
 	service(noderec.ServiceCluster)
+	// This peer is reachable through loopback but reports only a private interface.
 	info := noderec.NodeInfo{
 		HostUUID: cluster.peerUUID, ClusterUUID: &cluster.peerUUID,
 		CPU: &noderec.CPUInfo{Name: "fixture CPU", Cores: 16}, Memory: &noderec.MemoryInfo{TotalBytes: 1 << 35},
 		GPUs: []noderec.GPUInfo{{Name: "fixture GPU", VramBytes: 1 << 34, UtilizationPercent: 75}}, TelemetryValid: true,
-		Peer: &noderec.PeerMetadata{Name: "paired-DGX", Addresses: []string{"127.0.0.1"}, Services: services},
+		Peer: &noderec.PeerMetadata{Name: "paired-DGX", Addresses: []string{"192.0.2.1"}, Services: services},
 	}
 	models := []string{"alpha:latest", "org/beta", "org/gamma", "org/qwen"}
 	byEngine := map[string][]string{"ollama": {models[0]}, "lmstudio": {models[1]}, "llamacpp": {models[2]}, "vllm": {models[3]}}
@@ -136,6 +138,17 @@ func TestPairedDiscovery_ExposesPeerServicesFromEitherSource(t *testing.T) {
 		}
 		cluster := newInterNodeCluster(t)
 		fixture := startPairedServices(t, cluster)
+		// Give this broker its own Ollama listener. Windows allows a wildcard
+		// listener to overlap a real engine listening on loopback at the same port.
+		ports := freePorts(t, 2)
+		journal, err := json.Marshal(map[string]any{"ollama": map[string]any{
+			"explicit": true, "snapshot": enginesettings.Snapshot{
+				Engine: "ollama", Phase: "idle", Revision: 1, AppliedRevision: 1,
+				Settings: enginesettings.Config{ProxyPort: ports[0], ServerPort: ports[1]},
+			},
+		}})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(cluster.nodeDir), "engine-settings-operations.json"), journal, 0o600))
 		stdin, msgs, _, stop := startBrokerWithDirs(t, t.TempDir(), cluster.nodeDir,
 			"--manual-nodes-path", manualNodesBin, "--proxy-path", proxyBin, "--proxy-engines", "ollama,lmstudio,llamacpp,vllm",
 			"--engine-manager-path", engineMgrBin, "--workload-manager-path", workloadMgrBin, "--errors-path", errorsBin,
@@ -200,6 +213,7 @@ func TestPairedDiscovery_ExposesPeerServicesFromEitherSource(t *testing.T) {
 				proxyPort := waitEngineProxyReady(t, engine+"-proxy", stdin, msgs, 15*time.Second)
 				path := "/v1/chat/completions"
 				if engine == "ollama" {
+					require.Equal(t, ports[0], proxyPort, "exercise the isolated broker listener")
 					path = "/api/chat"
 				}
 				endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", proxyPort, path)

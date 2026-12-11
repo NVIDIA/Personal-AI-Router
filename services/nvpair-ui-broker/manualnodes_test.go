@@ -542,9 +542,8 @@ func TestManualPeerHints_KeepVerifiedAddressDuringNodeInfoOutage(t *testing.T) {
 	assert.Equal(t, status.ID, b.manualAliasForKey("peer"))
 
 	b.store.Remove("peer", sourceScanner)
-	nodes = b.store.Snapshot()
-	require.Len(t, nodes, 1)
-	assert.Equal(t, noderec.IdentityUnverified, nodes[0].IdentityVerification)
+	assert.Empty(t, b.store.Snapshot())
+	assert.Equal(t, "peer", b.manualNodeStatuses[status.ID].peerHostUUID)
 	assert.Empty(t, b.store.SchedulingSnapshot())
 }
 
@@ -575,9 +574,7 @@ func TestManualPeerHints_WithdrawRevokedPinWithoutCreatingPlaintextTarget(t *tes
 	assert.Empty(t, readManualPeerHints(t, hints))
 	sendManualStatus(t, b, "node/updated", status.withoutVerification())
 	assert.Empty(t, readManualPeerHints(t, hints))
-	nodes := b.store.Snapshot()
-	require.Len(t, nodes, 1)
-	assert.Empty(t, nodes[0].Models)
+	assert.Empty(t, b.store.Snapshot())
 	bridge := &b.ollamaState().manualBridge
 	bridge.mu.Lock()
 	defer bridge.mu.Unlock()
@@ -600,10 +597,7 @@ func TestManualPeerBinding_RejectsAnAddressNowAnsweringForAnotherPeer(t *testing
 
 	assert.Empty(t, readManualPeerHints(t, hints))
 	assert.Empty(t, b.store.SchedulingSnapshot())
-	nodes := b.store.Snapshot()
-	require.Len(t, nodes, 1)
-	assert.Equal(t, noderec.IdentityUnverified, nodes[0].IdentityVerification)
-	assert.Empty(t, nodes[0].Models)
+	assert.Empty(t, b.store.Snapshot())
 }
 
 func TestManualPeerBinding_RetriesPersistenceOnNextVerifiedProbe(t *testing.T) {

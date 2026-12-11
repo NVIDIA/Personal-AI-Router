@@ -128,6 +128,7 @@ The single front door every PAIR client talks to, and the supervisor of every ot
 - Maintain a source-aware discovery store keyed by host UUID for local/pinned
   records and by independent discovery record ID for unverified records. Claimed
   UUIDs, names, and addresses cannot merge unverified data into verified records.
+  When a saved address loses verification for its bound peer, it stays in `nodes/list` for removal or editing. Discovery and scheduling omit the alias so it cannot appear as a new invitation target.
 - Cache full accepted hardware with source receipt time, retain elapsed sample
   age across queries/replay and unrelated directory changes, and withdraw it
   when its source, proof, or target changes. Expose `info` only on client views.

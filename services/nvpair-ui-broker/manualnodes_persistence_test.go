@@ -74,9 +74,7 @@ func TestReplayPersistedManualNodes_ResendsSavedNodesToWorker(t *testing.T) {
 		ID: "lab", Address: "node.local", OllamaUp: true, OllamaPort: 11434,
 		OllamaModels: []string{"model"},
 	})
-	nodes := b.store.Snapshot()
-	require.Len(t, nodes, 1)
-	assert.Empty(t, nodes[0].Models)
+	assert.Empty(t, b.store.Snapshot())
 	assert.Empty(t, b.store.SchedulingSnapshot())
 }
 
