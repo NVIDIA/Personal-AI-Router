@@ -7,8 +7,7 @@ const DEFAULT_INVITE_ERROR = `Could not invite that node. Check the IP address, 
 
 /**
  * Shown when a pairing session was torn down and can no longer be answered
- * (a wrong PIN evicts the backend session, `-32001`). The invite is terminal;
- * the user must restart the flow with a fresh invite.
+ * after expiry, cancellation or terminal failure.
  */
 const INVITE_SESSION_ENDED_MESSAGE =
     'This invitation is no longer valid — ask the inviting node to send a new one.'
@@ -24,9 +23,7 @@ export function formatClusterInviteError(message: string | null | undefined): st
     const normalizedMessage = message ?? DEFAULT_INVITE_ERROR
     const normalized = normalizedMessage.toLowerCase()
 
-    // A wrong PIN evicts the backend pairing session, so a stale retry surfaces
-    // `-32001: invite session evicted`. Normalize it (and any raw wrong-PIN
-    // text) to the terminal "no longer valid" copy instead of leaking the code.
+    // A stale submission can reach the service after the session was evicted.
     if (
         normalized.includes('-32001') ||
         normalized.includes('invite session evicted') ||

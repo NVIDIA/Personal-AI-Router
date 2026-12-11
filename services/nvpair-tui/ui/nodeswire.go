@@ -95,10 +95,11 @@ type clusterNode struct {
 // clusterInvite is the broker-facing view of a pairing session
 // (cluster:invite-received push / cluster:invite-node result).
 type clusterInvite struct {
-	InviteID     string  `json:"inviteId"`
-	FromNodeName string  `json:"fromNodeName"`
-	Pin          *string `json:"pin"`
-	State        string  `json:"state"`
+	AttemptsRemaining int     `json:"attemptsRemaining"`
+	InviteID          string  `json:"inviteId"`
+	FromNodeName      string  `json:"fromNodeName"`
+	Pin               *string `json:"pin"`
+	State             string  `json:"state"`
 }
 
 // manualNode is the subset of nvpair-manual-nodes' ManualNodeStatus

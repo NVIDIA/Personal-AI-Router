@@ -12,7 +12,7 @@ type BridgeState = ReturnType<typeof getModularBridgeState>
 
 const mocks = vi.hoisted(() => ({
     state: {
-        prunePendingInvite: vi.fn<BridgeState['prunePendingInvite']>()
+        reconcilePendingInvite: vi.fn<BridgeState['reconcilePendingInvite']>()
     },
     supervisor: {
         callProcess: vi.fn<Supervisor['callProcess']>(),
@@ -87,4 +87,16 @@ describe('cluster pairing RPC timeouts', () => {
 
         expect(timeoutFor('cluster:invite-status')).toBeUndefined()
     })
+})
+
+it('relays the inviter’s remaining attempts to the caller and pending snapshot', async () => {
+    const retry = { ...pendingInvite, attemptsRemaining: 1 }
+    mocks.supervisor.callProcess.mockResolvedValueOnce(retry)
+    const result = await handleServiceBridgeInvoke('cluster:respond-to-invite', {
+        inviteId: retry.inviteId,
+        accept: true,
+        pin: '123456'
+    })
+    expect(result).toEqual(retry)
+    expect(mocks.state.reconcilePendingInvite).toHaveBeenCalledWith(retry)
 })

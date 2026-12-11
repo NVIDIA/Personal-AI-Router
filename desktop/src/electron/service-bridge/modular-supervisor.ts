@@ -894,7 +894,7 @@ class ModularSupervisor {
                         inviteId: invite.inviteId
                     })
                 )
-                if (status.state !== 'pending') state.prunePendingInvite(invite.inviteId)
+                state.reconcilePendingInvite(status)
             } catch (err) {
                 // `-32001` (unknown inviteId) means the cluster-manager evicted the
                 // session (terminal or process restart): the invite can never be
@@ -1343,8 +1343,8 @@ class ModularSupervisor {
      *   invite; drop it so the receiver's PIN prompt dismisses at once.
      * - `cluster:invite-expired`: an unanswered invite hit its TTL. Emitted on
      *   the receiver too, so drop any matching inbound invite.
-     * - `cluster:invite-failed`: a terminal pairing failure (a wrong PIN evicts
-     *   the session); drop any matching inbound invite.
+     * - `cluster:invite-failed`: terminal pairing failure or PIN attempts exhausted.
+     *   Drop any matching inbound invite.
      * - `nodes:changed`: full membership snapshot.
      * - `cluster:identity-changed`: the local clusterId originated here (create or
      *   adopt-on-join); persist it to node-settings (the cluster_id owner) and
@@ -1387,7 +1387,6 @@ class ModularSupervisor {
             return
         }
         if (notification.method === 'cluster:invite-failed') {
-            // Terminal pairing failure — a wrong PIN evicts the session.
             // The inviter emits this; on the sender the outbound invite lives in
             // the renderer pairing hook, reconciled via the cluster:invite-status
             // poll, so this is normally a no-op here. Prune any matching inbound
