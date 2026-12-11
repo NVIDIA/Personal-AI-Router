@@ -22,6 +22,7 @@ import (
 )
 
 type EngineUpdateInfo struct {
+	vllmPlan       *vllmPlan
 	CurrentVersion string `json:"currentVersion"`
 	LatestVersion  string `json:"latestVersion"`
 	ReleaseURL     string `json:"releaseUrl"`
