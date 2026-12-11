@@ -283,7 +283,10 @@ the managed environment’s `uv` to resolve binary dependencies before offering
 an update. If the Metal plugin needs build metadata for its commit-pinned MLX
 sources, PAIR verifies the wheel pair during discovery and resolves the full set
 when the user selects Update, before stopping the current engine. The installer
-uses the selected wheel hashes and exact source commits.
+uses the selected wheel hashes and exact source commits. On Linux, changing
+the driver after discovery still permits the update if the driver supports
+the selected wheel. If the reported CUDA version is too low, PAIR withdraws the
+offer before stopping the engine and schedules a fresh check.
 When a newer release lacks compatible packages, PAIR reports the constraint
 and can offer an older compatible release.
 

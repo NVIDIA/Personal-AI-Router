@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -67,7 +68,8 @@ func TestCheckVLLMRelease_OffersAnExternalUpdateOnlyForAnIdentifiedServer(t *tes
 	}, offer)
 }
 
-func TestUpdateVLLM_RebuildsAtTheCanonicalPathAndPreservesModels(t *testing.T) {
+func managedVLLMUpdateFixture(t *testing.T) (*Executor, *engineState, string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("vLLM is supported on Linux and Apple Silicon")
 	}
@@ -121,6 +123,11 @@ for package in ["vllm", "vllm-metal"]:
 	weights := filepath.Join(platform.ModelsDir, "weights")
 	require.NoError(t, os.WriteFile(weights, []byte("model data"), 0o600))
 	mockVLLMManagedRelease(t, ex, st.installDir)
+	return ex, st, weights
+}
+
+func TestUpdateVLLM_RebuildsAtTheCanonicalPathAndPreservesModels(t *testing.T) {
+	ex, st, weights := managedVLLMUpdateFixture(t)
 	offer, err := ex.CheckEngineUpdate(t.Context(), "vllm")
 	require.NoError(t, err)
 	require.NotNil(t, offer)
@@ -129,7 +136,7 @@ for package in ["vllm", "vllm-metal"]:
 
 	// After discovery, only the verified bootstrap should need a release request.
 	ex.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		require.Equal(t, platform.Install.Fetch.URL, req.URL.String())
+		require.Equal(t, st.bundledInstall.Fetch.URL, req.URL.String())
 		return releaseAPIResponse(http.StatusOK, nil, "test bootstrap")
 	})
 	require.NoError(t, ex.UpdateVLLM(t.Context()))
@@ -142,6 +149,77 @@ for package in ["vllm", "vllm-metal"]:
 	model, err := os.ReadFile(weights)
 	require.NoError(t, err)
 	assert.Equal(t, "model data", string(model))
+}
+
+func TestUpdateVLLM_InstallsOfferedWheelAfterCompatibleDriverDowngrade(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("CUDA driver compatibility applies to Linux")
+	}
+	ex, st, _ := managedVLLMUpdateFixture(t)
+	setVLLMTestCUDA(t, st.installDir, "13.3")
+	offer, err := ex.CheckEngineUpdate(t.Context(), "vllm")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+
+	setVLLMTestCUDA(t, st.installDir, "13.2") // The offered wheel was built for CUDA 13.2.
+	ex.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, st.bundledInstall.Fetch.URL, req.URL.String())
+		return releaseAPIResponse(http.StatusOK, nil, "test bootstrap")
+	})
+	require.NoError(t, ex.UpdateEngine(t.Context(), "vllm"))
+	installed, err := installedVLLMVersions(t.Context(), st.binPath, false)
+	require.NoError(t, err)
+	assert.Equal(t, offer.LatestVersion, installed.Core)
+}
+
+func TestUpdateVLLM_WithdrawsOfferWhenDriverCannotRunWheel(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("CUDA driver compatibility applies to Linux")
+	}
+	for _, version := range []string{"13.0", "12.9"} {
+		t.Run("driver supports CUDA "+version, func(t *testing.T) {
+			ex, st, _ := managedVLLMUpdateFixture(t)
+			changes := &stateChanges{}
+			ex.emit = changes.record
+			dueNow(t, ex, "vllm")
+			ex.sweepUpdates(t.Context())
+			status, err := ex.Status("vllm")
+			require.NoError(t, err)
+			offer := status.Update
+			require.NotNil(t, offer)
+			setVLLMTestCUDA(t, st.installDir, version)
+
+			err = ex.UpdateEngine(t.Context(), "vllm")
+			require.ErrorContains(t, err, "13.2")
+			assert.ErrorContains(t, err, version)
+			status, err = ex.Status("vllm")
+			require.NoError(t, err)
+			assert.Nil(t, status.Update)
+			changes.mu.Lock()
+			published := append([]EngineStatus(nil), changes.states...)
+			changes.mu.Unlock()
+			require.NotEmpty(t, published)
+			assert.Nil(t, published[len(published)-1].Update)
+			installed, err := installedVLLMVersions(t.Context(), st.binPath, false)
+			require.NoError(t, err)
+			assert.Equal(t, "0.34.0", installed.Core)
+
+			ex.sweepUpdates(t.Context())
+			st.mu.Lock()
+			nextCheck := time.Until(st.updateDue)
+			st.mu.Unlock()
+			assert.Positive(t, nextCheck)
+			assert.Less(t, nextCheck, updateSweepInterval)
+			next, err := ex.CheckEngineUpdate(t.Context(), "vllm")
+			require.NoError(t, err)
+			assert.Nil(t, next)
+			setVLLMTestCUDA(t, st.installDir, "13.2")
+			next, err = ex.CheckEngineUpdate(t.Context(), "vllm")
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, offer.LatestVersion, next.LatestVersion)
+		})
+	}
 }
 
 func TestRebuildVLLMInstall_RestoresOriginalWhenCandidateCannotStart(t *testing.T) {

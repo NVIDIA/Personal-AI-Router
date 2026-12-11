@@ -23,12 +23,13 @@ import (
 )
 
 const vllmCheckTimeout = 3 * time.Minute
+const vllmMinCUDA = 130
 
 const vllmCompatibilityID = "engine-manager:vllm-update-compatibility"
 
 // Keep the hash-locked dependencies with the offer on the node that owns it.
 type vllmPlan struct {
-	cuda         int
+	requiredCUDA int // Minimum supported driver capability for this Linux wheel; zero on Metal.
 	version      string
 	requirements string
 	metalWheels  []string // Verified roots whose source dependencies need an explicit update.
@@ -70,7 +71,7 @@ func vllmPlatformFor(ctx context.Context, python string) (vllmPlatform, error) {
 		major, _ := strconv.Atoi(match[1])
 		minor, _ := strconv.Atoi(match[2])
 		host.cuda = major*10 + minor
-		if host.cuda < 130 {
+		if host.cuda < vllmMinCUDA {
 			return host, &vllmIncompatible{"PAIR’s Linux vLLM installer requires an NVIDIA driver supporting CUDA 13 or newer."}
 		}
 	}
@@ -127,8 +128,8 @@ func (e *Executor) managedVLLMPlan(ctx context.Context, st *engineState, bin str
 	}
 	var blocked string
 	for _, v := range versions {
-		args, err := e.vllmWheelRequirements(ctx, v, host, index.Releases[v])
-		plan := &vllmPlan{version: v, cuda: host.cuda}
+		args, requiredCUDA, err := e.vllmWheelRequirements(ctx, v, host, index.Releases[v])
+		plan := &vllmPlan{version: v, requiredCUDA: requiredCUDA}
 		if err == nil {
 			uv := filepath.Join(st.installDir, "uv", "uv")
 			plan.requirements, err = compileVLLMRequirements(ctx, uv, python, v, args)
@@ -245,9 +246,10 @@ func wheelMatches(name, prefix string, tags []string) bool {
 	return false
 }
 
-func (e *Executor) vllmWheelRequirements(ctx context.Context, v string, host vllmPlatform, wheels []vllmWheel) ([]string, error) {
+func (e *Executor) vllmWheelRequirements(ctx context.Context, v string, host vllmPlatform, wheels []vllmWheel) ([]string, int, error) {
 	if host.metal {
-		return e.vllmMetalRequirements(ctx, v, host.tags)
+		inputs, err := e.vllmMetalRequirements(ctx, v, host.tags)
+		return inputs, 0, err
 	}
 
 	for _, w := range wheels {
@@ -256,14 +258,15 @@ func (e *Executor) vllmWheelRequirements(ctx context.Context, v string, host vll
 		}
 		u, err := url.Parse(w.URL)
 		if err != nil || u.Scheme != "https" || u.Host != "files.pythonhosted.org" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || path.Base(u.Path) != w.Filename || !sha256Re.MatchString(w.Digests.SHA256) {
-			return nil, errors.New("invalid vLLM wheel URL or SHA-256 from PyPI")
+			return nil, 0, errors.New("invalid vLLM wheel URL or SHA-256 from PyPI")
 		}
-		if err := e.checkVLLMCUDAWheel(ctx, v, w.Filename, host.cuda); err != nil {
-			return nil, err
+		requiredCUDA, err := e.vllmWheelCUDA(ctx, v, w.Filename, host.cuda)
+		if err != nil {
+			return nil, 0, err
 		}
-		return []string{"vllm @ " + w.URL + "#sha256=" + w.Digests.SHA256}, nil
+		return []string{"vllm @ " + w.URL + "#sha256=" + w.Digests.SHA256}, max(vllmMinCUDA, requiredCUDA), nil
 	}
-	return nil, &vllmIncompatible{"PyPI has no matching Linux wheel for this CPU architecture, Python and glibc version."}
+	return nil, 0, &vllmIncompatible{"PyPI has no matching Linux wheel for this CPU architecture, Python and glibc version."}
 }
 
 func (e *Executor) vllmMetalRequirements(ctx context.Context, v string, tags []string) ([]string, error) {
@@ -306,15 +309,15 @@ func (e *Executor) vllmMetalRequirements(ctx context.Context, v string, tags []s
 
 // Compare the default wheel's URL with the vendor's CUDA-specific indexes.
 // A filename alone does not identify which toolkit built PyPI's default wheel.
-func (e *Executor) checkVLLMCUDAWheel(ctx context.Context, v, name string, cuda int) error {
+func (e *Executor) vllmWheelCUDA(ctx context.Context, v, name string, cuda int) (int, error) {
 	base := "https://wheels.vllm.ai/" + v + "/"
 	platforms, err := e.vllmIndexLinks(ctx, base)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defaults, err := e.vllmIndexLinks(ctx, base+"vllm/")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var wheel string
 	for _, u := range defaults {
@@ -323,7 +326,7 @@ func (e *Executor) checkVLLMCUDAWheel(ctx context.Context, v, name string, cuda 
 			break
 		}
 	}
-	var available []string
+	var variants []int
 	for _, u := range platforms {
 		variant, ok := strings.CutPrefix(u.String(), base+"cu")
 		if !ok {
@@ -333,22 +336,33 @@ func (e *Executor) checkVLLMCUDAWheel(ctx context.Context, v, name string, cuda 
 		if err != nil || "cu"+strconv.Itoa(n)+"/" != strings.TrimPrefix(u.String(), base) {
 			continue
 		}
+		variants = append(variants, n)
+	}
+	// Several indexes can point to the same artifact. Keep the lowest
+	// published CUDA variant that actually contains the selected wheel.
+	slices.Sort(variants)
+	var available []string
+	for _, n := range variants {
 		available = append(available, fmt.Sprintf("%d.%d", n/10, n%10))
 		if n > cuda || wheel == "" {
 			continue
 		}
-		files, err := e.vllmIndexLinks(ctx, u.String()+"vllm/")
+		files, err := e.vllmIndexLinks(ctx, fmt.Sprintf("%scu%d/vllm/", base, n))
+		var missing *vllmIncompatible
+		if errors.As(err, &missing) {
+			continue // This variant has no vLLM wheel index.
+		}
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if slices.ContainsFunc(files, func(link *url.URL) bool { return link.String() == wheel }) {
-			return nil
+			return n, nil
 		}
 	}
 	if len(available) == 0 {
-		return &vllmIncompatible{"Upstream has not identified a CUDA build for this release."}
+		return 0, &vllmIncompatible{"Upstream has not identified a CUDA build for this release."}
 	}
-	return &vllmIncompatible{fmt.Sprintf("The driver supports CUDA %d.%d. The default wheel could not be matched to a supported toolkit (published CUDA variants: %s).", cuda/10, cuda%10, strings.Join(available, ", "))}
+	return 0, &vllmIncompatible{fmt.Sprintf("The driver supports CUDA %d.%d. The default wheel could not be matched to a supported toolkit (published CUDA variants: %s).", cuda/10, cuda%10, strings.Join(available, ", "))}
 }
 
 func (e *Executor) vllmIndexLinks(ctx context.Context, endpoint string) ([]*url.URL, error) {

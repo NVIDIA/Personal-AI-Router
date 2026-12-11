@@ -97,11 +97,14 @@ func (e *Executor) updateVLLM(ctx context.Context, st *engineState) error {
 			return err
 		}
 		host, err := vllmPlatformFor(ctx, python)
+		if host.cuda > 0 && host.cuda < plan.requiredCUDA {
+			retireUpdateOffer(st)
+			e.emitState(engines.NameVLLM)
+			return fmt.Errorf("this vLLM update requires CUDA %d.%d, but the driver supports %d.%d. Check for compatible updates again",
+				plan.requiredCUDA/10, plan.requiredCUDA%10, host.cuda/10, host.cuda%10)
+		}
 		if err != nil {
 			return err
-		}
-		if host.cuda < plan.cuda {
-			return errors.New("NVIDIA driver support changed. Check for vLLM updates again.")
 		}
 	}
 	target := plan.version

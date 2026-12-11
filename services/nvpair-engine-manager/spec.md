@@ -257,7 +257,11 @@ locks the binary dependencies and hashes. When Metal requires build metadata
 from commit-pinned MLX projects, explicit Update completes the dependency lock
 before stopping the engine. Background checks never run source builds. Compatibility
 warnings use the existing service error stream. The bundled recipe supplies
-the version for a fresh installation.
+the version for a fresh installation. A Linux offer retains the CUDA requirement
+of its selected wheel. Update compares it with the current driver's reported
+support before stopping the engine. If the driver reports a lower capability,
+the service withdraws the offer, publishes the updated engine state, and
+resets the discovery schedule.
 
 ## 6. Inputs and Outputs
 
