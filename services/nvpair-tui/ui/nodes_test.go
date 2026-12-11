@@ -19,10 +19,13 @@ import (
 )
 
 func TestPairingResult_KeepsPINPromptForRemainingAttempts(t *testing.T) {
-	test := func(name string, remaining int, message string) {
+	test := func(name string, width, height, remaining int, message string) {
 		t.Run(name, func(t *testing.T) {
 			v := newNodesView(nil)
-			v.Update(inviteReceived(t, "open-invite", "Spark"))
+			m := newTestModel(v)
+			m.width, m.height = width, height
+			v.Update(inviteReceived(t, "open-invite", "workstation-in-the-rendering-lab"))
+			v.Update(inviteReceived(t, "queued-invite", "Spark"))
 			v.answering = "open-invite"
 			v.Update(pairingResultMsg{inviteID: "open-invite", state: inviteStatePending, attemptsRemaining: remaining})
 
@@ -30,11 +33,13 @@ func TestPairingResult_KeepsPINPromptForRemainingAttempts(t *testing.T) {
 			assert.Equal(t, "open-invite", v.inbound.InviteID)
 			assert.Equal(t, nodesInputPin, v.mode)
 			assert.Empty(t, v.input.Value())
-			assert.Contains(t, v.inboundPrompt(), message)
+			frame := m.View()
+			assert.Contains(t, frame, message)
+			assert.Contains(t, frame, "PIN from the inviting node")
 		})
 	}
-	test("first incorrect PIN", 2, "2 attempts remaining")
-	test("second incorrect PIN", 1, "1 attempt remaining")
+	test("first incorrect PIN at 80 columns", 80, 24, 2, "2 attempts remaining")
+	test("second incorrect PIN at minimum terminal size", minTerminalWidth, minTerminalHeight, 1, "1 attempt remaining")
 }
 
 func TestPairingResult_ExpiredInviteCannotReopenPINPrompt(t *testing.T) {

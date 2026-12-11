@@ -155,6 +155,8 @@ as a JSON-RPC `error`. See [Errors](#errors).
 //   so the inviter's invite-status flips to "declined" and it pushes cluster:invite-declined.
 //   The first two wrong PINs return state:"pending" with attemptsRemaining:2 or 1.
 //   The third closes the invite on both nodes. A new attempt requires a new invite.
+//   With a peer that lacks retry support, the first wrong PIN returns
+//   state:"failed" with reason:"incorrect-pin".
 //   If the user never responds, the invite times out on both sides after the invite TTL
 //   (default 5m): the receiver expires it, clears the PIN prompt, and notifies the inviter
 //   (pairing phase "expire"); both push cluster:invite-expired (see below).
@@ -182,7 +184,8 @@ No `id`; never carry an error; handle them off your read loop.
 // with empty id) so both sides end standalone. An intentional solo cluster is kept.
 {"jsonrpc":"2.0","method":"cluster:invite-declined","params": <Invite with state:"declined", pin:null> }
 
-// Inviter-side terminal failure. The reason identifies PIN attempt exhaustion.
+// Inviter-side terminal failure. A peer without retry support can instead
+// end the invite on the first wrong PIN with reason:"incorrect-pin".
 // Same provenance-safe cleanup as decline (a throwaway auto-created solo cluster is left).
 {"jsonrpc":"2.0","method":"cluster:invite-failed","params": <Invite with state:"failed", reason:"pin-attempts-exhausted", pin:null> }
 
@@ -290,7 +293,9 @@ signal. Use the standard JSON-RPC `error` object `{code, message, data?}`.
 Note the deliberate splits: a **malformed** PIN (not six digits) is
 `-32602` (no attempt spent), but a **well-formed-but-wrong** PIN is a
 `result` with `state:"pending"` and `attemptsRemaining` until the third
-failure returns `state:"failed"` and `reason:"pin-attempts-exhausted"`. An
+failure returns `state:"failed"` and `reason:"pin-attempts-exhausted"`. If
+either peer lacks retry support, the first wrong PIN ends the invitation with
+`state:"failed"` and `reason:"incorrect-pin"`. An
 unreachable peer is likewise a `failed` *result* but with an empty `reason`.
 A target that refuses because it is **already clustered** is a `result` with
 `state:"rejected"` (`reason:"already-clustered"`), also not an error. Full table

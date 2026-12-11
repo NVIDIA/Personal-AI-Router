@@ -715,7 +715,7 @@ func (v *nodesView) forgetPIN() {
 	}
 }
 
-// inboundPrompt is the standing line for a pairing request someone sent us,
+// inboundPrompt is the standing prompt for a pairing request someone sent us,
 // or empty when there is none.
 //
 // It follows the request through its states rather than describing only the
@@ -738,15 +738,15 @@ func (v *nodesView) inboundPrompt() string {
 		line = fmt.Sprintf("pairing request from %s - %s to accept, %s to decline",
 			v.inbound.FromNodeName, nodePairKey.Help().Key, nodeDeclineKey.Help().Key)
 	}
+	if n := len(v.queued); n > 0 {
+		line += fmt.Sprintf(" (%d more waiting)", n)
+	}
 	if remaining := v.inbound.AttemptsRemaining; remaining > 0 {
 		word := "attempts"
 		if remaining == 1 {
 			word = "attempt"
 		}
-		line += fmt.Sprintf(" - incorrect PIN, %d %s remaining", remaining, word)
-	}
-	if n := len(v.queued); n > 0 {
-		line += fmt.Sprintf(" (%d more waiting)", n)
+		line += fmt.Sprintf("\nincorrect PIN, %d %s remaining", remaining, word)
 	}
 	return statusOKStyle.Render(line)
 }
@@ -1185,7 +1185,7 @@ func (v *nodesView) respondToInvite(accept bool, pin string) tea.Cmd {
 // cluster:invite-node answers pending with a PIN, rejected when the peer
 // refused, or failed when the first exchange did not complete — or whatever
 // state a cancel or teardown recorded first. Only pending means an invite went
-// out. Answering a request settles it as paired, declined, or failed.
+// out. An incorrect PIN can leave the request pending for another attempt.
 const (
 	inviteStatePending  = "pending"
 	inviteStatePaired   = "paired"

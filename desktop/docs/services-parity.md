@@ -762,8 +762,15 @@ The joining node keeps the PIN dialog open after the first two incorrect entries
 and displays the remaining attempts reported by the cluster manager. The inviter
 continues showing the same PIN. On the third incorrect entry the service closes
 the invite with `reason: "pin-attempts-exhausted"`. Both devices explain that
-another pairing attempt requires a new invite. Other terminal failures show their
-own error so a connection failure is distinguishable from a mistyped PIN.
+another pairing attempt requires a new invite. When either peer lacks retry
+support, the first incorrect PIN ends the invite with `reason: "incorrect-pin"`.
+Both devices show the wrong-PIN message for that terminal result.
+Other terminal failures show their own error so a connection failure is
+distinguishable from a mistyped PIN.
+
+Electron main also prunes any matching inbound invite on `cluster:invite-failed`.
+If a stale submission returns `-32001` or “invite session evicted”, the desktop
+explains that the session ended and a new invitation is needed.
 
 The PIN is a convenience pairing code and should not be described as a strong
 authenticator.
