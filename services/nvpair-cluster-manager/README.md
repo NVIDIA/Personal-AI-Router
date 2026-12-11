@@ -307,11 +307,13 @@ Generated on first run and reused forever after, under
   identity.json            # { "node_uuid": "...", "created_at": <epoch ms> }
   node.key                 # this node's private key (PEM) — never leaves the host
   node.crt                 # this node's self-signed leaf (PEM)
-  trusted/                 # the trusted-node store: ONE <peerUuid>.json per pinned peer
+  trusted/                 # the trusted-node store: ONE <peerUuid>.json per pinned peer (canonical lowercase UUID)
 ```
 
 The **node UUID is the trust principal** (cert subject `CN`/URI SAN), not
-the hostname — hostnames are mutable, non-unique, and spoofable. Removing a
+the hostname — hostnames are mutable, non-unique, and spoofable. It must be
+a canonical lowercase `8-4-4-4-12` UUID; any other principal is rejected by
+every reader of `trusted/`. Removing a
 node deletes its `trusted/<uuid>.json`, which is the only revocation
 mechanism (no CRL/OCSP). This keypair + `trusted/` store is the shared
 trust fabric other inter-node services (`nvpair-workload-manager`,
