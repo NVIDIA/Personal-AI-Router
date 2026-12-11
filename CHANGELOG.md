@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.16 — Pairing invitations close after three incorrect PIN attempts (#258)
+
+- The desktop and terminal show how many PIN attempts remain. After three incorrect attempts, send a new invitation from the inviting device to try again.
+
 ## 1.1.15 — llama.cpp updates on arm64 CUDA nodes (#254)
 
 - Windows on Arm and Linux arm64 nodes, such as DGX Spark, are offered managed llama.cpp updates again after llama.cpp moved its arm64 builds to a newer CUDA 13 release.
