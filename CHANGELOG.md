@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.18 — Keep LM Studio updates available after reinstalling PAIR (#265)
+
+- PAIR recognizes a retained LM Studio installation when its daemon is still running. The Update button also reflects changes when the engine stops or starts.
+
 ## 1.1.17 — Discover compatible upstream vLLM updates (#262)
 
 - PAIR can offer newer vLLM releases on Linux and Apple Silicon and explain when a platform or package constraint blocks a release.
