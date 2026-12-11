@@ -286,6 +286,8 @@ resets the discovery schedule.
 
 When the LM Studio host or detected CLI path changes, the manager refreshes the update action for the same product and installed version. It publishes a changed offer even if the engine is still running at the same port. If it cannot read the host, it keeps the last confirmed offer and schedules a fresh check for the next watcher sweep. A confirmed change of product or version clears the previous offer.
 
+For llama.cpp, the manager reads `/props` from a running server or runs `llama-server --version` for a stopped installation. The command has up to 30 seconds on macOS and five seconds on Windows and Linux. On macOS the complete discovery request has 50 seconds for the local checks and release lookup. A controller allows up to one minute for a peer’s llama.cpp check, since the peer may be a Mac. An earlier caller deadline still applies.
+
 `LogLine` object (entry in `engine:logs`):
 ```json
 { time: string, stream: "stdout" | "stderr", text: string }

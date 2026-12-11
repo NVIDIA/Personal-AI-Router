@@ -219,6 +219,13 @@ exits before that point, it restores the previous installation and honors the
 saved ON or OFF setting. If a listener still occupies the replacement's port,
 PAIR keeps both copies until the port is free.
 
+On macOS, PAIR allows up to 30 seconds for llama.cpp to report its build
+while macOS checks the executable and its libraries on first launch. This
+applies both when PAIR checks a stopped engine for updates and when it verifies
+a downloaded build. A paired node allows time for the Mac to finish the build
+check and look up the release. If the downloaded build times out, the current
+installation stays available and you can retry the update.
+
 If GitHub rate-limits a release lookup, wait until the time in the error
 message, then select **Retry** in the desktop app or press **Shift+U** in
 the TUI's engine list.

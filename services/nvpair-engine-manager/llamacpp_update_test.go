@@ -6,6 +6,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -19,10 +20,94 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// The version command waits for a child that inherits its output. The child
+// reaches this server before the test cancels the parent and stays until cleanup.
+func holdLlamaVersionOutput(t *testing.T) <-chan struct{} {
+	t.Helper()
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release
+	}))
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+	t.Setenv("PAIR_TEST_VERSION_GATE", server.URL)
+	return started
+}
+
+func TestLlamaBinaryBuild_CancellationReturnsWhileChildHoldsOutput(t *testing.T) {
+	started := holdLlamaVersionOutput(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := llamaBinaryBuild(ctx, fakeEngineBin)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("probe exited before the helper opened its output: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("probe did not start its helper")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(4 * time.Second):
+		t.Fatal("cancelled probe is still waiting for the child's output")
+	}
+}
+
+func TestLlamaBinaryBuild_IdentifiesAShorterCallerDeadline(t *testing.T) {
+	holdLlamaVersionOutput(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := llamaBinaryBuild(ctx, fakeEngineBin)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "llama-server --version")
+	assert.NotContains(t, err.Error(), "timed out after")
+}
+
+func TestLlamaBinaryBuild_TimesOutAfterFiveSecondsOnWindowsAndLinux(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS has a separate first-launch allowance")
+	}
+	holdLlamaVersionOutput(t)
+	start := time.Now()
+	_, err := llamaBinaryBuild(t.Context(), fakeEngineBin)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "llama-server --version timed out after 5s")
+	assert.GreaterOrEqual(t, time.Since(start), 5*time.Second)
+}
+
+func TestUpdateLlamaCpp_IdentifiesAnUnlaunchableDownloadAndKeepsServing(t *testing.T) {
+	e, installed := llamaManagedFixtureWithBinary(t, "100", []byte("invalid executable"))
+	t.Cleanup(e.StopAll)
+	require.NoError(t, e.Start(t.Context(), "llamacpp"))
+	before, err := e.Status("llamacpp")
+	require.NoError(t, err)
+
+	err = e.UpdateEngine(t.Context(), "llamacpp")
+	require.ErrorContains(t, err, "could not verify the downloaded llama.cpp build: run llama-server --version:")
+	assert.ErrorContains(t, err, "Your current installation is still available")
+	after, err := e.Status("llamacpp")
+	require.NoError(t, err)
+	assert.True(t, after.Healthy)
+	assert.Equal(t, before.Port, after.Port)
+	build, err := llamaBinaryBuild(t.Context(), installed)
+	require.NoError(t, err)
+	assert.Equal(t, llamaBuild(99), build)
+}
 
 func mockLlamaRelease(t *testing.T, e *Executor, tag string, assets []githubReleaseAsset, downloads map[string][]byte) {
 	t.Helper()
@@ -289,6 +374,13 @@ func TestLlamaUpdateRelease_KeepsTheBundledBuildWithoutACompatibleCUDAPair(t *te
 
 func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string) {
 	t.Helper()
+	binary, err := os.ReadFile(fakeEngineBin)
+	require.NoError(t, err)
+	return llamaManagedFixtureWithBinary(t, stagedVersion, binary)
+}
+
+func llamaManagedFixtureWithBinary(t *testing.T, stagedVersion string, binary []byte) (*Executor, string) {
+	t.Helper()
 	name := "llama-server" + filepath.Ext(fakeEngineBin)
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
@@ -298,8 +390,6 @@ func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string)
 		_, err := writer.Write(data)
 		require.NoError(t, err)
 	}
-	binary, err := os.ReadFile(fakeEngineBin)
-	require.NoError(t, err)
 	add(name, binary)
 	add(name+".version-output", []byte("version: 1.0.0 (build "+stagedVersion+", commit 12abcd)\n"))
 	require.NoError(t, writer.Close())
