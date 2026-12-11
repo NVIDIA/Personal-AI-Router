@@ -98,6 +98,13 @@ func (e *Executor) recordUpdate(engine string, st *engineState, gen uint64, info
 		return
 	}
 	now := time.Now()
+	if errors.Is(checkErr, errUpdateCheckDeferred) {
+		// No release result applies to this installation. Keep its last
+		// published status and let the next sweep check again.
+		st.updateDue = now
+		st.mu.Unlock()
+		return
+	}
 	changed := true
 	if checkErr == nil {
 		changed = st.updateCheckFailure != nil || !reflect.DeepEqual(st.update, info)

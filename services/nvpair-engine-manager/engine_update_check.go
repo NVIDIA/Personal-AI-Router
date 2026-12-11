@@ -25,6 +25,7 @@ type engineUpdateSnapshot struct {
 }
 
 var errGitHubReleaseMissing = errors.New("GitHub release not found")
+var errUpdateCheckDeferred = errors.New("update check deferred")
 
 type githubReleaseAsset struct {
 	Name               string `json:"name"`
@@ -74,13 +75,21 @@ func (e *Executor) checkInstalledEngineUpdate(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.statusWithContext(ctx, engine, 0, true); err != nil {
-		return nil, err
+	st.mu.Lock()
+	busy := st.opDone != nil
+	st.mu.Unlock()
+	if busy {
+		return nil, fmt.Errorf("%s is changing state: %w", engine, errUpdateCheckDeferred)
 	}
+	_, err = e.statusWithContext(ctx, engine, 0, true)
 	st.mu.Lock()
 	if st.opDone != nil {
 		st.mu.Unlock()
-		return nil, fmt.Errorf("%s is changing state", engine)
+		return nil, fmt.Errorf("%s is changing state: %w", engine, errUpdateCheckDeferred)
+	}
+	if err != nil {
+		st.mu.Unlock()
+		return nil, err
 	}
 	if !st.installed {
 		st.mu.Unlock()
@@ -94,15 +103,12 @@ func (e *Executor) checkInstalledEngineUpdate(
 	st.mu.Unlock()
 
 	result, err := check(ctx, st, snapshot)
-	if err != nil {
-		return nil, err
-	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.revision != revision {
-		return nil, fmt.Errorf("%s changed during the update check", engine)
+		return nil, fmt.Errorf("%s changed during the update check: %w", engine, errUpdateCheckDeferred)
 	}
-	return result, nil
+	return result, err
 }
 
 func readEngineVersionJSON(client *http.Client, req *http.Request, result any) error {
@@ -194,8 +200,9 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 }
 
 type githubRateLimit struct {
-	retryAt time.Time
-	primary bool
+	retryAt          time.Time
+	primary          bool
+	secondaryBackoff time.Duration // Delay for consecutive secondary limits without a server deadline.
 }
 
 // The deadline travels as Unix milliseconds so each desktop can display it locally.
@@ -213,10 +220,10 @@ func (limit *githubRateLimit) Error() string {
 
 func (e *Executor) githubAPIRelease(ctx context.Context, repo, ref string) (*githubRelease, error) {
 	e.mu.Lock()
-	limit := e.githubLimit
+	previous := e.githubLimit
 	e.mu.Unlock()
-	if time.Now().Before(limit.retryAt) {
-		return nil, &limit
+	if time.Now().Before(previous.retryAt) {
+		return nil, &previous
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/"+ref, nil)
 	if err != nil {
@@ -229,11 +236,12 @@ func (e *Executor) githubAPIRelease(ctx context.Context, repo, ref string) (*git
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if limit, limited := githubResponseLimit(resp); limited {
+		if limit, limited := githubResponseLimit(resp, previous.secondaryBackoff); limited {
 			e.mu.Lock()
 			// A concurrent secondary limit takes precedence over using the public feed.
 			if time.Now().Before(e.githubLimit.retryAt) {
 				limit.primary = limit.primary && e.githubLimit.primary
+				limit.secondaryBackoff = max(limit.secondaryBackoff, e.githubLimit.secondaryBackoff)
 				if e.githubLimit.retryAt.After(limit.retryAt) {
 					limit.retryAt = e.githubLimit.retryAt
 				}
@@ -254,10 +262,17 @@ func (e *Executor) githubAPIRelease(ctx context.Context, repo, ref string) (*git
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
 		return nil, fmt.Errorf("check %s releases: %w", repo, err)
 	}
+	if previous.secondaryBackoff != 0 {
+		e.mu.Lock()
+		if e.githubLimit == previous {
+			e.githubLimit = githubRateLimit{}
+		}
+		e.mu.Unlock()
+	}
 	return &release, nil
 }
 
-func githubResponseLimit(resp *http.Response) (githubRateLimit, bool) {
+func githubResponseLimit(resp *http.Response, previousBackoff time.Duration) (githubRateLimit, bool) {
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
 		return githubRateLimit{}, false
 	}
@@ -276,11 +291,18 @@ func githubResponseLimit(resp *http.Response) (githubRateLimit, bool) {
 	if !exhausted && resp.StatusCode == http.StatusForbidden && !strings.Contains(message, "rate limit") {
 		return githubRateLimit{}, false
 	}
-	limit := githubRateLimit{retryAt: now.Add(time.Minute), primary: exhausted && retry == "" && !strings.Contains(message, "secondary")}
+	limit := githubRateLimit{primary: exhausted && retry == "" && !strings.Contains(message, "secondary")}
 	if exhausted {
 		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
 			limit.retryAt = time.Unix(reset, 0)
+			return limit, true
 		}
 	}
+	delay := updateRetryInterval
+	if !limit.primary {
+		delay = min(max(delay, 2*previousBackoff), updateCheckInterval)
+		limit.secondaryBackoff = delay
+	}
+	limit.retryAt = now.Add(delay)
 	return limit, true
 }

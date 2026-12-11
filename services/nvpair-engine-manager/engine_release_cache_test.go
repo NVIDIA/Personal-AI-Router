@@ -64,9 +64,44 @@ func TestGitHubRelease_PausesOtherRepositoriesUntilTheRateLimitResets(t *testing
 	}
 	check("exhausted hourly quota", http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, "", 5*time.Minute, 2)
 	check("explicit retry delay", http.StatusTooManyRequests, http.Header{"Retry-After": {"90"}}, "", 90*time.Second, 0)
-	check("secondary limit without a retry header", http.StatusForbidden, nil, `{"message":"You have exceeded a secondary rate limit."}`, time.Minute, 0)
+	check("secondary limit without a retry header", http.StatusForbidden, nil, `{"message":"You have exceeded a secondary rate limit."}`, updateRetryInterval, 0)
 	check("hourly quota returned as HTTP 429", http.StatusTooManyRequests, http.Header{"X-Ratelimit-Remaining": {"0"}}, "", 5*time.Minute, 2)
 	check("secondary limit with exhausted quota", http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, `{"message":"You have exceeded a secondary rate limit."}`, 5*time.Minute, 0)
+}
+
+func TestGitHubRelease_IncreasesSecondaryBackoffUntilAnAPIRequestSucceeds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+		limited := true
+		requests := 0
+		e.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			require.Equal(t, "api.github.com", req.URL.Host)
+			requests++
+			if limited {
+				return releaseAPIResponse(http.StatusTooManyRequests, nil, "")
+			}
+			return releaseAPIResponse(http.StatusOK, nil, `{"tag_name":"v1"}`)
+		})
+		checkLimit := func(wait time.Duration) {
+			t.Helper()
+			_, err := e.githubAPIRelease(t.Context(), "ollama/ollama", "latest")
+			var limit *githubRateLimit
+			require.ErrorAs(t, err, &limit)
+			assert.Equal(t, time.Now().Add(wait), limit.retryAt)
+		}
+		for i, wait := range []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 6 * time.Hour, 6 * time.Hour} {
+			checkLimit(wait)
+			checkLimit(wait) // A cached rejection spends no request and does not extend the delay.
+			assert.Equal(t, i+1, requests)
+			time.Sleep(wait)
+		}
+
+		limited = false
+		_, err := e.githubAPIRelease(t.Context(), "ollama/ollama", "latest")
+		require.NoError(t, err)
+		limited = true
+		checkLimit(30 * time.Minute)
+	})
 }
 
 func TestGitHubRelease_LeavesOtherRepositoriesAvailableAfterAnAccessDenial(t *testing.T) {

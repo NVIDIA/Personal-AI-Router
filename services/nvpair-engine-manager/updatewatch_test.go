@@ -238,3 +238,53 @@ func TestUpdateWatcher_PublishesGitHubRateLimitAndClearsItAfterRecovery(t *testi
 	assert.Equal(t, "1.1.0", status.Update.LatestVersion)
 	assert.Equal(t, 2, changes.count())
 }
+
+func TestUpdateWatcher_RetriesBusyEngineWithoutLosingItsOffer(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	offer, err := e.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	st, err := e.state("ollama")
+	require.NoError(t, err)
+
+	st.lockOperation()
+	_, err = e.CheckEngineUpdate(t.Context(), "ollama")
+	st.unlockOperation()
+	require.ErrorIs(t, err, errUpdateCheckDeferred)
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	assert.Equal(t, offer, status.Update)
+	assert.Nil(t, status.UpdateCheckFailure)
+	_, due := cachedOffer(t, e, "ollama")
+	assert.False(t, due.After(time.Now()))
+
+	e.sweepUpdates(t.Context())
+	_, due = cachedOffer(t, e, "ollama")
+	assert.Greater(t, time.Until(due), 5*time.Hour)
+}
+
+func TestUpdateWatcher_RetriesChangedEngineOnNextSweep(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	st, err := e.state("ollama")
+	require.NoError(t, err)
+	feed := e.client.Transport
+	e.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		// The engine completes a lifecycle operation while the release request is in flight.
+		st.lockOperation()
+		st.unlockOperation()
+		return feed.RoundTrip(req)
+	})
+	dueNow(t, e, "ollama")
+	e.sweepUpdates(t.Context())
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	assert.Nil(t, status.UpdateCheckFailure)
+	assert.Nil(t, status.Update)
+
+	e.client.Transport = feed
+	e.sweepUpdates(t.Context())
+	status, err = e.Status("ollama")
+	require.NoError(t, err)
+	require.NotNil(t, status.Update)
+	assert.Equal(t, "1.1.0", status.Update.LatestVersion)
+}

@@ -34,7 +34,8 @@ type engineStatus struct {
 	Port          int  `json:"port"`
 	// Update is the newer release the engine manager last found. Clients render
 	// it and never schedule the check.
-	Update *engineUpdateOffer `json:"update"`
+	Update             *engineUpdateOffer        `json:"update"`
+	UpdateCheckFailure *engineUpdateCheckFailure `json:"updateCheckFailure"`
 }
 
 func (e engineStatus) label() string {
