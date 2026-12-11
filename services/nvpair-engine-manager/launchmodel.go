@@ -163,7 +163,7 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 		if !current.Editable {
 			return fmt.Errorf("the launch settings of engine %q cannot be changed: %s", engine, current.Reason)
 		}
-		text, changed, err := withLaunchFlag(current.LaunchText, spec.Flag, model)
+		text, changed, err := spec.set(current.LaunchText, model)
 		if err != nil {
 			return err
 		}
@@ -290,14 +290,58 @@ func dropLaunchFlag(tokens []string, flag string) (rest []string, at int) {
 }
 
 // modelLaunchFlag is the flag an engine's launch_model action writes, or "" for
-// an engine that does not choose its model by launch argument.
+// actions that do not use a model flag.
 func modelLaunchFlag(m *Manifest) string {
-	for _, act := range m.Actions {
-		if act.LaunchModel != nil {
-			return act.LaunchModel.Flag
-		}
+	if action := launchModelAction(m); action != nil {
+		return action.Flag
 	}
 	return ""
+}
+
+func launchModelAction(m *Manifest) *ActionLaunchModel {
+	for _, act := range m.Actions {
+		if act.LaunchModel != nil {
+			return act.LaunchModel
+		}
+	}
+	return nil
+}
+
+func positionalModel(args []string) string {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0]
+	}
+	return ""
+}
+
+func (spec *ActionLaunchModel) set(text, model string) (string, bool, error) {
+	if !spec.Positional {
+		return withLaunchFlag(text, spec.Flag, model)
+	}
+	tokens, err := parseLaunchText(text)
+	if err != nil {
+		return "", false, err
+	}
+	// Launch text puts environment assignments before the arguments.
+	index := 0
+	for index < len(tokens) {
+		key, _, assignment := strings.Cut(tokens[index], "=")
+		if !assignment || !validEnvironmentKey(key) {
+			break
+		}
+		index++
+	}
+	selected := positionalModel(tokens[index:])
+	if selected == model {
+		return text, false, nil
+	}
+	if selected != "" {
+		tokens[index] = model
+	} else {
+		tokens = slices.Insert(tokens, index, model)
+	}
+	result, err := formatLaunchText(tokens)
+	return result, true, err
 }
 
 // ejectByStopping ejects the served model by stopping the engine, which is the

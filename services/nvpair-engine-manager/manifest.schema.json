@@ -1,11 +1,30 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PAIR engine manifest launch contract",
-  "description": "Validates editable_launch in shared and platform runtime blocks. Other engine manifest fields are validated by engine-manager.",
+  "description": "Validates editable launch settings and model selection. Engine-manager validates the full manifest.",
   "type": "object",
   "properties": {
     "runtime": {
       "$ref": "#/definitions/runtime"
+    },
+    "actions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "launch_model": {
+            "type": "object",
+            "properties": {
+              "flag": { "type": "string", "pattern": "^-[^ \\t=]*$" },
+              "positional": { "type": "boolean" }
+            },
+            "oneOf": [
+              { "required": ["flag"], "properties": { "positional": { "const": false } } },
+              { "required": ["positional"], "properties": { "positional": { "const": true } }, "not": { "required": ["flag"] } }
+            ]
+          }
+        }
+      }
     },
     "platforms": {
       "type": "object",
