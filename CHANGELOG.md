@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.17 — Discover compatible upstream vLLM updates (#262)
+
+- PAIR can offer newer vLLM releases on Linux and Apple Silicon and explain when a platform or package constraint blocks a release.
+
 ## 1.1.16 — Pairing invitations close after three incorrect PIN attempts (#258)
 
 - The desktop and terminal show how many PIN attempts remain. After three incorrect attempts, send a new invitation from the inviting device to try again.
