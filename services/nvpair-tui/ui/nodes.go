@@ -969,9 +969,8 @@ func (v *nodesView) submitInput() tea.Cmd {
 // inviteAddress pairs with a host discovery has not found, for networks that
 // filter multicast.
 //
-// nvpair-cluster-manager treats "address" as a bare host and appends the port
-// itself (default 14321). If the operator typed host:port, split it so the port
-// lands in the manager's separate field instead of being glued onto the host.
+// Validate an explicit port before issuing the pairing request. A bare address
+// uses the cluster manager's configured pairing port (14321 by default).
 func (v *nodesView) inviteAddress(val string) tea.Cmd {
 	// The same guard the discovered-node path applies. A node the table already
 	// shows as belonging to another cluster cannot accept, and typing its
@@ -1009,10 +1008,8 @@ func (v *nodesView) inviteAddress(val string) tea.Cmd {
 
 // inviteSelected sends a cluster invite to the highlighted node.
 //
-// The node's discovery IP is the dial target; the manager appends the fixed
-// cluster-manager port, so the row's own port (the node-info port) is
-// deliberately not passed. The nodeId travels too so the manager stamps it as
-// the invite's target identity.
+// The discovery record lets the cluster manager resolve the peer's advertised
+// pairing port. The address supplies a dial target when discovery is unavailable.
 func (v *nodesView) inviteSelected() tea.Cmd {
 	row := v.selectedRow()
 	if row == nil {

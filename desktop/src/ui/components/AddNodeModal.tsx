@@ -73,11 +73,14 @@ export function AddNodeModal({ open, onOpenChange }: AddNodeModalProps) {
                         ) : (
                             <>
                                 <Flex align="end" gap="2">
-                                    <FormField slotLabel="IP address" className="flex-1">
+                                    <FormField
+                                        slotLabel="IP address or hostname"
+                                        className="flex-1"
+                                    >
                                         <TextInput
                                             value={manualIp}
                                             onValueChange={setManualIp}
-                                            placeholder="192.168.1.100"
+                                            placeholder="192.168.1.100 or host:port"
                                             onKeyDown={event => {
                                                 if (event.key === 'Enter') handleManualInvite()
                                             }}
@@ -120,7 +123,7 @@ export function AddNodeModal({ open, onOpenChange }: AddNodeModalProps) {
                                                         >
                                                             {node.clustered
                                                                 ? 'In another cluster'
-                                                                : `${node.ipAddress}:${node.port}`}
+                                                                : node.ipAddress}
                                                         </Text>
                                                     </Stack>
                                                     <Button
@@ -128,7 +131,10 @@ export function AddNodeModal({ open, onOpenChange }: AddNodeModalProps) {
                                                         color="brand"
                                                         size="small"
                                                         onClick={() =>
-                                                            void pairing.start(node.ipAddress)
+                                                            void pairing.start(
+                                                                node.ipAddress,
+                                                                node.discoveryRecordId
+                                                            )
                                                         }
                                                         // A node already in a cluster cannot join
                                                         // another; the backend would reject the

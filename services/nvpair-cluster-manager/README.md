@@ -110,7 +110,7 @@ as a JSON-RPC `error`. See [Errors](#errors).
 ```jsonc
 // --- identity ---
 {"jsonrpc":"2.0","id":1,"method":"cluster:get-node-id"}
-//   -> {"nodeUuid":"b3d4...","nodeId":"NODE-A","name":"Lab desk A","certFingerprint":"sha256:...","clusterId":""}
+//   -> {"nodeUuid":"b3d4...","nodeId":"NODE-A","name":"Lab desk A","certFingerprint":"sha256:...","clusterId":"","pairingPort":14321}
 
 {"jsonrpc":"2.0","id":2,"method":"cluster:set-identity","params":{"clusterId":"cluster-xyz","clusterFriendlyName":"Lab 3 desks"}}
 //   -> {"clusterId":"cluster-xyz","clusterFriendlyName":"Lab 3 desks"}   (reflects node-settings; no identity-changed push)

@@ -131,6 +131,9 @@ export function parseClusterNodes(value: JsonValue | undefined): ClusterNode[] {
 export function parseNodeIdentity(value: JsonValue | undefined): ClusterNodeIdentity {
     const obj = objectValue(value)
     return {
+        ...(numberValue(obj?.pairingPort) > 0
+            ? { pairingPort: numberValue(obj?.pairingPort) }
+            : {}),
         nodeUuid: stringValue(obj?.nodeUuid),
         nodeId: stringValue(obj?.nodeId),
         name: stringValue(obj?.name),

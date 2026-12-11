@@ -15,7 +15,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"eapnoob"
@@ -54,6 +56,19 @@ func (m *Manager) handleInviteNode(msg *Message) {
 		m.codec.RespondErrorData(msg.ID, codeInvalidParams, "invalid params: "+err.Error(), nil)
 		return
 	}
+	// A typed endpoint may carry the remote pairing port. Bare IPv6 literals
+	// remain addresses; a port on IPv6 requires brackets.
+	if strings.ContainsAny(p.Address, ":[]") {
+		if _, err := netip.ParseAddr(p.Address); err != nil {
+			host, rawPort, err := net.SplitHostPort(p.Address)
+			port, portErr := strconv.Atoi(rawPort)
+			if err != nil || portErr != nil || host == "" || port < 1 || port > 65535 || (p.Port != nil && *p.Port != port) {
+				m.codec.RespondErrorData(msg.ID, codeInvalidParams, "enter a hostname or IP address, optionally followed by a pairing port (use [IPv6]:port for IPv6)", nil)
+				return
+			}
+			p.Address, p.Port = host, &port
+		}
+	}
 	port := m.port
 	if p.Port != nil {
 		if *p.Port < 1 || *p.Port > 65535 {
@@ -85,18 +100,18 @@ func (m *Manager) handleInviteNode(msg *Message) {
 		seen[ep] = true
 		endpoints = append(endpoints, ep)
 	}
-	addEndpoint(p.Address, port)
 	if p.NodeID != nil && m.browser != nil {
 		if resolved, mport, ok := m.browser.Resolve(*p.NodeID); ok {
-			discovered := port
 			if p.Port == nil && mport > 0 {
-				discovered = mport
+				port = mport
 			}
+			addEndpoint(p.Address, port)
 			for _, host := range resolved {
-				addEndpoint(host, discovered)
+				addEndpoint(host, port)
 			}
 		}
 	}
+	addEndpoint(p.Address, port)
 	if len(endpoints) == 0 {
 		m.codec.RespondErrorData(msg.ID, codeInvalidParams, "address is required (or a discoverable nodeId)",
 			map[string]string{"field": "address"})

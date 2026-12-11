@@ -8,7 +8,6 @@ import type { EngineType } from '@/shared/types/engines'
 import type { ServiceError } from '@/shared/types/errors'
 import {
     MODEL_SWITCH_TIMEOUT_MS,
-    MODULAR_CLUSTER_MANAGER_PORT,
     MODULAR_ENGINE_LIFECYCLE_CALL_TIMEOUT_MS
 } from '@/shared/constants/modular-runtime'
 import getErrorString from '@/shared/utils/get-error-string'
@@ -654,17 +653,12 @@ async function handleClusterInviteNode(
     // pre-call cluster:create here: parallel Invites used to race concurrent
     // creates, and an explicit create clears invite-created so the backend
     // would not dissolve a failed throwaway solo.
-    //
-    // The renderer never knows the backend pairing port. The cluster-manager's
-    // EAP-NOOB pairing server listens on MODULAR_CLUSTER_MANAGER_PORT; inject it
-    // here at the backend boundary. See the current client-side responsibilities
-    // in docs/services-parity.md.
     return parseInvite(
         await callCluster(
             'cluster:invite-node',
             {
                 address: payload.ipAddress,
-                port: MODULAR_CLUSTER_MANAGER_PORT
+                ...(payload.discoveryRecordId ? { nodeId: payload.discoveryRecordId } : {})
             },
             CLUSTER_PAIRING_CALL_TIMEOUT_MS
         )

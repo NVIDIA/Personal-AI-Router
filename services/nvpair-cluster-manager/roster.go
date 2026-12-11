@@ -33,6 +33,7 @@ type RosterEntry struct {
 // Roster is a node's full view of the cluster exchanged on the reconcile
 // endpoint: every member it trusts (plus itself) and the removals it knows of.
 type Roster struct {
+	PairingPort   int            `json:"pairingPort,omitempty"` // sender’s roster listener, independent of the source TCP port
 	ClusterID     string         `json:"clusterId"`
 	Members       []RosterEntry  `json:"members"`
 	Tombstones    []Tombstone    `json:"tombstones,omitempty"` // legacy compatibility
@@ -59,6 +60,7 @@ func (m *Manager) trustedPub(uuid string) (ed25519.PublicKey, bool) {
 func (m *Manager) buildLocalRoster() *Roster {
 	cid, _ := m.clusterIdentity()
 	r := &Roster{
+		PairingPort:   m.port,
 		ClusterID:     cid,
 		Tombstones:    m.snapshotTombstones(),
 		RemovalProofs: m.snapshotRemovalProofs(),

@@ -65,6 +65,9 @@ type ClusterNode struct {
 	// alternateAddr is a roster hint for this admission. Only a direct
 	// authenticated reconcile can promote it to the persisted address.
 	alternateAddr string
+	// contactAddr comes from this member at its authenticated source IP.
+	// A third member cannot replace it with a relayed address.
+	contactAddr string
 }
 
 // Invite is the Broker-facing view of a pairing session (§6). Certificates are
@@ -183,20 +186,11 @@ func (m *Manager) memberByNodeID(idOrUUID string) (*ClusterNode, bool) {
 	return nil, false
 }
 
-// setMemberAddr updates a member's reachable host:port under the membership
-// lock, returning whether anything actually changed. A zero/invalid port keeps
-// the member's existing listening port (falling back to the local default), so
-// callers learning only a host (e.g. a TCP source IP, whose port is ephemeral)
-// don't clobber the real listening port. Callers persist and emit
-// nodes:changed when this returns true.
-func (m *Manager) setMemberAddr(uuid, host string, port int) bool {
-	if host == "" {
-		return false
-	}
-	m.memMu.Lock()
-	defer m.memMu.Unlock()
-	n, ok := m.members[uuid]
-	if !ok {
+// setMemberAddrLocked updates a confirmed member under memMu. A caller
+// learning only the source IP keeps the known listening port.
+func (m *Manager) setMemberAddrLocked(uuid, host string, port int) bool {
+	n := m.members[uuid]
+	if n == nil || host == "" {
 		return false
 	}
 	if port < 1 || port > 65535 {
@@ -210,7 +204,7 @@ func (m *Manager) setMemberAddr(uuid, host string, port int) bool {
 	}
 	n.IPAddress = host
 	n.Port = port
-	n.alternateAddr = ""
+	n.alternateAddr, n.contactAddr = "", ""
 	return true
 }
 

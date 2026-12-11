@@ -108,8 +108,12 @@ OS is known from the running process; remote nodes fall back to a placeholder
 until the backend reports OS on discovery or node-info.
 
 Manual nodes use the broker's `node/add`, `node/remove`, and `nodes/list`
-surface. Electron persists user entries and replays them after broker startup so
-they survive worker restarts.
+surface. The broker persists and replays saved entries. A bound entry stays in
+`nodes/list` while offline. Discovery and routing withdraw the peer's services
+when authenticated availability expires. The roster retains membership.
+A selected discovery passes its record ID to the cluster manager, which resolves
+the advertised pairing port. A typed address can specify the port directly.
+Cluster settings shows the local port returned by `cluster:get-node-id`.
 
 ## Routing and inference
 
@@ -191,7 +195,7 @@ repositories for each approved publisher and can explicitly search up to 50
 public Hugging Face matches. Results are limited to pull-ready `Q4_K_M` IDs.
 The TUI keeps its direct exact-ID download prompt.
 
-Current limits are explicit: the manual-node worker does not probe llama.cpp,
+Current limits are explicit: standalone manual probes do not inventory llama.cpp (paired peers use scanner inventory),
 the catalog offers no alternate quantizations, and package selection is fixed
 rather than driver-aware or offline-repacked.
 
@@ -239,7 +243,7 @@ shown as stopped while it is still loading. Weights live in the shared
 Hugging Face cache (`~/.cache/huggingface`), which uninstall and app-data reset
 never remove.
 
-Current limits are explicit: the manual-node worker does not probe vLLM, the
+Current limits are explicit: standalone manual probes do not inventory vLLM (paired peers use scanner inventory), the
 Inference Demo does not use it, and the icon is a placeholder lettermark rather
 than the vLLM project logo.
 

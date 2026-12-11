@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -59,13 +61,9 @@ func (m *Manager) handleRoster(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
-	// Learn the peer's current address from the authenticated connection so a
-	// member that moved to a new IP becomes reachable again without waiting on
-	// mDNS. verifyClientPin already authenticated the sender against its pinned
-	// cert, so the TCP source IP is trustworthy enough to dial back on the
-	// member's known listening port (we pass port 0 to keep the stored
-	// listening port, never the ephemeral source port).
-	moved := m.recordRosterContact(prior, hostOnly(r.RemoteAddr), 0, generation, remote.ClusterID, r.TLS.PeerCertificates[0])
+	// For inbound traffic use only the observed source IP. A changed listening
+	// port is a dial-back candidate until this peer answers there over pinned TLS.
+	moved := m.recordRosterContact(prior, hostOnly(r.RemoteAddr), 0, generation, &remote, r.TLS.PeerCertificates[0])
 	if m.mergeRoster(&remote, senderUUID) || moved {
 		m.emitNodesChanged()
 	}
@@ -301,7 +299,7 @@ func (m *Manager) reconcileOnce(ctx context.Context, client *http.Client, body [
 	moved := false
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) != 0 && resp.Request != nil && resp.Request.URL.Host == addr {
 		host, port := splitAddr(addr, m.port)
-		moved = m.recordRosterContact(prior, host, port, generation, remote.ClusterID, resp.TLS.PeerCertificates[0])
+		moved = m.recordRosterContact(prior, host, port, generation, &remote, resp.TLS.PeerCertificates[0])
 	}
 	if m.mergeRoster(&remote, peerUUID) || moved {
 		log.Printf("roster: reconciled with peer %s; membership changed", peerUUID)
@@ -312,19 +310,30 @@ func (m *Manager) reconcileOnce(ctx context.Context, client *http.Client, body [
 
 // An inbound contact supplies a source host. An outbound contact can confirm a
 // relayed host and port. Recheck the admission, pin and candidate after HTTP.
-func (m *Manager) recordRosterContact(prior *ClusterNode, host string, port int, generation uint64, clusterID string, cert *x509.Certificate) bool {
+func (m *Manager) recordRosterContact(prior *ClusterNode, host string, port int, generation uint64, remote *Roster, cert *x509.Certificate) bool {
 	m.rosterMu.Lock()
 	defer m.rosterMu.Unlock()
 	cid, _ := m.currentAdmission()
-	if prior == nil || host == "" || cid == "" || clusterID != cid || m.teardownPending.Load() ||
+	if prior == nil || host == "" || cid == "" || remote.ClusterID != cid || m.teardownPending.Load() ||
 		m.clusterGen.Load() != generation || !m.trust.MatchDER(prior.NodeUUID, cert.Raw) {
 		return false
 	}
-	n, ok := m.memberByNodeID(prior.NodeUUID)
-	if !ok || n.State != stateMember || n.IPAddress != prior.IPAddress || n.Port != prior.Port {
+	m.memMu.Lock()
+	defer m.memMu.Unlock()
+	n := m.members[prior.NodeUUID]
+	if n == nil || n.State != stateMember || n.AdmissionEpoch != prior.AdmissionEpoch ||
+		n.ClusterID != prior.ClusterID || n.IPAddress != prior.IPAddress || n.Port != prior.Port {
 		return false
 	}
-	if port != 0 && n.alternateAddr != joinHostPort(host, port, m.port) {
+	if port == 0 {
+		if remote.PairingPort > 0 && remote.PairingPort <= 65535 && remote.PairingPort != n.Port {
+			n.contactAddr = net.JoinHostPort(host, strconv.Itoa(remote.PairingPort))
+			return false
+		}
+		n.contactAddr = ""
+	}
+	endpoint := joinHostPort(host, port, m.port)
+	if port != 0 && n.contactAddr != endpoint && n.alternateAddr != endpoint {
 		// An announcement may also have supplied this address. It becomes
 		// eligible for persistence now that the pinned peer answered there.
 		if m.browser == nil {
@@ -335,7 +344,7 @@ func (m *Manager) recordRosterContact(prior *ClusterNode, host string, port int,
 			return false
 		}
 	}
-	return m.setMemberAddr(n.NodeUUID, host, port)
+	return m.setMemberAddrLocked(n.NodeUUID, host, port)
 }
 
 // reconcileAllMembers pushes a roster reconcile to every confirmed peer member,
@@ -536,7 +545,7 @@ func (m *Manager) reconcilePass() {
 }
 
 // resolvePeerAddrs returns a member's host:port candidates in the order to try
-// them: the address recorded at pairing time first (authoritative — it is the
+// them: a changed listener reported by the member, then its saved address (the
 // source IP the peer connected from plus the listening port it advertised), then
 // everything the peer currently advertises through mDNS.
 //
@@ -554,6 +563,7 @@ func (m *Manager) resolvePeerAddrs(n ClusterNode) []string {
 		seen[addr] = true
 		addrs = append(addrs, addr)
 	}
+	add(n.contactAddr)
 	if n.IPAddress != "" {
 		add(joinHostPort(n.IPAddress, n.Port, m.port))
 	}

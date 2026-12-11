@@ -26,16 +26,22 @@ func TestSetMemberAddr_ReportsHostAndPortChanges(t *testing.T) {
 	uuid := "11111111-1111-1111-1111-111111111111"
 	m.upsertMember(&ClusterNode{NodeUUID: uuid, ID: "n", IPAddress: "10.0.0.1", Port: 14321, State: stateMember})
 
-	require.True(t, m.setMemberAddr(uuid, "192.168.1.50", 0), "expected a change for a new host")
+	update := func(id, host string, port int) bool {
+		m.memMu.Lock()
+		defer m.memMu.Unlock()
+		return m.setMemberAddrLocked(id, host, port)
+	}
+
+	require.True(t, update(uuid, "192.168.1.50", 0), "expected a change for a new host")
 	n, _ := m.memberByNodeID(uuid)
 	require.Equal(t, "192.168.1.50", n.IPAddress, "host-only update wrong:")
 	require.Equal(t, 14321, n.Port, "host-only update wrong:")
-	require.False(t, m.setMemberAddr(uuid, "192.168.1.50", 0), "identical addr should not report a change")
-	require.True(t, m.setMemberAddr(uuid, "192.168.1.50", 14999), "expected a change for a new port")
+	require.False(t, update(uuid, "192.168.1.50", 0), "identical addr should not report a change")
+	require.True(t, update(uuid, "192.168.1.50", 14999), "expected a change for a new port")
 	n, _ = m.memberByNodeID(uuid)
 	require.Equal(t, 14999, n.Port, "explicit port not applied:")
-	require.False(t, m.setMemberAddr("does-not-exist", "1.2.3.4", 0), "unknown uuid should not report a change")
-	require.False(t, m.setMemberAddr(uuid, "", 0), "empty host should not report a change")
+	require.False(t, update("does-not-exist", "1.2.3.4", 0), "unknown uuid should not report a change")
+	require.False(t, update(uuid, "", 0), "empty host should not report a change")
 }
 
 func serveTestRoster(t *testing.T, m *Manager) string {
@@ -43,6 +49,7 @@ func serveTestRoster(t *testing.T, m *Manager) string {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(m.handleRoster))
 	server.TLS = m.buildServerTLSConfig()
 	server.StartTLS()
+	_, m.port = splitAddr(server.Listener.Addr().String(), 0)
 	t.Cleanup(server.Close)
 	t.Cleanup(m.clients.CloseIdle)
 	return server.Listener.Addr().String()
@@ -53,6 +60,7 @@ func TestHandleRoster_LearnsSourceAddr(t *testing.T) {
 	addrA := serveTestRoster(t, mA)
 	hostA, portA := splitAddr(addrA, 0)
 	_, portB := splitAddr(serveTestRoster(t, mB), 0)
+	mB.port = 0 // An older sender omits its listening port from the roster.
 
 	pinTrusted(t, mA, mB.identity.NodeUUID, string(mB.identity.CertPEM), mB.identity.CertFingerprint)
 	pinTrusted(t, mB, mA.identity.NodeUUID, string(mA.identity.CertPEM), mA.identity.CertFingerprint)
@@ -116,14 +124,21 @@ func TestReconcile_ThirdMemberConfirmsMovedPeerBeforeSavingItsAddress(t *testing
 	}
 	newHost, newPort := splitAddr(returningAddr, 0)
 	const oldHost = "127.0.0.2"
-	trust(neighbor, returning, oldHost, newPort)
-	trust(observer, returning, oldHost, newPort)
+	const previousPort = 1
+	trust(neighbor, returning, oldHost, previousPort)
+	trust(observer, returning, oldHost, previousPort)
 	trust(returning, neighbor, "", 0)
 	trust(returning, observer, "", 0)
 	trust(neighbor, observer, "", 0)
 	trust(observer, neighbor, "", 0)
 
 	outcome, _ := returning.reconcileWith([]string{neighborAddr}, neighbor.identity.NodeUUID)
+	require.Equal(t, reconcileAccepted, outcome)
+	candidate, ok := neighbor.memberByNodeID(returning.identity.NodeUUID)
+	require.True(t, ok)
+	require.Equal(t, previousPort, candidate.Port, "the claimed new port still needs a dial-back")
+	require.Contains(t, neighbor.resolvePeerAddrs(*candidate), returningAddr)
+	outcome, _ = neighbor.reconcileWith(neighbor.resolvePeerAddrs(*candidate), returning.identity.NodeUUID)
 	require.Equal(t, reconcileAccepted, outcome)
 	outcome, _ = observer.reconcileWith([]string{neighborAddr}, neighbor.identity.NodeUUID)
 	require.Equal(t, reconcileAccepted, outcome)
@@ -142,6 +157,32 @@ func TestReconcile_ThirdMemberConfirmsMovedPeerBeforeSavingItsAddress(t *testing
 	require.True(t, ok)
 	require.Equal(t, newHost, n.IPAddress)
 	require.Equal(t, newPort, n.Port)
+}
+
+func TestReconcile_ChangedListenerMustAnswerWithTheReturningMembersCertificate(t *testing.T) {
+	receiver, sender, other := newTestManager(t), newTestManager(t), newTestManager(t)
+	receiverAddr := serveTestRoster(t, receiver)
+	otherAddr := serveTestRoster(t, other)
+	_, sender.port = splitAddr(otherAddr, 0)
+	id := sender.identity.NodeUUID
+	pinTrusted(t, receiver, id, string(sender.identity.CertPEM), sender.identity.CertFingerprint)
+	pinTrusted(t, sender, receiver.identity.NodeUUID, string(receiver.identity.CertPEM), receiver.identity.CertFingerprint)
+	t.Cleanup(sender.clients.CloseIdle)
+	const oldIP = "127.0.0.2"
+	const oldPort = 14321
+	receiver.upsertMember(&ClusterNode{NodeUUID: id, State: stateMember, IPAddress: oldIP, Port: oldPort})
+
+	outcome, _ := sender.reconcileWith([]string{receiverAddr}, receiver.identity.NodeUUID)
+	require.Equal(t, reconcileAccepted, outcome)
+	peer, ok := receiver.memberByNodeID(id)
+	require.True(t, ok)
+	require.Contains(t, receiver.resolvePeerAddrs(*peer), otherAddr)
+	outcome, _ = receiver.reconcileWith([]string{otherAddr}, id)
+	require.Equal(t, reconcileUnreachable, outcome)
+	peer, ok = receiver.memberByNodeID(id)
+	require.True(t, ok)
+	require.Equal(t, oldIP, peer.IPAddress)
+	require.Equal(t, oldPort, peer.Port)
 }
 
 func TestReconcile_RelayedAddressWithWrongCertificateCannotMoveMember(t *testing.T) {
