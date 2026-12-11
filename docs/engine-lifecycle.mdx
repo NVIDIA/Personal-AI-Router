@@ -207,6 +207,11 @@ available versions.
   user-installed copy or an installation whose ownership PAIR cannot confirm.
   Follow those instructions on the machine where the engine is installed.
 
+For LM Studio, PAIR refreshes the update button when it detects a different
+host or CLI path. If PAIR temporarily cannot read the host status, the last
+confirmed offer stays visible while PAIR schedules another check. Switching
+between the desktop app and the headless daemon requires a fresh release check.
+
 When PAIR replaces a managed engine from an archive, it keeps the previous
 installation until the replacement passes its readiness check. If the engine
 was stopped, installing the verified files completes the update. If PAIR
@@ -221,7 +226,7 @@ the TUI's engine list.
 | Engine | Release PAIR checks |
 | --- | --- |
 | Ollama | The latest stable Ollama release. PAIR updates a managed copy in its standard install folder when the official package is available for this platform. |
-| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation when it controls the daemon or the daemon is stopped. |
+| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation. If the daemon is still running after a PAIR reinstall, PAIR verifies that the running executable belongs to the retained installation before offering **Update**. |
 | llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. A CUDA build can move to a newer CUDA release with the same major version, such as 13.4 to 13.5, when both the server and CUDA runtime archives are published for it. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
 | vLLM | For a managed install, the newest stable release with compatible packages. Linux needs a wheel supported by the installed NVIDIA driver. Apple Silicon needs matching vLLM and vLLM-Metal wheels. For an external install, PAIR checks the upstream release for that platform. |
 
