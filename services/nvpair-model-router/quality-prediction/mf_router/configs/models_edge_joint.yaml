@@ -1,0 +1,125 @@
+models:
+- name: gpt-3.5-turbo-1106
+  tag: cloud
+  price:
+    prompt: 1e-07
+    completion: 2e-07
+  speed:
+    prefill_tps: 3000.0
+    decode_tps: 85.0
+    source: estimate
+- name: claude-instant-v1
+  tag: cloud
+  price:
+    prompt: 8e-08
+    completion: 2.4e-07
+  speed:
+    prefill_tps: 3500.0
+    decode_tps: 110.0
+    source: estimate
+- name: claude-v1
+  tag: cloud
+  price:
+    prompt: 8e-07
+    completion: 2.4e-06
+  speed:
+    prefill_tps: 2200.0
+    decode_tps: 45.0
+    source: estimate
+- name: claude-v2
+  tag: cloud
+  price:
+    prompt: 8e-07
+    completion: 2.4e-06
+  speed:
+    prefill_tps: 2000.0
+    decode_tps: 36.0
+    source: estimate
+- name: gpt-4-1106-preview
+  tag: cloud
+  price:
+    prompt: 1e-06
+    completion: 3e-06
+  speed:
+    prefill_tps: 2500.0
+    decode_tps: 42.0
+    source: estimate
+- name: meta/llama-2-70b-chat
+  tag: cloud
+  price:
+    prompt: 9e-08
+    completion: 9e-08
+  speed:
+    prefill_tps: 1200.0
+    decode_tps: 25.0
+    source: estimate
+- name: mistralai/mixtral-8x7b-chat
+  tag: cloud
+  price:
+    prompt: 6e-08
+    completion: 6e-08
+  speed:
+    prefill_tps: 2800.0
+    decode_tps: 75.0
+    source: estimate
+- name: zero-one-ai/Yi-34B-Chat
+  tag: cloud
+  price:
+    prompt: 8e-08
+    completion: 8e-08
+  speed:
+    prefill_tps: 1500.0
+    decode_tps: 50.0
+    source: estimate
+- name: WizardLM/WizardLM-13B-V1.2
+  tag: cloud
+  price:
+    prompt: 3e-08
+    completion: 3e-08
+  speed:
+    prefill_tps: 2200.0
+    decode_tps: 70.0
+    source: estimate
+- name: meta/code-llama-instruct-34b-chat
+  tag: cloud
+  price:
+    prompt: 7.760000000000001e-08
+    completion: 7.760000000000001e-08
+  speed:
+    prefill_tps: 1400.0
+    decode_tps: 45.0
+    source: estimate
+- name: mistralai/mistral-7b-chat
+  tag: cloud
+  price:
+    prompt: 2e-08
+    completion: 2e-08
+  speed:
+    prefill_tps: 4000.0
+    decode_tps: 150.0
+    source: estimate
+- name: qwen3.8-27b
+  tag: edge
+  price:
+    prompt: 0.0
+    completion: 0.0
+  speed:
+    prefill_tps: 367.8
+    decode_tps: 70.6
+    source: measured
+  endpoint:
+    url: http://192.168.3.13:8080
+    api: openai
+    model: qwen3.8-27b
+- name: gemma-4-26b-a4b
+  tag: edge
+  speed:
+    prefill_tps: 1039.0157723319653
+    decode_tps: 69.73347940306239
+    source: baseline_0 median
+- name: qwen3.6-35b-a3b
+  tag: edge
+  speed:
+    prefill_tps: 1565.4628037218326
+    decode_tps: 187.74695667833143
+    source: baseline_0 median

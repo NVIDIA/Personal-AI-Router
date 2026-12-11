@@ -187,6 +187,11 @@ One limit is outside the proxy's control: current Chromium-based browsers gate a
   this proxy with `node/set-priority`. Auto routing sends the request to the
   listed node carrying the least estimated load. See
   [`nvpair-job-scheduler`](../nvpair-job-scheduler/README.md).
+- **Scored (estimator-driven)**: When `NVPAIR_ESTIMATES_URL` is set, an inference
+  request without a manual pin is ranked for that request by the estimator
+  service at that loopback address, and the scheduler's order above is only the
+  fallback for a request the estimator cannot score. Every candidate must serve the requested model. See
+  [`nvpair-model-router`](../nvpair-model-router/README.md).
 - **Manual**: `node/select` pins traffic to a specific node. A manual pin
   **overrides the priority list only when that node is eligible** for the
   requested model.

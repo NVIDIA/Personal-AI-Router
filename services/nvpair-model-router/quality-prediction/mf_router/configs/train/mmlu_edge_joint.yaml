@@ -1,0 +1,12 @@
+name: mmlu_edge_joint
+dataset: mmlu_edge_joint
+split: joint
+embedding_model: all-MiniLM-L6-v2
+rank: 64
+encoder: linear
+lr: 0.001
+epochs: 200
+seed: 1234
+score:
+  policy: quality
+registry: configs/models_edge_joint.yaml

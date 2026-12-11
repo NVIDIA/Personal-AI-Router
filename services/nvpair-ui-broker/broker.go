@@ -192,6 +192,7 @@ type Broker struct {
 	settingsPath          string
 	clusterMgrPath        string
 	schedulerPath         string
+	estimatorPath         string
 	clusterDir            string
 	// portBase is the first port of the six-port service block this broker hands
 	// its workers; zero resolves to the canonical block (noderec.DefaultPortBase)
@@ -270,6 +271,7 @@ type Broker struct {
 	settings    *rpcWorker
 	clusterMgr  *clusterManagerProcess
 	scheduler   *rpcWorker
+	estimator   *rpcWorker
 
 	// Per-worker supervisors own the (re)spawn + crash-detect + restart
 	// lifecycle of each worker. nil when the worker's binary wasn't resolved
@@ -287,6 +289,7 @@ type Broker struct {
 	settingsSup    *supervisor
 	clusterMgrSup  *supervisor
 	schedulerSup   *supervisor
+	estimatorSup   *supervisor
 
 	// startedWorkers are the supervisors whose first spawn succeeded, which is
 	// exactly the set teardown may join: supervisor.Stop waits on a monitor
@@ -379,9 +382,10 @@ type Broker struct {
 	priorityGeneration uint64
 	priorityApplyMu    sync.Mutex
 
-	// schedulerFeedMu serializes scheduler initialization with live discovery
-	// and workload fanout. A restarted scheduler receives its active workload
-	// baseline before its discovery baseline, then only newer live events.
+	// schedulerFeedMu serializes scheduler and estimator initialization with
+	// live discovery, telemetry and workload fanout. A restarted worker
+	// receives its active workload baseline before its discovery baseline, then
+	// only newer live events.
 	schedulerFeedMu sync.Mutex
 }
 
@@ -404,6 +408,7 @@ type workerPaths struct {
 	settings     string
 	clusterMgr   string
 	scheduler    string
+	estimator    string
 	// clusterDir is the cluster-manager config dir (node.crt/node.key +
 	// trusted/). Threaded to every worker that does cluster-scoped inter-node
 	// mTLS so they serve/dial pinned peers once this node joins a cluster.
@@ -450,6 +455,7 @@ func NewBroker(codec *Codec, paths workerPaths) *Broker {
 		settingsPath:          paths.settings,
 		clusterMgrPath:        paths.clusterMgr,
 		schedulerPath:         paths.scheduler,
+		estimatorPath:         paths.estimator,
 		clusterDir:            paths.clusterDir,
 		store:                 newDiscoveryStore(),
 		telemetry:             newTelemetryCache(),
@@ -628,6 +634,18 @@ func (b *Broker) getScheduler() *rpcWorker {
 	b.workersMu.Lock()
 	defer b.workersMu.Unlock()
 	return b.scheduler
+}
+
+func (b *Broker) setEstimator(w *rpcWorker) {
+	b.workersMu.Lock()
+	b.estimator = w
+	b.workersMu.Unlock()
+}
+
+func (b *Broker) getEstimator() *rpcWorker {
+	b.workersMu.Lock()
+	defer b.workersMu.Unlock()
+	return b.estimator
 }
 
 func (b *Broker) setClusterMgr(c *clusterManagerProcess) {
@@ -1294,20 +1312,51 @@ func (b *Broker) spawnJobScheduler() (supervisedHandle, error) {
 	return w, nil
 }
 
-// replayActiveWorkloadsToScheduler seeds a new scheduler through its existing
-// workloads:upsert input. Callers hold workloadEmitMu and schedulerFeedMu so the
-// replay is an ordered prefix of subsequent live fanout.
+// replayActiveWorkloadsToScheduler seeds a new scheduler or estimator through
+// its existing workloads:upsert input. Callers hold workloadEmitMu and
+// schedulerFeedMu so the replay is an ordered prefix of subsequent live fanout.
 func (b *Broker) replayActiveWorkloadsToScheduler(w *rpcWorker) int {
 	replayed := 0
 	for _, info := range b.workloads.ActiveSnapshot() {
 		params := map[string]json.RawMessage{"workloadInfo": info}
 		if err := w.Notify("workloads:upsert", params); err != nil {
-			slog.Warn("replay active workload to scheduler failed", "err", err)
+			slog.Warn("replay active workload to "+w.name+" failed", "err", err)
 			break
 		}
 		replayed++
 	}
 	return replayed
+}
+
+// spawnEstimator starts nvpair-estimator, which scores the nodes a proxy may
+// route to. It consumes the same workload, telemetry and discovery feeds as the
+// scheduler, so it is seeded with the same three ordered baselines.
+func (b *Broker) spawnEstimator() (supervisedHandle, error) {
+	w, err := startRPCWorker("estimator", b.estimatorPath, b.logLevelArgs(), b.forwardEstimatorNotification)
+	if err != nil {
+		return nil, err
+	}
+	b.reconcileDiscoveryTrust()
+
+	b.workloadEmitMu.Lock()
+	b.schedulerFeedMu.Lock()
+	b.setEstimator(w)
+	replayed := b.replayActiveWorkloadsToScheduler(w)
+	telemetryReplayed := b.replayTelemetryToScheduler(w)
+	if err := w.Notify("discovery:nodes-changed", b.schedulingSnapshot()); err != nil {
+		slog.Warn("push discovery baseline to estimator failed", "err", err)
+	}
+	b.schedulerFeedMu.Unlock()
+	b.workloadEmitMu.Unlock()
+
+	if replayed > 0 {
+		slog.Info("replayed active workloads to estimator", "count", replayed)
+	}
+	if telemetryReplayed > 0 {
+		slog.Info("replayed telemetry to estimator", "count", telemetryReplayed)
+	}
+	slog.Info("estimator started", "path", b.estimatorPath, "pid", w.cmd.Process.Pid)
+	return w, nil
 }
 
 func (b *Broker) spawnClusterManager() (supervisedHandle, error) {
@@ -1863,6 +1912,13 @@ func (b *Broker) forwardSettingsNotification(method string, params json.RawMessa
 	}
 }
 
+// forwardEstimatorNotification is the hook startRPCWorker invokes on the
+// estimator's reader goroutine for every notification it emits. Its errors:*
+// reports go into the pipeline like every other producer's.
+func (b *Broker) forwardEstimatorNotification(method string, params json.RawMessage) {
+	b.dispatchErrorsNotif("estimator", method, params)
+}
+
 // forwardSchedulerNotification is the hook startRPCWorker invokes on the
 // scheduler's reader goroutine for every notification it emits. Its errors:*
 // reports go into the pipeline like every other producer's; schedule:priority
@@ -2399,6 +2455,13 @@ func (b *Broker) Serve(ctx context.Context) error {
 	// schedule:priority; the broker fans it out to the proxies. Non-fatal like
 	// the other auxiliaries — absent it, the proxies keep their default order.
 	b.schedulerSup = b.startOptionalWorker("scheduler", b.schedulerPath, b.spawnJobScheduler, func() { b.setScheduler(nil) })
+	// nvpair-estimator scores the nodes a proxy may route to for the proxies'
+	// latency route. main.go resolves its path only when NVPAIR_ESTIMATES_URL is
+	// set, which is also what makes the proxies ask it, so a broker started
+	// without that variable never looks for the binary.
+	if b.estimatorPath != "" {
+		b.estimatorSup = b.startOptionalWorker("estimator", b.estimatorPath, b.spawnEstimator, func() { b.setEstimator(nil) })
+	}
 
 	if err := b.codec.Notify("app:ready", ReadyParams{Version: Version}); err != nil {
 		return fmt.Errorf("send app:ready: %w", err)
@@ -2484,8 +2547,10 @@ func (b *Broker) prepareEngineManagerShutdown() {
 func (b *Broker) emitNodesChanged() {
 	// The scheduler is fanned the node universe unconditionally (it's an
 	// internal consumer, not a subscribing client), independent of whether the
-	// external peer opted into discovery:nodes-changed.
+	// external peer opted into discovery:nodes-changed. The estimator receives
+	// the same universe.
 	b.fanDiscoveryToScheduler()
+	b.fanDiscoveryToEstimator()
 
 	b.subMu.Lock()
 	defer b.subMu.Unlock()
@@ -2501,15 +2566,25 @@ func (b *Broker) emitNodesChanged() {
 // unverified scanner claims. It uses the client's bare-array wire shape and is
 // a no-op when no scheduler is running.
 func (b *Broker) fanDiscoveryToScheduler() {
+	b.fanDiscoveryTo(b.getScheduler)
+}
+
+// fanDiscoveryToEstimator is fanDiscoveryToScheduler for the estimator child,
+// which scores the same node universe the scheduler ranks.
+func (b *Broker) fanDiscoveryToEstimator() {
+	b.fanDiscoveryTo(b.getEstimator)
+}
+
+func (b *Broker) fanDiscoveryTo(worker func() *rpcWorker) {
 	b.schedulerFeedMu.Lock()
 	defer b.schedulerFeedMu.Unlock()
 
-	sc := b.getScheduler()
-	if sc == nil {
+	w := worker()
+	if w == nil {
 		return
 	}
-	if err := sc.Notify("discovery:nodes-changed", b.schedulingSnapshot()); err != nil {
-		slog.Warn("fan discovery:nodes-changed to scheduler failed", "err", err)
+	if err := w.Notify("discovery:nodes-changed", b.schedulingSnapshot()); err != nil {
+		slog.Warn("fan discovery:nodes-changed to "+w.name+" failed", "err", err)
 	}
 }
 
@@ -2892,6 +2967,11 @@ func (b *Broker) forwardLogLevel(level string) {
 			slog.Warn("failed to forward log/set-level to scheduler", "err", err)
 		}
 	}
+	if es := b.getEstimator(); es != nil {
+		if err := es.SetLogLevel(level); err != nil {
+			slog.Warn("failed to forward log/set-level to estimator", "err", err)
+		}
+	}
 }
 
 // forwardClusterManagerNotification is the hook startClusterManager invokes on
@@ -3094,8 +3174,10 @@ func (b *Broker) emitWorkloadEventProvenance(method string, params json.RawMessa
 	}
 
 	// The scheduler is fanned every real transition (independent of the
-	// external client's opt-in) so it can keep its own catalog.
+	// external client's opt-in) so it can keep its own catalog. The estimator
+	// needs the same transitions to estimate waiting time.
 	b.fanWorkloadToScheduler(method, params)
+	b.fanWorkloadToEstimator(method, params)
 
 	b.workloadsMu.Lock()
 	subscribed := b.workloadsSubscribed
@@ -3111,15 +3193,25 @@ func (b *Broker) emitWorkloadEventProvenance(method string, params json.RawMessa
 // fanWorkloadToScheduler forwards a workloads:upsert/remove notification to the
 // scheduler child verbatim. A no-op when no scheduler is running.
 func (b *Broker) fanWorkloadToScheduler(method string, params json.RawMessage) {
+	b.fanWorkloadTo(b.getScheduler, method, params)
+}
+
+// fanWorkloadToEstimator is fanWorkloadToScheduler for the estimator child: it
+// reads each workload's node, engine and model to estimate waiting time.
+func (b *Broker) fanWorkloadToEstimator(method string, params json.RawMessage) {
+	b.fanWorkloadTo(b.getEstimator, method, params)
+}
+
+func (b *Broker) fanWorkloadTo(worker func() *rpcWorker, method string, params json.RawMessage) {
 	b.schedulerFeedMu.Lock()
 	defer b.schedulerFeedMu.Unlock()
 
-	sc := b.getScheduler()
-	if sc == nil {
+	w := worker()
+	if w == nil {
 		return
 	}
-	if err := sc.Notify(method, params); err != nil {
-		slog.Warn("fan workload event to scheduler failed", "method", method, "err", err)
+	if err := w.Notify(method, params); err != nil {
+		slog.Warn("fan workload event to "+w.name+" failed", "method", method, "err", err)
 	}
 }
 

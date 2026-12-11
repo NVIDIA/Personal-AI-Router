@@ -1,0 +1,19 @@
+# Train the MMLU quality model (the reference configuration of the MF report).
+# Paths are relative to the mf_router/ folder unless absolute.
+name: mmlu_r64          # weights bundle name -> weights/mmlu_r64/
+dataset: mmlu           # datasets/mmlu/{queries,executions}.parquet
+split: legacy_70_30     # datasets/mmlu/splits/legacy_70_30.json (seed 42, 70/30)
+embedding_model: all-MiniLM-L6-v2
+# embedding_path: /path/to/saved/model   # optional local copy, no download
+rank: 64
+encoder: linear         # linear | mlp
+lr: 0.001
+epochs: 200
+seed: 1234
+
+# Default scoring policy stored with the weights (used by `route` and `serve` clients).
+score:
+  policy: multi_objective   # quality | wtp | multi_objective
+  w_quality: 0.6
+  w_latency: 0.2
+  w_cost: 0.2

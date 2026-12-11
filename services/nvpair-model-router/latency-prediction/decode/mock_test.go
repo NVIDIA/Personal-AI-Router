@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 package decode_test
@@ -9,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"nvpair-latency-prediction/decode"
-	"nvpair-latency-prediction/waiting"
+	"nvpair-latency-prediction/latency-prediction/decode"
+	"nvpair-latency-prediction/latency-prediction/waiting"
 )
 
 func ExampleMockProvider() {

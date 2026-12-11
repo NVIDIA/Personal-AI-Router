@@ -1,0 +1,4 @@
+# Collected answers, reference answers, caches and results stay out of git.
+data/
+results/
+__pycache__/

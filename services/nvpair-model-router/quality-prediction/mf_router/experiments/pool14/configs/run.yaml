@@ -1,0 +1,23 @@
+# Pool-14 collection configuration.  Both endpoints are reached through the
+# SSH tunnel to the Mac mini (127.0.0.1:18081 and 127.0.0.1:18091).
+grader_version: pool14-1.0
+workers: 4
+timeout_s: 900
+retries: 2
+models:
+  gemma-4-26b-a4b:
+    endpoint: http://127.0.0.1:18091/v1
+    api_model: /Users/synco/Models/gemma-4-26b-a4b-it-4bit
+    # Thinking mode left unanswered 8 of the 60 pilot questions by looping
+    # into the output cap; the template's own non-thinking mode is used.
+    deployment: mlx_lm.server 0.32.2 (mlx 0.32.4), 4-bit MLX weights, --max-tokens 10000 --temp 0 --prompt-cache-size 0, thinking off
+    generation:
+      mmlu: {max_tokens: 4096, temperature: 0.0, chat_template_kwargs: {enable_thinking: false}}
+      default: {max_tokens: 8192, temperature: 0.0, chat_template_kwargs: {enable_thinking: false}}
+  qwen3.6-35b-a3b:
+    endpoint: http://127.0.0.1:18081/v1
+    api_model: Qwen/Qwen3.6-35B-A3B
+    deployment: Splash 1.5.0, GGUF UD-Q4_K_M with DFlash2 draft, --max-context 32K --max-memory 40G --kv-format int8 --state-format bf16 --verify-rows all --queue-size 4
+    generation:
+      mmlu: {max_tokens: 4096, temperature: 0.0, reasoning_effort: low}
+      default: {max_tokens: 8192, temperature: 0.0, reasoning_effort: medium}

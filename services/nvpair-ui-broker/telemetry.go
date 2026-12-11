@@ -146,6 +146,7 @@ func (b *Broker) ingestTelemetryAt(source nodeSource, value noderec.NodeTelemetr
 	projected, ok := b.telemetry.Upsert(source, value, receivedAt, projectedAt)
 	if ok {
 		b.fanTelemetryToScheduler(projected, projectedAt)
+		b.fanTelemetryToEstimator(projected, projectedAt)
 	}
 }
 
@@ -157,31 +158,42 @@ func (b *Broker) removeTelemetry(source nodeSource, hostUUID string) {
 	projected, ok := b.telemetry.Remove(hostUUID, source, projectedAt)
 	if ok {
 		b.fanTelemetryToScheduler(projected, projectedAt)
+		b.fanTelemetryToEstimator(projected, projectedAt)
 	}
 }
 
 // fanTelemetryToScheduler includes time waiting for the ordered scheduler feed
 // and live authorization checks after the cache projected this sample.
 func (b *Broker) fanTelemetryToScheduler(telemetry noderec.NodeTelemetry, projectedAt time.Time) {
+	b.fanTelemetryTo(b.getScheduler, telemetry, projectedAt)
+}
+
+// fanTelemetryToEstimator is fanTelemetryToScheduler for the estimator child,
+// which reports each node's GPU utilization beside its estimates.
+func (b *Broker) fanTelemetryToEstimator(telemetry noderec.NodeTelemetry, projectedAt time.Time) {
+	b.fanTelemetryTo(b.getEstimator, telemetry, projectedAt)
+}
+
+func (b *Broker) fanTelemetryTo(worker func() *rpcWorker, telemetry noderec.NodeTelemetry, projectedAt time.Time) {
 	b.schedulerFeedMu.Lock()
 	defer b.schedulerFeedMu.Unlock()
 	if telemetry.TelemetryValid && b.clusterDir != "" && !b.currentTelemetrySource(telemetry.HostUUID) {
 		telemetry = noderec.NodeTelemetry{HostUUID: telemetry.HostUUID}
 	}
 
-	scheduler := b.getScheduler()
-	if scheduler == nil {
+	w := worker()
+	if w == nil {
 		return
 	}
 	telemetry = observedTelemetryAt(telemetryObservation{value: telemetry, receivedAt: projectedAt}, time.Now())
-	if err := scheduler.Notify(schedulerwire.MethodTelemetry, telemetry); err != nil {
-		slog.Warn("fan telemetry to scheduler failed", "host_uuid", telemetry.HostUUID, "err", err)
+	if err := w.Notify(schedulerwire.MethodTelemetry, telemetry); err != nil {
+		slog.Warn("fan telemetry to "+w.name+" failed", "host_uuid", telemetry.HostUUID, "err", err)
 	}
 }
 
-// replayTelemetryToScheduler seeds a restarted scheduler from the cache. The
-// caller holds schedulerFeedMu, so the replay is an ordered prefix of live
-// scanner and manual observations.
+// replayTelemetryToScheduler seeds a restarted scheduler or estimator from the
+// cache. The caller holds schedulerFeedMu, so the replay is an ordered prefix of
+// live scanner and manual observations.
 func (b *Broker) replayTelemetryToScheduler(scheduler *rpcWorker) int {
 	if b.telemetry == nil {
 		return 0
@@ -194,7 +206,7 @@ func (b *Broker) replayTelemetryToScheduler(scheduler *rpcWorker) int {
 		}
 		telemetry = telemetry.Aged(time.Since(snapshotAt))
 		if err := scheduler.Notify(schedulerwire.MethodTelemetry, telemetry); err != nil {
-			slog.Warn("replay telemetry to scheduler failed", "host_uuid", telemetry.HostUUID, "err", err)
+			slog.Warn("replay telemetry to "+scheduler.name+" failed", "host_uuid", telemetry.HostUUID, "err", err)
 			break
 		}
 		replayed++

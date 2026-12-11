@@ -28,12 +28,16 @@ namespace:
 | `nvpair-cluster-manager` | Node identity, trusted-node store, PIN pairing | `cluster:*`, `nodes:*` |
 | `nvpair-workload-manager` | Cluster workload relay between this node and peers | `workloads:*` |
 | `nvpair-job-scheduler` | Ranks nodes by pending work and GPU pressure for the proxies | _internal_ |
+| `nvpair-estimator` | Scores each candidate node's quality and latency for the proxies' latency route. Opt-in: started only when `NVPAIR_ESTIMATES_URL` is set | _internal_ |
 | `nvpair-errors` | Service-error datastore and cross-node sync | `errors:*` |
 | `nvpair-node-settings` | Typed per-node settings store | `settings/*` |
 | `nvpair-manual-nodes` | User-added nodes, merged into the discovery snapshot | `node/*`, `nodes/list` |
 
 Only the scanner is required. Every other worker is optional: a missing binary
 leaves the broker running without that capability rather than failing to start.
+`nvpair-estimator` is opt-in on top of being optional: unless `NVPAIR_ESTIMATES_URL`
+is set the broker does not look for it, because that variable is also what makes
+the proxies send scoring requests.
 The [worker subprocesses](#worker-subprocesses) section covers each one's link,
 lifecycle, and relay rules.
 
@@ -126,6 +130,7 @@ their age. Notifications from a previous worker cannot restore its records.
 | `--settings-path <path>` | `./nvpair-node-settings[.exe]` in the CWD | Explicit path to the `nvpair-node-settings` binary the broker spawns for the typed settings store. Same optional semantics as `--node-info-path` |
 | `--cluster-manager-path <path>` | `./nvpair-cluster-manager[.exe]` in the CWD | Explicit path to the `nvpair-cluster-manager` binary the broker spawns for cluster pairing / membership. Same optional semantics as `--node-info-path` |
 | `--scheduler-path <path>` | `./nvpair-job-scheduler[.exe]` in the CWD | Explicit path to the `nvpair-job-scheduler` binary the broker spawns for responsive, node-wide workload and GPU-pressure ranking. Same optional semantics as `--node-info-path` |
+| `--estimator-path <path>` | `./nvpair-estimator[.exe]` in the CWD, only when `NVPAIR_ESTIMATES_URL` is set | Explicit path to the `nvpair-estimator` binary the broker spawns to score candidate nodes for the proxies' latency route. Without the variable the broker does not look for the binary; an invalid explicit path exits with an error |
 | `--cluster-dir <path>` | `cluster/` in the per-user data dir (`%LocalAppData%\Nvidia Corporation\Personal AI Router` on Windows, `~/.config/Nvidia Corporation/Personal AI Router` on Linux) | Cluster identity and pins, threaded to the cluster-scoped workers including node-info. Membership changes take effect without worker restarts. The cluster manager receives its parent as `--config-dir` so readers and the sole writer agree on one directory. Node-info keeps public display HTTP available independently of its peer node inventory handler |
 | `--port-base <n>` | `14318` | First port of the six-port service block (`ni`…`ec`) this broker hands its workers, letting two brokers coexist on one host. **Harness and development plumbing, not a product setting**: the shipped app never passes it, the router and every client resolve workers by discovery rather than by these numbers, and the canonical block stays 14318. Must satisfy `1024 ≤ n ≤ 65530`; an invalid value exits with an error |
 | `--log-level <lvl>` | _(env `NVPAIR_LOG_LEVEL` or `info`)_ | `debug` \| `info` \| `warn` \| `error` |
@@ -226,6 +231,16 @@ changes. The broker caches, generation-orders, and replays the full
 snapshot resets optimistic reservation deltas. On scheduler spawn/restart the
 broker replays active workloads and telemetry before discovery, then resumes all
 three live feeds.
+
+**`nvpair-estimator`** receives the same three feeds as the scheduler: the
+`discovery:nodes-changed` node universe, `scheduler:telemetry` GPU samples, and
+every accepted `workloads:upsert` / `workloads:remove` transition. It uses them to
+estimate, for each node a request could go to, how long the request would wait,
+load and prefill there and how well the node's model would answer; the proxies
+ask it over HTTP at `NVPAIR_ESTIMATES_URL`. On an estimator spawn/restart the
+broker replays the same active-workload, telemetry, discovery baselines before
+resuming the live feeds. The estimator is started only when
+`NVPAIR_ESTIMATES_URL` is set; see [nvpair-model-router](../nvpair-model-router/README.md).
 
 `schedule:priority` and `node/set-priority` are internal worker contracts: the broker does not expose either notification to its connected client.
 
@@ -681,7 +696,7 @@ The broker's teardown sends `engine:prepare-shutdown`, and closing engine-manage
 
 #### `log/set-level`
 
-Standard NVPAIR log-level toggle (see `shared/applog`). Accepts `debug` \| `info` \| `warn` \| `error`. The broker applies the level to itself and then **fans it out to every child subprocess it supervises** (the scanner, and — when running — node-info, the proxy, the workload-manager, the cluster-manager, and the job-scheduler) by forwarding a `log/set-level` notification down each child's stdin, so a single call adjusts the whole process tree. The response reflects the broker's own resolved level; child forwarding is best-effort (a child that's mid-teardown or never started is skipped and logged, never failing the call).
+Standard NVPAIR log-level toggle (see `shared/applog`). Accepts `debug` \| `info` \| `warn` \| `error`. The broker applies the level to itself and then **fans it out to every child subprocess it supervises** (the scanner, and — when running — node-info, the proxy, the workload-manager, the cluster-manager, the job-scheduler, and the estimator) by forwarding a `log/set-level` notification down each child's stdin, so a single call adjusts the whole process tree. The response reflects the broker's own resolved level; child forwarding is best-effort (a child that's mid-teardown or never started is skipped and logged, never failing the call).
 
 ```json
 {"jsonrpc":"2.0","id":5,"method":"log/set-level","params":{"level":"debug"}}

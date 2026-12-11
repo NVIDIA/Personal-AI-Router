@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # 缓存感知的设备与模型选择
 
 假设你有两台 Mac，都能运行 Qwen。用户先发来一份长文，让第一台 Mac 做摘要；

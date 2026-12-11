@@ -1,0 +1,14 @@
+profile_id,stress_group,samples,mean_prefill_tps,mean_decode_tps
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,baseline_0,15,119.30262415390276,47.42936305842373
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,cpu_20,15,113.53733645459802,45.92708530136825
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,cpu_40,15,111.92558028513312,43.12348332544777
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,cpu_60,15,106.20062425264342,41.23168319734419
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,cpu_80,15,104.66272693862716,39.73014353942013
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,gpu_20,15,105.57352114901929,38.74710825052457
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,gpu_40,15,96.82267603964614,32.54668470801182
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,gpu_60,15,90.17891731990295,26.68923756792892
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,gpu_80,15,79.76686964922096,20.668506572997806
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,bandwidth_20,15,115.50745469303158,45.61316394755591
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,bandwidth_40,15,113.27405851441968,42.56362789202347
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,bandwidth_60,15,107.0125777324744,40.431486861403066
+m4pro-64gb_splash_qwen3.8-27b-ud-q4_k_m_dflash2-bf16_c1,bandwidth_80,15,109.163484902114,33.54517401276092

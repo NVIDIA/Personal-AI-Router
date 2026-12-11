@@ -20,3 +20,7 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/tools v0.11.0 // indirect
 )
+
+require nvpair-latency-prediction v0.0.0
+
+replace nvpair-latency-prediction => ../nvpair-model-router

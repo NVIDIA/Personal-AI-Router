@@ -67,6 +67,10 @@ V_BROKER=$( jq -r --arg k 'nvpair-ui-broker'    '.components[$k]' "$VERSIONS_FIL
 V_CLUMGR=$( jq -r --arg k 'nvpair-cluster-manager' '.components[$k]' "$VERSIONS_FILE")
 V_SCHED=$(  jq -r --arg k 'nvpair-job-scheduler' '.components[$k]' "$VERSIONS_FILE")
 V_TUI=$(    jq -r --arg k 'nvpair-tui'          '.components[$k]' "$VERSIONS_FILE")
+# nvpair-estimator has no entry in versions.json until it is registered as a
+# component, so the services version stands in for it until then.
+V_ESTIMATOR=$(jq -r --arg k 'nvpair-estimator' '.components[$k] // empty' "$VERSIONS_FILE")
+V_ESTIMATOR=${V_ESTIMATOR:-$V_SERVICES}
 
 # The release version, which lives in desktop/package.json rather than here.
 #
@@ -103,6 +107,7 @@ printf '  nvpair-ui-broker     = %s\n' "$V_BROKER"
 printf '  nvpair-cluster-mgr   = %s\n' "$V_CLUMGR"
 printf '  nvpair-job-scheduler = %s\n' "$V_SCHED"
 printf '  nvpair-tui           = %s\n' "$V_TUI"
+printf '  nvpair-estimator      = %s\n' "$V_ESTIMATOR"
 echo
 
 echo "========================================"
@@ -112,7 +117,7 @@ echo
 
 build_subbinary() {
     local idx="$1" name="$2" version="$3"
-    echo "[$idx/13] Building $name (v$version)..."
+    echo "[$idx/14] Building $name (v$version)..."
     (cd "$ROOT/$name" && go build -ldflags "-X main.Version=$version" -o "$name" .)
     echo "      OK"
 }
@@ -131,7 +136,7 @@ build_subbinary 11 nvpair-job-scheduler   "$V_SCHED"
 # compares against the published tag, and its own component version means
 # nothing to that comparison. A -X on a symbol path that does not exist fails
 # silently, so verify the stamp rather than assuming it.
-echo "[12/13] Building nvpair-tui (v$V_TUI)..."
+echo "[12/14] Building nvpair-tui (v$V_TUI)..."
 (cd "$ROOT/nvpair-tui" && go build \
     -ldflags "-X main.Version=$V_TUI -X nvpair-tui/ui.ReleaseVersion=$V_RELEASE" \
     -o nvpair-tui .)
@@ -149,7 +154,7 @@ echo "      OK"
 # it fails loudly here rather than producing a bundle that is quietly missing a
 # feature.
 DISPATCHER_SRC="$ROOT/../scripts/inference-dispatcher"
-echo "[13/13] Building inference-dispatcher (v$V_SERVICES)..."
+echo "[13/14] Building inference-dispatcher (v$V_SERVICES)..."
 if [ ! -d "$DISPATCHER_SRC" ]; then
     echo "ERROR: $DISPATCHER_SRC not found." >&2
     echo "       The Inference Demo client lives at scripts/inference-dispatcher" >&2
@@ -157,6 +162,13 @@ if [ ! -d "$DISPATCHER_SRC" ]; then
     exit 1
 fi
 (cd "$DISPATCHER_SRC" && go build -ldflags "-X main.Version=$V_SERVICES" -o inference-dispatcher .)
+echo "      OK"
+
+# nvpair-estimator scores the nodes a proxy may route to. The broker starts it
+# only when NVPAIR_ESTIMATES_URL is set. Its module is nvpair-model-router and
+# its main package is under cmd/, unlike the workers above.
+echo "[14/14] Building nvpair-estimator (v$V_ESTIMATOR)..."
+(cd "$ROOT/nvpair-model-router" && go build -ldflags "-X main.Version=$V_ESTIMATOR" -o nvpair-estimator ./cmd/nvpair-estimator)
 echo "      OK"
 
 BIN_OUT="$ROOT/build/bin"
@@ -189,6 +201,7 @@ cp "$ROOT/nvpair-tui/nvpair-tui"                   "$BIN_OUT/nvpair-tui"
 # Beside the binaries it is not one of: nvpair-tui resolves the broker next to
 # its own executable, and the demo finds this the same way.
 cp "$DISPATCHER_SRC/inference-dispatcher"          "$BIN_OUT/inference-dispatcher"
+cp "$ROOT/nvpair-model-router/nvpair-estimator"    "$BIN_OUT/nvpair-estimator"
 
 echo
 echo "========================================"
@@ -208,4 +221,5 @@ printf '  Cluster Mgr:  %s\n' "$BIN_OUT/nvpair-cluster-manager"
 printf '  Job Scheduler:%s\n' " $BIN_OUT/nvpair-job-scheduler"
 printf '  TUI:          %s\n' "$BIN_OUT/nvpair-tui"
 printf '  Demo client:  %s\n' "$BIN_OUT/inference-dispatcher"
+printf '  Estimator:    %s\n' "$BIN_OUT/nvpair-estimator"
 echo

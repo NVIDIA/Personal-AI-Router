@@ -23,6 +23,11 @@ import (
 	"nvpair-shared/noderec"
 )
 
+// estimatesURLEnv is the address the proxies send their scoring requests to.
+// Setting it is what opts a node into the estimator: the proxies read it
+// directly, and the broker starts nvpair-estimator only when it is set.
+const estimatesURLEnv = "NVPAIR_ESTIMATES_URL"
+
 func main() {
 	ipcPath := flag.String("ipc", "", "IPC endpoint: Unix domain socket path or Windows named pipe (default: stdin/stdout)")
 	scannerPath := flag.String("scanner-path", "", "path to nvpair-node-scanner binary (default: ./nvpair-node-scanner in the current working directory)")
@@ -36,6 +41,7 @@ func main() {
 	settingsPath := flag.String("settings-path", "", "path to nvpair-node-settings binary (default: ./nvpair-node-settings in the current working directory)")
 	clusterMgrPath := flag.String("cluster-manager-path", "", "path to nvpair-cluster-manager binary (default: ./nvpair-cluster-manager in the current working directory)")
 	schedulerPath := flag.String("scheduler-path", "", "path to nvpair-job-scheduler binary (default: ./nvpair-job-scheduler in the current working directory)")
+	estimatorPath := flag.String("estimator-path", "", "path to nvpair-estimator binary (default: ./nvpair-estimator in the current working directory; only started when NVPAIR_ESTIMATES_URL is set)")
 	clusterDirFlag := flag.String("cluster-dir", "", "cluster config dir (node.crt/node.key + trusted/) the broker passes to its mDNS workers (nvpair-errors, nvpair-workload-manager, nvpair-node-info, nvpair-node-scanner, nvpair-manual-nodes) to enable cluster-scoped inter-node mTLS; defaults to the per-user Nvidia Corporation/Personal AI Router cluster/ dir, where nvpair-cluster-manager mints them")
 	portBase := flag.Int("port-base", noderec.DefaultPortBase, "first port of the six-port block this broker tells its workers to bind (node-info, errors, workload-manager, cluster-manager, engine-manager models and remote control); shift it only to run a second broker or a test harness beside a live one, since installer firewall rules and desktop pairing assume the default block")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -226,6 +232,22 @@ func main() {
 		resolvedScheduler = ""
 	}
 
+	// nvpair-estimator is resolved by the same rules, but only when
+	// NVPAIR_ESTIMATES_URL is set: that variable is what makes the proxies ask
+	// an estimator for scores, so without it the broker does not look for the
+	// binary and nobody who has not opted in gains a worker.
+	resolvedEstimator := ""
+	if *estimatorPath != "" || os.Getenv(estimatesURLEnv) != "" {
+		resolvedEstimator, err = resolveEstimatorPath(*estimatorPath)
+		if err != nil {
+			if *estimatorPath != "" {
+				fatalf("estimator binary: %v", err)
+			}
+			slog.Warn("estimator binary not found; proxies will route without request estimates", "err", err)
+			resolvedEstimator = ""
+		}
+	}
+
 	var transport io.ReadWriteCloser
 	if *ipcPath != "" {
 		conn, err := dialIPC(*ipcPath)
@@ -267,6 +289,7 @@ func main() {
 		settings:     resolvedSettings,
 		clusterMgr:   resolvedClusterMgr,
 		scheduler:    resolvedScheduler,
+		estimator:    resolvedEstimator,
 		clusterDir:   clusterDir,
 		portBase:     *portBase,
 	}
@@ -383,6 +406,10 @@ func resolveClusterManagerPath(override string) (string, error) {
 
 func resolveSchedulerPath(override string) (string, error) {
 	return resolveSiblingBinary(override, "nvpair-job-scheduler", "--scheduler-path")
+}
+
+func resolveEstimatorPath(override string) (string, error) {
+	return resolveSiblingBinary(override, "nvpair-estimator", "--estimator-path")
 }
 
 // resolveSiblingBinary locates a worker binary the broker spawns. It

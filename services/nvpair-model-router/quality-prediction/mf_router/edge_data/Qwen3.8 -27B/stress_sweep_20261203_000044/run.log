@@ -1,0 +1,40 @@
+[sweep] out=/Users/admin/AA/Qwen3.8-27B/results/stress_sweep_20261203_000044 start=00:00:44 mode=题数驱动
+[unit] baseline 0 shard=01_fixed start 00:00:44
+[unit] baseline 0 end 00:11:54 workload=      15 bench_rc=0
+[unit] cpu 20 shard=01_fixed start 00:11:54
+  stressor_pid=79113
+[unit] cpu 20 end 00:23:24 workload=      15 bench_rc=0
+[unit] cpu 40 shard=01_fixed start 00:23:24
+  stressor_pid=82395
+[unit] cpu 40 end 00:35:45 workload=      15 bench_rc=0
+[unit] cpu 60 shard=01_fixed start 00:35:45
+  stressor_pid=85832
+[unit] cpu 60 end 00:48:33 workload=      15 bench_rc=0
+[unit] cpu 80 shard=01_fixed start 00:48:33
+  stressor_pid=89431
+[unit] cpu 80 end 01:01:41 workload=      15 bench_rc=0
+[unit] gpu 20 shard=01_fixed start 01:01:41
+  stressor_pid=93109
+[unit] gpu 20 end 01:15:12 workload=      15 bench_rc=0
+[unit] gpu 40 shard=01_fixed start 01:15:12
+  stressor_pid=96071
+[unit] gpu 40 end 01:31:15 workload=      15 bench_rc=0
+[unit] gpu 60 shard=01_fixed start 01:31:15
+  stressor_pid=99609
+[unit] gpu 60 end 01:50:37 workload=      15 bench_rc=0
+[unit] gpu 80 shard=01_fixed start 01:50:38
+  stressor_pid=4150
+[unit] gpu 80 end 02:15:27 workload=      15 bench_rc=0
+[unit] bandwidth 20 shard=01_fixed start 02:15:27
+  stressor_pid=9638
+[unit] bandwidth 20 end 02:27:01 workload=      15 bench_rc=0
+[unit] bandwidth 40 shard=01_fixed start 02:27:01
+  stressor_pid=12193
+[unit] bandwidth 40 end 02:39:20 workload=      15 bench_rc=0
+[unit] bandwidth 60 shard=01_fixed start 02:39:20
+  stressor_pid=14855
+[unit] bandwidth 60 end 02:52:18 workload=      15 bench_rc=0
+[unit] bandwidth 80 shard=01_fixed start 02:52:18
+  stressor_pid=17651
+[unit] bandwidth 80 end 03:07:41 workload=      15 bench_rc=0
+[done] /Users/admin/AA/Qwen3.8-27B/results/stress_sweep_20261203_000044 03:07:41

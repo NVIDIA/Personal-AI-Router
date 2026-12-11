@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Prefill 时延估算设计
 
 Prefill 回答一个问题：给定任务的最终输入，在指定推理实例上，从开始处理输入到完成预填充，预计需要多久？本模块按实例读取可复用的 KV 前缀，按设备负载查询实测速度，算出**完整 Prefill 耗时**并保存。Waiting 随后按任务和节点读取这个值。第一版使用已有离线压测表的 Prefill 速度列。

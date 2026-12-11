@@ -1,0 +1,9 @@
+# Local data, trained weights, caches and results stay out of git.
+datasets/*
+!datasets/README.md
+weights/*
+!weights/README.md
+results/
+cache/
+__pycache__/
+*.pyc

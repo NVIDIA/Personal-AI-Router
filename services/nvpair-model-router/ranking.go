@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 // Package latencyprediction defines the inputs and output of a node ranker.
@@ -55,6 +56,8 @@ type Ranking []NodeEstimate
 type NodeEstimate struct {
 	HostUUID         string
 	PredictedLatency *time.Duration
+	Quality          *float64
+	Score            *float64
 }
 
 type Ranker interface {

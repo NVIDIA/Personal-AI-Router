@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Waiting 计算设计
 
 Waiting 估算新请求进入目标引擎队列后多久能开始执行，以及已有任务多久清空。第一版采用先来先服务（FCFS）和固定 K 个并发槽。以下按一次调用的执行顺序说明；签名采用 **（具名出参）接口名（具名入参）**。三个外部提供方在创建 Waiting 组件时注入。

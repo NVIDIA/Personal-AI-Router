@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 // Package decode provides mock decode predictions for Waiting integration.
@@ -8,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"nvpair-latency-prediction/waiting"
+	"nvpair-latency-prediction/latency-prediction/waiting"
 )
 
 // MockProvider stores fixture outputs per workload and target host.

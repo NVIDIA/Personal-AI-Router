@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Loading 时延估算设计
 
 Loading 估算将模型权重从存储或主机内存加载到目标设备所需的时间。第一版按当前驻留清单区分两种状态。

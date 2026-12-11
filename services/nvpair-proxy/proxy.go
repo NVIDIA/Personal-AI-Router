@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -355,6 +356,7 @@ func (sc *statusCapture) FlushError() error {
 }
 
 type Proxy struct {
+	estimatesEndpoint string
 	// facadeMu guards facades, which is empty until the broker enables one. The
 	// process starts with no engine presence at all, so every reader has to
 	// tolerate a miss rather than assume a facade exists.
@@ -437,9 +439,10 @@ type Proxy struct {
 // enableFacade, so nothing is listening when this returns.
 func NewProxy(codec *Codec) *Proxy {
 	return &Proxy{
-		codec:    codec,
-		runID:    newRunID(),
-		activity: nodeactivity.NewReporter(activityReportInterval),
+		estimatesEndpoint: os.Getenv("NVPAIR_ESTIMATES_URL"),
+		codec:             codec,
+		runID:             newRunID(),
+		activity:          nodeactivity.NewReporter(activityReportInterval),
 	}
 }
 
@@ -847,6 +850,7 @@ func (p *Proxy) emitWorkload(method string, w Workload) {
 // pinned to that peer's exact server cert. Empty peerUUID means a plain-HTTP
 // dial — the local backend (self) or an explicit manual node.
 type candidate struct {
+	advertisedModels    []string
 	localInventoryKnown bool
 	availableModels     []string
 
@@ -1271,8 +1275,19 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		resMu sync.Mutex
 		held  reservation
 	)
-	if isInf && model != "" {
-		candidates, held = p.reserveCandidate(f, candidates)
+	if isInf && model == "" && p.estimatesEndpoint != "" {
+		chosen, rewritten, owners, claim, err := f.autoModelRoute(r, bodyBytes, candidates, reqID)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		model, routingModel, bodyBytes, candidates, held = chosen, chosen, rewritten, owners, claim
+		r = r.Clone(r.Context())
+		r.ContentLength = int64(len(rewritten))
+	} else if isInf && model != "" {
+		candidates, held = f.selectInferenceRoute(r, model, bodyBytes, candidates, reqID)
 	}
 	// Released exactly once, whichever way the request ends: normal unwind,
 	// client disconnect, or an early return below. Without this a node stays
@@ -1622,7 +1637,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		defer resMu.Unlock()
 		p.releaseReservation(held)
 		var out []candidate
-		out, held = p.reserveCandidate(f, cands)
+		out, held = f.selectInferenceRoute(r, model, bodyBytes, cands, reqID)
 		return out
 	}
 
@@ -2167,6 +2182,7 @@ func (f *facade) resolveCandidates(model string) []candidate {
 			availableModels = append([]string{}, n.Models...)
 		}
 		out = append(out, candidate{
+			advertisedModels:    n.Models,
 			localInventoryKnown: n.Local && f.profile.LoadOnRequest,
 			availableModels:     availableModels,
 			id:                  n.ID,
@@ -2461,11 +2477,16 @@ func (p *Proxy) moveReservation(r reservation, nodeID string) reservation {
 // Kept a free function taking the profile so the match is testable without a
 // Proxy.
 func nodeAdvertisesModel(p engineProfile, n Node, model string) bool {
+	return advertisesModel(p, n.Models, model)
+}
+
+// advertisesModel is nodeAdvertisesModel for an advertised inventory.
+func advertisesModel(p engineProfile, models []string, model string) bool {
 	requested := p.normalizeModel(model)
 	if requested == "" {
 		return false
 	}
-	for _, available := range n.Models {
+	for _, available := range models {
 		if p.normalizeModel(available) == requested {
 			return true
 		}

@@ -24,6 +24,11 @@ process's own. What it owns beyond those events is the choice of *which
 advertised owner receives this request*, and the local accounting that makes
 that choice good under bursts.
 
+One opt-in exception: when the estimator service is configured, a request's
+candidates are ordered by that service's per-request score instead of the
+scheduler's list, among owners of the requested model
+(§5.12).
+
 ### 1.1 What a caller is promised
 
 The proxy aims to get every inference request **started** on some node that can
@@ -184,7 +189,9 @@ For a model-bearing inference request:
    until the dispatch budget or the deadline runs out.
 
 An ineligible manual selection cannot override the capability gate, and failover
-never broadens to an excluded node.
+never broadens to an excluded node. §5.12 is the one exception: with an
+estimator configured, a node that is not an owner may receive the request, and
+only with a model it advertises named in place of the requested one.
 
 The llama.cpp facade exposes `GET /models` and `GET /v1/models` as aliases for
 the fleet's llama.cpp inventory. Both query every candidate's `GET /models`
@@ -609,6 +616,37 @@ and a manual node is shadowed by a relay node with the same id. A `node/select`
 pin on a node that has left both overlays is cleared with
 `node/selection-changed`.
 
+### 5.12 Estimator-scored routing
+
+Setting `NVPAIR_ESTIMATES_URL` when the process starts turns this section on.
+The value is the estimator service's address and must be an HTTP URL on a
+loopback IP; any other value fails every scoring request below, which leaves
+the scheduler's order in use. Unset, nothing in this section applies.
+
+For a model-bearing inference request, when no eligible `node/select` pin
+applies and at least one node can take part, the facade asks the estimator to
+rank them before reserving a node:
+
+- **Who takes part.** Only eligible owners of the requested model.
+- **What is sent.** One `POST` to the configured address carrying `{engine,
+  model, path, request, hosts}`: the engine, the requested model, the request
+  path, the client's request body, and the participating node ids. The body is
+  request content leaving this process, which is why the address is held to
+  loopback. The call waits two seconds and follows no redirects.
+- **What orders the route.** `{lambda, estimates}`, with one estimate per node
+  the estimator could score: a predicted `quality`, four `stages` durations, and
+  `model`, the model the estimate is for, absent when that is the requested
+  model. Nodes are ordered by `quality − lambda × Σ stages`, highest first,
+  node id breaking ties, with every node that has no estimate last. Cooling
+  nodes are then demoted.
+
+An estimate for a different model is unusable. Owners with usable estimates
+are preferred. Each attempt forwards the original request body, including
+during failover. A request with no eligible owner follows the normal rejection path.
+
+When the estimator does not answer, answers a status other than `200`, omits
+`lambda`, or leaves no usable estimate, the request is routed by §5 steps 2–3.
+
 ## 6. Reservations
 
 A reservation is one in-flight dispatch this process has made since the last
@@ -729,6 +767,7 @@ new supervisor, and no new relay wiring.
 | Requested port taken at enable | Tagged bind failure; broker retries on a fallback port |
 | Request body exceeds 32 MiB | Local `413`, rejected before candidate selection, no engine contacted |
 | No advertised owner for the model | Local `502`, no engine contacted |
+| Estimator does not answer, fails, or scores no node | Request routed by the scheduler's order (§5.12) |
 | All owners refuse retryably | Last upstream status surfaced |
 | Transport error with candidates left | Forget the node's confirmed address, fail over |
 | Client disconnects mid-stream | Terminal workload event emitted at once; upstream cancelled |
