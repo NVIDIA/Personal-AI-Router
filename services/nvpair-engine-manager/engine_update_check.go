@@ -11,10 +11,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"nvpair-shared/engines"
 )
+
+const engineUpdateCheckTimeout = 20 * time.Second
 
 type engineUpdateSnapshot struct {
 	binPath     string
@@ -63,10 +68,14 @@ func (e *Executor) checkInstalledEngineUpdate(
 	if _, ok := manifest.HostPlatform(); !ok {
 		return nil, nil
 	}
-	timeout := 20 * time.Second
-	// Resolving Python dependencies may need several metadata requests.
-	if engine == "vllm" {
+	timeout := engineUpdateCheckTimeout
+	switch {
+	case engine == engines.NameVLLM:
+		// Resolving Python dependencies may need several metadata requests.
 		timeout = vllmCheckTimeout
+	case engine == engines.NameLlamaCPP && runtime.GOOS == "darwin":
+		// A stopped installation must report its build before release lookup starts.
+		timeout += macLlamaBuildTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

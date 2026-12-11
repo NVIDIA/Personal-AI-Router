@@ -30,6 +30,8 @@ const llamaReleasesURL = "https://github.com/ggml-org/llama.cpp/releases"
 // that actually publishes the binaries, including the CUDA runtime archives.
 const latestLlamaBuildURL = llamaReleasesURL + "/latest/download/nightly-tag.txt"
 
+const macLlamaBuildTimeout = 30 * time.Second
+
 type llamaBuild int
 
 func (b llamaBuild) tag() string { return "b" + strconv.Itoa(int(b)) }
@@ -48,7 +50,7 @@ func llamaBinaryBuild(ctx context.Context, binPath string) (llamaBuild, error) {
 	timeout := 5 * time.Second
 	if runtime.GOOS == "darwin" {
 		// macOS can spend several seconds assessing a new executable and its libraries.
-		timeout = 30 * time.Second
+		timeout = macLlamaBuildTimeout
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -68,7 +70,7 @@ func llamaBinaryBuild(ctx context.Context, binPath string) (llamaBuild, error) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, ctx.Err()
+			return 0, fmt.Errorf("run llama-server --version: %w", ctx.Err())
 		}
 		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
 			return 0, fmt.Errorf("llama-server --version timed out after %s: %w", timeout, context.DeadlineExceeded)

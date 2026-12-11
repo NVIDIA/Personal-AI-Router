@@ -13,6 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCheckLlamaCppUpdate_AllowsAColdStoppedEngineToReportItsBuild(t *testing.T) {
+	e, installed := llamaManagedFixture(t, "100")
+	// The first launch can outlast the normal 20-second release check.
+	require.NoError(t, os.WriteFile(installed, []byte("#!/bin/sh\nsleep 22\ncat \"$0.version-output\"\n"), 0o755))
+
+	offer, err := e.CheckEngineUpdate(t.Context(), "llamacpp")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	assert.Equal(t, "b99", offer.CurrentVersion)
+	assert.Equal(t, "b100", offer.LatestVersion)
+}
+
 func TestUpdateLlamaCpp_AcceptsSlowFirstVersionCheckOnMac(t *testing.T) {
 	// A freshly extracted executable can take longer to launch than a warm copy.
 	candidate := []byte("#!/bin/sh\nsleep 7\ncat \"$0.version-output\"\n")
