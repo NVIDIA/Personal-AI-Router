@@ -294,7 +294,9 @@ Note the deliberate splits: a **malformed** PIN (not six digits) is
 mirrors this to the inviter, which pushes `cluster:invite-failed`). An
 unreachable peer is likewise a `failed` *result* but with an empty `reason`.
 A target that refuses because it is **already clustered** is a `result` with
-`state:"rejected"` (`reason:"already-clustered"`), also not an error. Full table
+`state:"rejected"` (`reason:"already-clustered"`), also not an error. So is a
+target that cannot pin the inviter's identity: `reason:"invalid-node-id"` (the
+inviter's node UUID is not canonical) or `reason:"invalid-pairing-info"`. Full table
 and per-method surface in spec §7.6.
 
 ## Identity, certificates & storage

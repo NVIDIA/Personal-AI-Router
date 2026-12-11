@@ -191,6 +191,7 @@ func (m *Manager) handlePairingInitial(w http.ResponseWriter, env *pairingEnvelo
 	}
 
 	var completed *Invite
+	rejectReason := ""
 	// Scope the lock so a panic releases it and notifications run after unlocking.
 	out, err := func() (eapnoob.Outcome, error) {
 		sess.mu.Lock()
@@ -209,12 +210,27 @@ func (m *Manager) handlePairingInitial(w http.ResponseWriter, env *pairingEnvelo
 			return out, nil
 		}
 		if out.State == eapnoob.StateWaiting && !sess.invitedEmitted {
-			completed = m.prepareJoinerInitialComplete(env.InviteID, sess)
+			var perr error
+			completed, perr = m.prepareJoinerInitialComplete(env.InviteID, sess)
+			if perr != nil {
+				// No invite is published, so nothing would ever answer this
+				// session. Drop it and tell the inviter now rather than let it
+				// show a PIN for an invite that will never be prompted.
+				m.deleteSession(env.InviteID)
+				rejectReason = reasonInvalidPairingInfo
+				if errors.Is(perr, errNonCanonicalNodeUUID) {
+					rejectReason = reasonInvalidNodeID
+				}
+			}
 		}
 		return out, nil
 	}()
 	if err != nil {
 		http.Error(w, "eap-noob: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if rejectReason != "" {
+		respondPairingRejected(w, rejectReason)
 		return
 	}
 	if completed != nil {
@@ -506,11 +522,11 @@ func (m *Manager) handlePairingTerminalSignal(env *pairingEnvelope, state Invite
 // prepareJoinerInitialComplete captures the inviter's authenticated PairingInfo
 // while the caller holds sess.mu. The returned invite is published after that
 // lock is released so same-sender supersession can safely lock older sessions.
-func (m *Manager) prepareJoinerInitialComplete(inviteID string, sess *pairingSession) *Invite {
+func (m *Manager) prepareJoinerInitialComplete(inviteID string, sess *pairingSession) (*Invite, error) {
 	pi, cert, err := parsePairingInfo(sess.peer.ServerInfo())
 	if err != nil {
 		log.Printf("pairing %s: cannot read inviter PairingInfo: %v", inviteID, err)
-		return nil
+		return nil, err
 	}
 	sess.peerPairing = pi
 	sess.peerCert = cert
@@ -529,7 +545,7 @@ func (m *Manager) prepareJoinerInitialComplete(inviteID string, sess *pairingSes
 		ClusterFriendlyName: pi.ClusterFriendlyName,
 		State:               inviteStatePending,
 		CreatedAt:           now,
-	}
+	}, nil
 }
 
 type supersededInboundInvite struct {

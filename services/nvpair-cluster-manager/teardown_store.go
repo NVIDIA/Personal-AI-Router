@@ -66,6 +66,9 @@ func (m *Manager) finishDurableTeardown() error {
 			m.trust.Forget(pin.NodeUUID)
 		}
 	}
+	if err := m.trust.purgeFiles(); err != nil {
+		errs = append(errs, err)
+	}
 	m.resetMembership()
 	if err := m.persistMembersErr(); err != nil {
 		errs = append(errs, fmt.Errorf("clear members: %w", err))

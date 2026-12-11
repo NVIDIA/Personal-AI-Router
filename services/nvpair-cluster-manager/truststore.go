@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -415,6 +416,34 @@ func (ts *TrustStore) Remove(uuid string) error {
 	delete(ts.pubs, uuid)
 	changed = held
 	return nil
+}
+
+// purgeFiles deletes every pin file in the trusted directory, including ones
+// load skipped (for example a pin written by an earlier build under an
+// identifier this build no longer accepts). Remove only reaches pins that are
+// loaded, so teardown calls this to guarantee that leaving a cluster leaves no
+// certificate behind for any other reader of the directory to trust.
+func (ts *TrustStore) purgeFiles() error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	entries, err := os.ReadDir(ts.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read trusted dir: %w", err)
+	}
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || (!strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".tmp")) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(ts.dir, name)); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, fmt.Errorf("remove pin file %s: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Forget removes a pin from live authorization without touching disk. Teardown
