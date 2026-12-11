@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -180,6 +181,53 @@ func TestControlUpdateRoutes_RejectUnpinnedRequests(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"engine":"ollama"}`)))
 			assert.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
+}
+
+func TestUpdateEngine_ReportsGitHubRetryDeadlineForLocalAndPeerUpdates(t *testing.T) {
+	for _, mode := range []string{"local update", "peer update"} {
+		t.Run(mode, func(t *testing.T) {
+			engine, _ := ollamaUpdateFixture(t, "1.1.0", false)
+			offer, err := engine.CheckEngineUpdate(t.Context(), "ollama")
+			require.NoError(t, err)
+			require.NotNil(t, offer)
+			require.Equal(t, "managed", offer.InstallType)
+			engine.githubReleases["ollama/ollama"].expires = time.Now().Add(-time.Second)
+			deadline := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+			transport := engine.client.Transport
+			engine.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() == latestOllamaReleaseURL {
+					return releaseAPIResponse(http.StatusForbidden, http.Header{"Retry-After": {deadline.Format(http.TimeFormat)}}, "")
+				}
+				return transport.RoundTrip(req)
+			})
+			if mode == "peer update" {
+				server := &controlServer{exec: engine}
+				reply := httptest.NewRecorder()
+				server.handleUpdate(reply, httptest.NewRequest(http.MethodPost, controlUpdatePath, strings.NewReader(`{"engine":"ollama","opId":"retry-test"}`)))
+				frames := decodeFrames(t, reply.Body.String())
+				require.NotEmpty(t, frames)
+				require.True(t, frames[len(frames)-1].Reported)
+				reported := engine.reporter.snapshot()
+				require.Len(t, reported, 1)
+				assert.Equal(t, deadline.UnixMilli(), reported[0].RetryAt)
+				return
+			}
+
+			var out bytes.Buffer
+			manager := &Manager{exec: engine, codec: NewCodec(&out)}
+			id := json.RawMessage("1")
+			manager.runOp(t.Context(), &Message{Method: "engine:update", ID: &id, Params: json.RawMessage(`{"engine":"ollama"}`)})
+			reply, err := NewCodec(&out).Read()
+			require.NoError(t, err)
+			require.NotNil(t, reply.Error)
+			assert.Equal(t, -32000, reply.Error.Code)
+			var data struct {
+				RetryAt int64 `json:"retryAt"`
+			}
+			require.NoError(t, json.Unmarshal(reply.Error.Data, &data))
+			assert.Equal(t, deadline.UnixMilli(), data.RetryAt)
 		})
 	}
 }

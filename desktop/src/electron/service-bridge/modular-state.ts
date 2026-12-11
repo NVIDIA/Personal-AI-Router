@@ -9,6 +9,7 @@ import type {
     EngineStatusData,
     EngineType,
     EngineUpdateAvailable,
+    EngineUpdateCheckFailure,
     ModelItem
 } from '@/shared/types/engines'
 import type { LogEntry, LogPage } from '@/shared/types/log'
@@ -79,6 +80,27 @@ interface EngineManagerFacts {
     port: number
     /** The engine manager's own offer, unvalidated until applied. */
     update: JsonValue | undefined
+    updateCheckFailure?: EngineUpdateCheckFailure
+}
+
+function checkTimestamp(value: JsonValue | undefined): number | undefined {
+    return typeof value === 'number' &&
+        Number.isSafeInteger(value) &&
+        value > 0 &&
+        Number.isFinite(new Date(value).getTime())
+        ? value
+        : undefined
+}
+
+function updateCheckFailure(value: JsonValue | undefined): EngineUpdateCheckFailure | undefined {
+    const failure = objectValue(value)
+    if (!failure || (failure.reason !== 'github-rate-limit' && failure.reason !== 'check-failed'))
+        return undefined
+    return {
+        reason: failure.reason,
+        lastSuccessAt: checkTimestamp(failure.lastSuccessAt),
+        nextRetryAt: checkTimestamp(failure.nextRetryAt)
+    }
 }
 
 function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
@@ -89,6 +111,8 @@ function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
         awaitingModel: booleanValue(obj.awaiting_model),
         healthy: booleanValue(obj.healthy),
         port: numberValue(obj.port),
+        updateCheckFailure:
+            obj.installed === true ? updateCheckFailure(obj.updateCheckFailure) : undefined,
         update: obj.update
     }
 }
@@ -365,6 +389,8 @@ function parseServiceError(value: JsonValue | undefined): ServiceError | null {
     if (operation) error.operation = operation
     const modelName = stringValue(obj.modelName)
     if (modelName) error.modelName = modelName
+    const retryAt = numberValue(obj.retryAt)
+    if (retryAt > 0 && Number.isFinite(new Date(retryAt).getTime())) error.retryAt = retryAt
     return error
 }
 
@@ -1864,6 +1890,7 @@ class ModularBridgeState {
             base = {
                 engineType: engine,
                 nodeId,
+                updateCheckFailure: facts.updateCheckFailure,
                 processStatus: factsProcessStatus(facts),
                 // Only the peer engine-manager's own port is a real engine port;
                 // the discovery presence port is the proxy, so never fall back to
@@ -2227,6 +2254,7 @@ class ModularBridgeState {
                 engineType,
                 nodeId,
                 processStatus: pending,
+                updateCheckFailure: facts?.updateCheckFailure,
                 enginePort: facts && facts.running && facts.port > 0 ? facts.port : null,
                 proxyPort: isProxyEngine(engineType) ? this.getProxyPort(engineType) : null
             }
@@ -2236,6 +2264,7 @@ class ModularBridgeState {
             return {
                 engineType,
                 nodeId,
+                updateCheckFailure: facts.updateCheckFailure,
                 processStatus: factsProcessStatus(facts),
                 // The engine-manager reports the manifest's configured port for a
                 // pinned-port engine (for example managed llama.cpp on 8081 behind

@@ -21,6 +21,40 @@ type engineUpdateOffer struct {
 	DownloadURL    string `json:"downloadUrl"`
 }
 
+type engineUpdateCheckFailure struct {
+	Reason        string `json:"reason"`
+	LastSuccessAt int64  `json:"lastSuccessAt"`
+	NextRetryAt   int64  `json:"nextRetryAt"`
+}
+
+// On a short screen keep the reason first, then the next retry, then history.
+func (failure *engineUpdateCheckFailure) details(width, rows int) string {
+	reason := "Update check failed."
+	if failure.Reason == "github-rate-limit" {
+		reason = "Update check hit GitHub rate limit."
+	}
+	lines := []string{reason}
+	const localTime = "2006-01-02 15:04 MST"
+	if failure.NextRetryAt > 0 {
+		lines = append(lines, "Next retry around "+time.UnixMilli(failure.NextRetryAt).Format(localTime))
+	}
+	if failure.LastSuccessAt > 0 {
+		lines = append(lines, "Last successful check "+time.UnixMilli(failure.LastSuccessAt).Format(localTime))
+	} else {
+		lines = append(lines, "No successful check this session.")
+	}
+	var visible []string
+	for _, line := range lines {
+		wrapped := indentWrap(line, width)
+		rows -= countLines(wrapped)
+		if rows < 0 {
+			break
+		}
+		visible = append(visible, wrapped)
+	}
+	return strings.Join(visible, "\n")
+}
+
 // The engine manager decides when to ask the vendor and reports the result in
 // each engine's status. This screen only remembers an apply it started. A new
 // screen or installation gets a new state, and an outstanding apply reply

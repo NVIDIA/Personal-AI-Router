@@ -1970,6 +1970,9 @@ func (d *nodeDetail) refreshEngines() {
 		if d.engineUpdateOffer(e.Engine) != nil {
 			installed = "update"
 		}
+		if e.Installed && e.UpdateCheckFailure != nil {
+			installed += " !"
+		}
 		row := table.Row{e.label(), installed, running, yesNo(e.Healthy), port}
 		if d.proxy != nil {
 			row = append(row, d.proxyPortCell(e.Engine))
@@ -2202,6 +2205,11 @@ func (d *nodeDetail) View() string {
 				footerStyle.Render(fmt.Sprintf(
 					"  (too little room to list %d engine(s))", len(d.engines))),
 				editor, status)
+		}
+		if engine := d.selectedEngine(); engine != nil && engine.Installed && engine.UpdateCheckFailure != nil {
+			if note := engine.UpdateCheckFailure.details(d.width, engineRoom-countLines(enginesBody)); note != "" {
+				enginesBody += "\n" + footerStyle.Render(note)
+			}
 		}
 	}
 

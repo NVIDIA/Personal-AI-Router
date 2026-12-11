@@ -111,6 +111,8 @@ It is also the cluster's error fan-out. With `--peer-sync` (which the broker alw
 }
 ```
 
+A rate-limited engine update can include `retryAt`, the earliest retry time in Unix milliseconds. The service preserves this optional field in snapshots and peer synchronization.
+
 `ClearParams` — the `errors:clear` payload:
 
 ```json

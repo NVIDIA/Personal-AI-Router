@@ -6,9 +6,10 @@ import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { subscribeEngineUpdateNotifications } from '@/electron/updater/engine-update-notification'
+import { parseServiceErrors } from '@/electron/service-bridge/modular-state'
 import { publishPush } from '@/electron/service-bridge/push-bus'
 import { dismissOverviewMessage, showOverviewMessage } from '@/electron/window'
-import type { EngineUpdateAvailable } from '@/shared/types/engines'
+import type { EngineStatusData, EngineUpdateAvailable } from '@/shared/types/engines'
 import type { ServiceError } from '@/shared/types/errors'
 import type { NodeItem } from '@/shared/types/nodes'
 import type { IEngineApi } from '@/ui/api/engine-api'
@@ -89,6 +90,7 @@ afterEach(async () => {
     useErrorsStore.setState({ errors: [] })
     useConnectionStore.setState({ selfId: null })
     useNodesStore.setState({ nodes: new Map() })
+    useEngineStatusStore.setState({ statusByNode: new Map() })
     useEngineUpdateAvailableStore.setState({ entries: new Map() })
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -200,6 +202,40 @@ it('updates the selected peer using its own available version', async () => {
         useNodesStore.setState({ nodes: new Map([[peer.id, { ...peer, status: 'offline' }]]) })
     )
     expect(button('Update')?.disabled).toBe(true)
+})
+
+it('shows a failed background check in the collapsed engine row and clears it after recovery', async () => {
+    useConnectionStore.setState({ selfId: 'local-node' })
+    const status: EngineStatusData = {
+        engineType: 'ollama',
+        nodeId: 'local-node',
+        processStatus: 'stopped',
+        enginePort: null,
+        proxyPort: null
+    }
+    const nextRetryAt = new Date('2026-12-09T09:52:00Z').getTime()
+    const failure: EngineStatusData = {
+        ...status,
+        updateCheckFailure: { reason: 'github-rate-limit', nextRetryAt }
+    }
+    useEngineStatusStore.setState({
+        statusByNode: new Map([['local-node', new Map([['ollama', failure]])]])
+    })
+    await act(() =>
+        root.render(
+            createElement(BackendRow, { backend: engine, nodeId: 'local-node', statusKnown: true })
+        )
+    )
+    expect(document.body.textContent).toContain('GitHub temporarily limited release requests')
+    expect(document.body.textContent).toContain('No successful check this session.')
+    expect(document.body.textContent).toContain(new Date(nextRetryAt).toLocaleString())
+    expect(button('Update')).toBeUndefined()
+    await act(() =>
+        useEngineStatusStore.setState({
+            statusByNode: new Map([['local-node', new Map([['ollama', status]])]])
+        })
+    )
+    expect(document.body.textContent).not.toContain('Couldn’t check for updates.')
 })
 
 it('shows the managed llama.cpp build tags and dispatches Update', async () => {
@@ -367,4 +403,64 @@ it('offers a controller retry in the target node’s dialog only with an active 
 
     await act(() => useConnectionStore.setState({ selfId: 'another-controller' }))
     expect(button('Retry')).toBeUndefined()
+})
+
+it.each(['local-node', peer.id])('blocks Retry until the reported deadline on %s', async nodeId => {
+    vi.useFakeTimers()
+    try {
+        const retryAt = Date.parse('2026-12-09T11:38:07Z')
+        vi.setSystemTime(retryAt - 5_000)
+        const retry = vi.fn<IEngineApi['update']>()
+        vi.stubGlobal('pairApi', { engines: { update: retry }, errors: { clear: vi.fn() } })
+        useConnectionStore.setState({ selfId: 'local-node' })
+        useNodesStore.setState({ nodes: new Map([[peer.id, peer]]) })
+        useEngineUpdateAvailableStore.setState({
+            entries: new Map([
+                [
+                    `${nodeId}:ollama`,
+                    { ...update, nodeId, engineType: 'ollama', installType: 'managed' }
+                ]
+            ])
+        })
+        const errors = parseServiceErrors([
+            {
+                id: 'engine-manager:update-failed:ollama',
+                nodeId,
+                timestamp: Date.now(),
+                action: 'retry',
+                engineType: 'ollama',
+                operation: 'update',
+                retryAt,
+                message:
+                    "GitHub's API rate limit was reached. Retry after Wed, 09 Dec 2026 11:38:07 UTC"
+            }
+        ])
+        useErrorsStore.setState({ errors })
+        await act(() => root.render(createElement(ErrorModal, {})))
+        expect(document.body.textContent).toContain(
+            new Date(retryAt).toLocaleString(undefined, {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+                second: '2-digit',
+                timeZoneName: 'short'
+            })
+        )
+        expect(document.body.textContent).not.toContain('Retry after Wed')
+        expect(button('Retry')?.disabled).toBe(true)
+        await act(() => button('Retry')?.click())
+        await act(() => vi.advanceTimersByTimeAsync(4_999))
+        expect(button('Retry')?.disabled).toBe(true)
+        expect(retry).not.toHaveBeenCalled()
+        await act(() => vi.advanceTimersByTimeAsync(1))
+        expect(document.body.textContent).toContain('You can retry now.')
+        expect(button('Retry')?.disabled).toBe(false)
+        expect(retry).not.toHaveBeenCalled()
+        await act(() => button('Retry')?.click())
+        expect(retry.mock.calls).toEqual([['ollama', nodeId]])
+    } finally {
+        vi.useRealTimers()
+    }
 })

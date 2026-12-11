@@ -9,7 +9,7 @@ const readline = require('readline').createInterface({ input: process.stdin })
 readline.on('line', line => {
   const request = JSON.parse(line)
   const response = request.method === 'reject'
-    ? { jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'rejected' } }
+    ? { jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'rejected', data: { retryAt: 1893456000000 } } }
     : { jsonrpc: '2.0', id: request.id, result: null }
   setTimeout(() => process.stdout.write(JSON.stringify(response) + '\\n'), 10)
 })
@@ -27,7 +27,10 @@ describe('JsonRpcSubprocess.sendWithResponse', () => {
         const rpc = new JsonRpcSubprocess('fake', process.execPath)
         rpc.start(['-e', FAKE_RPC])
         try {
-            await expect(rpc.sendWithResponse('reject')).rejects.toThrow('-32000: rejected')
+            await expect(rpc.sendWithResponse('reject')).rejects.toMatchObject({
+                message: '-32000: rejected',
+                data: { retryAt: 1893456000000 }
+            })
             await expect(rpc.sendWithResponse('accept')).resolves.toBeUndefined()
         } finally {
             await rpc.stop()

@@ -289,9 +289,11 @@ on the machine where the engine is installed. A paired machine checks its own
 installation and runs its own update.
 
 Each machine checks its own engines shortly after startup and about every six
-hours, and the terminal shows what it finds. Checks fail
-quietly when the release service is unreachable. Set `NVPAIR_NO_UPDATE_CHECK=1`
-to disable these background checks.
+hours. A `!` in the **Installed** column marks a failed check. Select the
+engine to see the reason, the next scheduled retry, and the last successful
+check when known. Times use the terminal's local zone. A previously confirmed
+offer stays available. The warning clears after a successful check.
+Set `NVPAIR_NO_UPDATE_CHECK=1` to disable background checks.
 
 Each engine has two ports, and they are easy to confuse:
 

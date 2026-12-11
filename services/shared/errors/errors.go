@@ -45,6 +45,7 @@ type ServiceError struct {
 	EngineType string `json:"engineType,omitempty"`
 	Operation  string `json:"operation,omitempty"`
 	ModelName  string `json:"modelName,omitempty"`
+	RetryAt    int64  `json:"retryAt,omitempty"` // Earliest retry for a rate-limited update, in Unix milliseconds.
 }
 
 // ClearParams is the payload of the errors:clear method.

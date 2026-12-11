@@ -30,6 +30,14 @@ type EngineUpdateInfo struct {
 	InstallType    string `json:"installType"`
 }
 
+// Timestamps are Unix milliseconds on the owning node. LastSuccessAt refers to
+// this installation during the current engine-manager session.
+type EngineUpdateCheckFailure struct {
+	Reason        string `json:"reason"`
+	LastSuccessAt int64  `json:"lastSuccessAt,omitempty"`
+	NextRetryAt   int64  `json:"nextRetryAt,omitempty"`
+}
+
 type engineUpdateResult struct {
 	UpdateAvailable *EngineUpdateInfo `json:"updateAvailable"`
 }
@@ -56,11 +64,12 @@ func (e *Executor) CheckEngineUpdate(ctx context.Context, engine string) (*Engin
 		return nil, err
 	}
 	st.mu.Lock()
-	gen := st.installGen
+	st.updateCheckGen++
+	gen := st.updateCheckGen
 	st.mu.Unlock()
 	info, err := provider.check(e, ctx)
-	if err == nil {
-		e.recordUpdate(engine, st, gen, info)
+	if ctx.Err() == nil {
+		e.recordUpdate(engine, st, gen, info, err)
 	}
 	return info, err
 }

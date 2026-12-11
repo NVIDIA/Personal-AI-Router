@@ -59,7 +59,7 @@ The single front door every PAIR client talks to, and the supervisor of every ot
   full hardware in `info`. Scanner supplies live `discovery:node-info` updates;
   manual hardware arrives in merged `discovery:nodes-changed` snapshots. Queries
   read cached observations with elapsed age, without another network request.
-- **Relayed control-plane call**: a client sends `engine:start {engine:"ollama"}`; the broker forwards it verbatim to `nvpair-engine-manager`, keeps serving other requests while it runs, and answers with the worker's own result or its JSON-RPC error code and message unchanged.
+- **Relayed control-plane call**: a client sends `engine:start {engine:"ollama"}`; the broker forwards it verbatim to `nvpair-engine-manager`, keeps serving other requests while it runs, and answers with the engine manager's result or its JSON-RPC error, including the original code, message, and optional data.
 - **Projected push**: `nvpair-engine-manager` emits `engine:state-changed` on its stdout; the broker re-emits it verbatim to clients that called `engine:subscribe`, and drops it for those that did not.
 - **Error surfacing**: any worker emits `errors:report`; the broker stamps `nodeId` and `timestamp` when unset, forwards it to `nvpair-errors`, and relays the resulting `errors:update` snapshot to the client unconditionally.
 - **Worker crash**: a supervised worker exits unexpectedly; the broker drops its handle (so status reads stop returning stale state), emits the sticky `supervisor:subprocess-crashed:<name>` error, respawns after backoff, and clears the error once the worker has stayed up for the healthy-reset window.
@@ -311,7 +311,7 @@ ID, while `{nodeId}` names a broker node key that the broker resolves to an entr
 before forwarding `{id}`. Missing/conflicting selectors return `-32602`; an
 unmatched node key returns `{removed:false}` without changing saved entries.
 
-An unmatched method returns `-32601 "method not found: <method>"`. A namespace whose worker is not supervised returns `-32000 "<worker> not available"` — a clear error rather than a silent hang. A worker's own JSON-RPC error is relayed with its **code and message unchanged**; only broker-originated failures (transport, timeout, missing worker) use `-32000`.
+An unmatched method returns `-32601 "method not found: <method>"`. A namespace whose worker is not supervised returns `-32000 "<worker> not available"` — a clear error rather than a silent hang. The broker preserves a worker's error code and message. For engine requests it also forwards optional error data, including the update retry deadline in `data.retryAt`; only broker-originated failures (transport, timeout, missing worker) use `-32000`.
 
 Notifications the broker emits to the client, and what produces each:
 
