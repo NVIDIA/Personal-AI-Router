@@ -121,7 +121,8 @@ detail screen shows the vendor's update URL. Checks fail quietly offline.
 `p` opens a catalog browser over the engine's downloadable models, served by the
 backend's `engine:catalog`. Sorting (`o`) is local. So is filtering (`/`) for a
 source that cannot search, such as Ollama's list of thousands of entries. For
-one whose reply says it is `searchable` — llama.cpp's selected model source —
+one whose reply says it is `searchable` — llama.cpp's selected model source, and
+Colibri's, each a slice of Hugging Face —
 `/` sends the query upstream instead, and `c` returns to the browse list.
 For a peer's llama.cpp engine, each browse/search reads that peer's saved
 `modelSource` through `engine:get-settings` and passes it to `engine:catalog`.
