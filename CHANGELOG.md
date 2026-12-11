@@ -11,6 +11,11 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.19 — Corrected 1.1.8 note on how node lists show a node that shuts down (#253)
+
+- Correction to the 1.1.8 notes: a node that shuts down tells other mDNS caches on the network, such as Bonjour on macOS and Avahi on Linux, to forget it about a second later instead of up to two minutes later. PAIR's own node lists do not use that message, so they do not update immediately. An unpaired node that shuts down usually leaves them about a minute later. A paired node stays in the Overview and the terminal interface's Nodes tab and changes to Offline there, usually one to two minutes after it shuts down. The tray or menu bar window lists only online nodes, so the node leaves it at the same time.
+- Cluster Manager, Node Info and Workload Manager report new component versions. Since 1.1.8 their builds have included a warning for when the node identity cannot be saved, which their reported versions did not reflect until now.
+
 ## 1.1.18 — Keep LM Studio updates available after reinstalling PAIR (#265)
 
 - PAIR recognizes a retained LM Studio installation when its daemon is still running. The Update button also reflects changes when the engine stops or starts.
