@@ -59,9 +59,9 @@ func TestServer_RecordsPeerEventOnlyAfterSuccessfulEmission(t *testing.T) {
 
 	lifecycleFrame := []byte(`{"jsonrpc":"2.0","method":"workload:started","params":` +
 		`{"workloadInfo":{"id":"7","model":"llama3","engine":"ollama",` +
-		`"runId":"r1","state":"running","originatedFrom":"uuid-peer"}}}`)
+		`"runId":"r1","state":"running","originatedFrom":"5088aeab-21ea-4eec-8df5-75e2f4fa017b"}}}`)
 	removeFrame := []byte(`{"jsonrpc":"2.0","method":"workloads:remove",` +
-		`"params":{"workloadId":"7","originatedFrom":"uuid-peer"}}`)
+		`"params":{"workloadId":"7","originatedFrom":"5088aeab-21ea-4eec-8df5-75e2f4fa017b"}}`)
 
 	test("lifecycle upsert", lifecycleFrame, 1, 0)
 	test("workload removal", removeFrame, 0, 1)
@@ -135,8 +135,8 @@ func TestServer_ConcurrentDuplicatesEmitOnce(t *testing.T) {
 		})
 	}
 
-	lifecycle := []byte(`{"workloadInfo":{"id":"7","model":"llama3","engine":"ollama","runId":"r1","state":"running","originatedFrom":"uuid-peer"}}`)
-	remove := []byte(`{"workloadId":"7","originatedFrom":"uuid-peer"}`)
+	lifecycle := []byte(`{"workloadInfo":{"id":"7","model":"llama3","engine":"ollama","runId":"r1","state":"running","originatedFrom":"5088aeab-21ea-4eec-8df5-75e2f4fa017b"}}`)
+	remove := []byte(`{"workloadId":"7","originatedFrom":"5088aeab-21ea-4eec-8df5-75e2f4fa017b"}`)
 	test("lifecycle upsert", lifecycle, (*Server).handleLifecycle)
 	test("workload removal", remove, (*Server).handleRemove)
 }

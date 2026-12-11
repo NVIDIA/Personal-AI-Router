@@ -85,7 +85,7 @@ func TestSubscribedDiff_ReportsAddedChangedAndRemovedNodes(t *testing.T) {
 // Other engine services and non-engine services cannot supply that endpoint.
 func TestSubscribedToNode_ProjectsDiscoveryFields(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, tc engineCase) {
-		const hostUUID = "uuid-a"
+		const hostUUID = "39d19921-e31d-4cf9-8361-266223440d30"
 		const address = "10.0.0.5"
 		const modelName = "llama"
 		const ownModel = "mine"
@@ -120,7 +120,7 @@ func TestSubscribedToNode_ProjectsDiscoveryFields(t *testing.T) {
 		niOnly := noderec.DirectoryNode{
 			IdentityVerification: noderec.IdentityPinned,
 			Trusted:              true,
-			HostUUID:             "uuid-c",
+			HostUUID:             "52863068-aeb6-4779-8eab-90f008626796",
 			Name:                 "host-c",
 			IP:                   "10.0.0.6",
 			Services: map[noderec.ServiceKey]noderec.ServiceStatus{
@@ -134,7 +134,7 @@ func TestSubscribedToNode_ProjectsDiscoveryFields(t *testing.T) {
 		otherOnly := noderec.DirectoryNode{
 			IdentityVerification: noderec.IdentityPinned,
 			Trusted:              true,
-			HostUUID:             "uuid-e",
+			HostUUID:             "05e7dfaa-9ea5-4dd0-8b0e-516a22358815",
 			Name:                 "host-e",
 			IP:                   "10.0.0.8",
 			Services: map[noderec.ServiceKey]noderec.ServiceStatus{
@@ -150,7 +150,7 @@ func TestSubscribedToNode_ProjectsDiscoveryFields(t *testing.T) {
 		dual := noderec.DirectoryNode{
 			IdentityVerification: noderec.IdentityPinned,
 			Trusted:              true,
-			HostUUID:             "uuid-d",
+			HostUUID:             "c31483af-5b20-4681-8e9f-435911b72271",
 			Name:                 "host-d",
 			IP:                   "10.0.0.7",
 			Models:               []string{ownModel, otherModel},

@@ -45,7 +45,7 @@ func TestRunRemote_RejectsRequestsOutsideCluster(t *testing.T) {
 	m.peers.set([]noderec.DirectoryNode{{
 		IdentityVerification: noderec.IdentityPinned,
 		Trusted:              true,
-		HostUUID:             "uuid-b",
+		HostUUID:             "59c1d4b3-d293-4def-8dde-e5e32d1a3151",
 		Name:                 "nodeB",
 		IP:                   "192.168.1.42",
 		ClusterUUID:          "cuuid-b",
@@ -55,11 +55,11 @@ func TestRunRemote_RejectsRequestsOutsideCluster(t *testing.T) {
 	}})
 	id := json.RawMessage("1")
 	m.runRemote(context.Background(), &Message{JSONRPC: "2.0", ID: &id,
-		Method: "engine:remote-install", Params: json.RawMessage(`{"node":"uuid-b","engine":"ollama"}`)}, remoteOrder{})
+		Method: "engine:remote-install", Params: json.RawMessage(`{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama"}`)}, remoteOrder{})
 	mustContain(t, out.String(), "not clustered")
 }
 
-var demoOnNodeB = remotePullKey{node: "uuid-b", engine: "ollama", model: "demo"}
+var demoOnNodeB = remotePullKey{node: "59c1d4b3-d293-4def-8dde-e5e32d1a3151", engine: "ollama", model: "demo"}
 
 // placed puts a request naming demoOnNodeB's download in the gate, as the read
 // loop does.
@@ -129,17 +129,17 @@ func TestRemotePullKeyFrom_KeysAPullAndItsCancelByNodeEngineAndModel(t *testing.
 			assert.Equal(t, remotePullKey{}, key)
 		})
 	}
-	accept("pull with a top-level model", "engine:remote-pull-model", `{"node":"uuid-b","engine":"ollama","model":"demo"}`)
-	accept("pull naming its model in params", "engine:remote-pull-model", `{"node":"uuid-b","engine":"ollama","params":{"name":"demo"}}`)
-	accept("pull its client named", "engine:remote-pull-model", `{"node":"uuid-b","engine":"ollama","model":"demo","opId":"t41"}`)
-	accept("cancel", "engine:remote-cancel-pull", `{"node":"uuid-b","engine":"ollama","model":"demo"}`)
-	reject("install", "engine:remote-install", `{"node":"uuid-b","engine":"ollama"}`)
-	reject("pull without a model", "engine:remote-pull-model", `{"node":"uuid-b","engine":"ollama"}`)
+	accept("pull with a top-level model", "engine:remote-pull-model", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama","model":"demo"}`)
+	accept("pull naming its model in params", "engine:remote-pull-model", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama","params":{"name":"demo"}}`)
+	accept("pull its client named", "engine:remote-pull-model", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama","model":"demo","opId":"t41"}`)
+	accept("cancel", "engine:remote-cancel-pull", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama","model":"demo"}`)
+	reject("install", "engine:remote-install", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama"}`)
+	reject("pull without a model", "engine:remote-pull-model", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama"}`)
 	// pullRemote refuses a pull with an invalid opId, so no cancel waits for it
 	// and it never counts among its download's pulls.
-	reject("pull with an invalid opId", "engine:remote-pull-model", `{"node":"uuid-b","engine":"ollama","model":"demo","opId":"t 41"}`)
+	reject("pull with an invalid opId", "engine:remote-pull-model", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama","model":"demo","opId":"t 41"}`)
 	// runRemote refuses a cancel without a top-level model, so it chases nothing.
-	reject("cancel naming its model only in params", "engine:remote-cancel-pull", `{"node":"uuid-b","engine":"ollama","params":{"name":"demo"}}`)
+	reject("cancel naming its model only in params", "engine:remote-cancel-pull", `{"node":"59c1d4b3-d293-4def-8dde-e5e32d1a3151","engine":"ollama","params":{"name":"demo"}}`)
 	reject("malformed params", "engine:remote-pull-model", `{`)
 }
 
@@ -441,11 +441,11 @@ func TestRemotePull_SendsTheOutcomeItsStreamDidNotCarry(t *testing.T) {
 		})
 	}
 	test("completed", pullResult(`{"status":"success"}`),
-		remoteProgress{Model: "demo", Node: "uuid-b", Engine: "ollama", Op: "pull", Stage: "success", Percent: 100, Message: "demo"})
+		remoteProgress{Model: "demo", Node: "59c1d4b3-d293-4def-8dde-e5e32d1a3151", Engine: "ollama", Op: "pull", Stage: "success", Percent: 100, Message: "demo"})
 	test("cancelled", pullResult(`{"status":"cancelled"}`),
-		remoteProgress{Model: "demo", Node: "uuid-b", Engine: "ollama", Op: "pull", Stage: "cancelled", Message: "demo"})
+		remoteProgress{Model: "demo", Node: "59c1d4b3-d293-4def-8dde-e5e32d1a3151", Engine: "ollama", Op: "pull", Stage: "cancelled", Message: "demo"})
 	test("failed", streamFrame{Type: "error", Message: "disk full"},
-		remoteProgress{Model: "demo", Node: "uuid-b", Engine: "ollama", Op: "pull", Stage: "error", Percent: -1, Message: "disk full"})
+		remoteProgress{Model: "demo", Node: "59c1d4b3-d293-4def-8dde-e5e32d1a3151", Engine: "ollama", Op: "pull", Stage: "error", Percent: -1, Message: "disk full"})
 }
 
 // A stream that carried its outcome needs no other: a second would tell the UI

@@ -63,7 +63,7 @@ func TestBroadcast_ReusesPeerConnections(t *testing.T) {
 		Host:      host,
 		Addresses: []string{host},
 		Port:      port,
-		TXT:       []string{clustertrust.ClusterUUIDTXTKey + "=uuid-peer"},
+		TXT:       []string{clustertrust.ClusterUUIDTXTKey + "=5088aeab-21ea-4eec-8df5-75e2f4fa017b"},
 	}})
 
 	b := NewBroadcaster(peers, self)

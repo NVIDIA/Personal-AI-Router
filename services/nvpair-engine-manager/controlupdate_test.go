@@ -25,10 +25,10 @@ import (
 
 func TestRemoteUpdate_ChecksAndUpdatesOnlyTheSelectedPeer(t *testing.T) {
 	controllerDir, targetDir := t.TempDir(), t.TempDir()
-	clustertrusttest.Join(t, controllerDir, "cluster", "controller")
-	clustertrusttest.Join(t, targetDir, "cluster", "target")
-	writePinFromCert(t, controllerDir, "target", filepath.Join(targetDir, "node.crt"))
-	writePinFromCert(t, targetDir, "controller", filepath.Join(controllerDir, "node.crt"))
+	clustertrusttest.Join(t, controllerDir, "cluster", "594c103f-2c6e-44c3-88ab-059f031e0c1a")
+	clustertrusttest.Join(t, targetDir, "cluster", "42aefbae-01d2-4fd9-81f7-da7d823d689e")
+	writePinFromCert(t, controllerDir, "42aefbae-01d2-4fd9-81f7-da7d823d689e", filepath.Join(targetDir, "node.crt"))
+	writePinFromCert(t, targetDir, "594c103f-2c6e-44c3-88ab-059f031e0c1a", filepath.Join(controllerDir, "node.crt"))
 
 	controller, controllerBinary := ollamaUpdateFixture(t, "1.1.0", false)
 	require.NoError(t, os.WriteFile(controllerBinary+".version", []byte("0.9.0"), 0o600))
@@ -46,7 +46,7 @@ func TestRemoteUpdate_ChecksAndUpdatesOnlyTheSelectedPeer(t *testing.T) {
 	addr, err := net.ResolveTCPAddr("tcp", server.Listener.Addr().String())
 	require.NoError(t, err)
 	manager.peers.set([]noderec.DirectoryNode{{
-		HostUUID: "target-host", ClusterUUID: "target", IP: addr.IP.String(),
+		HostUUID: "target-host", ClusterUUID: "42aefbae-01d2-4fd9-81f7-da7d823d689e", IP: addr.IP.String(),
 		IdentityVerification: noderec.IdentityPinned, Trusted: true,
 		Services: map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceEngineControl: {Port: addr.Port}},
 	}})

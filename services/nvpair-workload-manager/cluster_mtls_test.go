@@ -80,10 +80,10 @@ func setupNode(t *testing.T, certPEM, keyPEM []byte, pins map[string][]byte) str
 // Manager need selfDir because NewManager opens its own mesh from that path.
 func newPinnedPeerDirs(t *testing.T) (selfDir, peerDir string) {
 	t.Helper()
-	selfCert, selfKey := genLeaf(t, "uuid-self")
-	peerCert, peerKey := genLeaf(t, "uuid-peer")
-	selfDir = setupNode(t, selfCert, selfKey, map[string][]byte{"uuid-peer": peerCert})
-	peerDir = setupNode(t, peerCert, peerKey, map[string][]byte{"uuid-self": selfCert})
+	selfCert, selfKey := genLeaf(t, "eecada3c-6537-4b68-8c80-aee75d11c54b")
+	peerCert, peerKey := genLeaf(t, "5088aeab-21ea-4eec-8df5-75e2f4fa017b")
+	selfDir = setupNode(t, selfCert, selfKey, map[string][]byte{"5088aeab-21ea-4eec-8df5-75e2f4fa017b": peerCert})
+	peerDir = setupNode(t, peerCert, peerKey, map[string][]byte{"eecada3c-6537-4b68-8c80-aee75d11c54b": selfCert})
 	return selfDir, peerDir
 }
 
@@ -112,7 +112,7 @@ func serveEventsOverMTLS(t *testing.T, srv *Server, self, peer *clustertrust.Mes
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
 
-	cfg, ok := peer.ClientTLSConfig("uuid-self")
+	cfg, ok := peer.ClientTLSConfig("eecada3c-6537-4b68-8c80-aee75d11c54b")
 	require.True(t, ok, "the pinned peer must be able to build a client for self")
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
 	return func(body []byte) int {
@@ -129,15 +129,15 @@ func serveEventsOverMTLS(t *testing.T, srv *Server, self, peer *clustertrust.Mes
 // that completes the TLS handshake but isn't pinned by the receiver is rejected
 // at the pin gate (403); and a peer we hold no pin for can't even build a client.
 func TestWorkloadBroadcast_RequiresPinnedMutualTLS(t *testing.T) {
-	aCert, aKey := genLeaf(t, "uuid-a")
-	bCert, bKey := genLeaf(t, "uuid-b")
-	cCert, cKey := genLeaf(t, "uuid-c")
+	aCert, aKey := genLeaf(t, "39d19921-e31d-4cf9-8361-266223440d30")
+	bCert, bKey := genLeaf(t, "59c1d4b3-d293-4def-8dde-e5e32d1a3151")
+	cCert, cKey := genLeaf(t, "52863068-aeb6-4779-8eab-90f008626796")
 
 	// A trusts only B. B trusts A. C trusts A (so C can dial A) but A does NOT
 	// trust C — the asymmetry that proves the receiver-side gate.
-	dirA := setupNode(t, aCert, aKey, map[string][]byte{"uuid-b": bCert})
-	dirB := setupNode(t, bCert, bKey, map[string][]byte{"uuid-a": aCert})
-	dirC := setupNode(t, cCert, cKey, map[string][]byte{"uuid-a": aCert})
+	dirA := setupNode(t, aCert, aKey, map[string][]byte{"59c1d4b3-d293-4def-8dde-e5e32d1a3151": bCert})
+	dirB := setupNode(t, bCert, bKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": aCert})
+	dirC := setupNode(t, cCert, cKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": aCert})
 
 	mtlsA, mtlsB, mtlsC := clustertrust.Open(dirA), clustertrust.Open(dirB), clustertrust.Open(dirC)
 	require.True(t, mtlsA.Clustered(), "node A must be clustered")
@@ -157,7 +157,7 @@ func TestWorkloadBroadcast_RequiresPinnedMutualTLS(t *testing.T) {
 
 	// A valid lifecycle frame (workload:started) so a member's POST reaches 200,
 	// not just "past the gate".
-	wl := &Workload{ID: "wl-1", Model: "llama", Engine: "ollama", State: StateRunning, OriginatedFrom: "uuid-b", CreatedAt: 1}
+	wl := &Workload{ID: "wl-1", Model: "llama", Engine: "ollama", State: StateRunning, OriginatedFrom: "59c1d4b3-d293-4def-8dde-e5e32d1a3151", CreatedAt: 1}
 	params, err := json.Marshal(lifecycleParams{WorkloadInfo: wl})
 	require.NoError(t, err)
 	frame, err := json.Marshal(&Message{JSONRPC: "2.0", Method: MethodStarted, Params: json.RawMessage(params)})
@@ -181,18 +181,18 @@ func TestWorkloadBroadcast_RequiresPinnedMutualTLS(t *testing.T) {
 	}
 
 	// Pinned member B -> A: accepted (200).
-	code, err := post(mtlsB, "uuid-a")
+	code, err := post(mtlsB, "39d19921-e31d-4cf9-8361-266223440d30")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, code, "pinned member broadcast")
 
 	// C completes the handshake (it pins A) but A doesn't pin C -> 403 at the gate.
-	code, err = post(mtlsC, "uuid-a")
+	code, err = post(mtlsC, "39d19921-e31d-4cf9-8361-266223440d30")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, code, "non-member broadcast")
 
 	// Client-side gate: B holds no pin for an unknown peer, so the DER lookup
 	// fails and it would never build a client to contact a non-member.
-	assert.False(t, mtlsB.HasPin("uuid-unknown"), "an unpinned peer must not resolve a pin")
+	assert.False(t, mtlsB.HasPin("00b34adc-87e4-42c4-8309-fb19ef28da6e"), "an unpinned peer must not resolve a pin")
 }
 
 // TestWorkloadEvents_UnauthenticatedIsAlwaysRefused pins the posture that makes
@@ -207,7 +207,7 @@ func TestWorkloadBroadcast_RequiresPinnedMutualTLS(t *testing.T) {
 // only, so in production such a caller never completes a handshake; this drives
 // the handler directly to prove the gate itself does not depend on membership.
 func TestWorkloadEvents_RefusesUnauthenticatedRequests(t *testing.T) {
-	certPEM, keyPEM := genLeaf(t, "uuid-self")
+	certPEM, keyPEM := genLeaf(t, "eecada3c-6537-4b68-8c80-aee75d11c54b")
 	dir := t.TempDir()
 	mesh := clustertrust.Open(dir)
 
@@ -220,7 +220,7 @@ func TestWorkloadEvents_RefusesUnauthenticatedRequests(t *testing.T) {
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
-	wl := &Workload{ID: "wl-1", Model: "llama", Engine: "ollama", State: StateRunning, OriginatedFrom: "uuid-peer", CreatedAt: 1}
+	wl := &Workload{ID: "wl-1", Model: "llama", Engine: "ollama", State: StateRunning, OriginatedFrom: "5088aeab-21ea-4eec-8df5-75e2f4fa017b", CreatedAt: 1}
 	params, err := json.Marshal(lifecycleParams{WorkloadInfo: wl})
 	require.NoError(t, err)
 	frame, err := json.Marshal(&Message{JSONRPC: "2.0", Method: MethodStarted, Params: json.RawMessage(params)})

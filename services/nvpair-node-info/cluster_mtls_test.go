@@ -73,22 +73,22 @@ func setupNode(t *testing.T, certPEM, keyPEM []byte, pins map[string][]byte) str
 // Peer node inventory requires a pinned client, including on a new connection.
 // Shared mesh self-trust is also accepted; local services use private IPC.
 func TestNodeInfoHandler_RequiresPinnedClients(t *testing.T) {
-	aCert, aKey := genLeaf(t, "uuid-a")
-	bCert, bKey := genLeaf(t, "uuid-b")
-	cCert, cKey := genLeaf(t, "uuid-c")
+	aCert, aKey := genLeaf(t, "39d19921-e31d-4cf9-8361-266223440d30")
+	bCert, bKey := genLeaf(t, "59c1d4b3-d293-4def-8dde-e5e32d1a3151")
+	cCert, cKey := genLeaf(t, "52863068-aeb6-4779-8eab-90f008626796")
 
 	// A trusts only B. B trusts A. C trusts A (so C can dial A) but A does NOT
 	// trust C — the asymmetry that proves the receiver-side gate.
-	dirA := setupNode(t, aCert, aKey, map[string][]byte{"uuid-b": bCert})
-	dirB := setupNode(t, bCert, bKey, map[string][]byte{"uuid-a": aCert})
-	dirC := setupNode(t, cCert, cKey, map[string][]byte{"uuid-a": aCert})
+	dirA := setupNode(t, aCert, aKey, map[string][]byte{"59c1d4b3-d293-4def-8dde-e5e32d1a3151": bCert})
+	dirB := setupNode(t, bCert, bKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": aCert})
+	dirC := setupNode(t, cCert, cKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": aCert})
 
 	meshA, meshB, meshC := clustertrust.Open(dirA), clustertrust.Open(dirB), clustertrust.Open(dirC)
 	require.True(t, meshA.Clustered(), "a populated cluster dir must read as clustered")
 	require.True(t, meshB.Clustered(), "a populated cluster dir must read as clustered")
 	require.True(t, meshC.Clustered(), "a populated cluster dir must read as clustered")
 
-	principal := "uuid-a"
+	principal := "39d19921-e31d-4cf9-8361-266223440d30"
 	wantInfo := buildResponse(nil, nil, 0, statsSnapshot{}, principal, &principal)
 	metadata := &peerMetadata{value: nodeInfoMetadataForTest(14318)}
 	mux := http.NewServeMux()
@@ -116,31 +116,31 @@ func TestNodeInfoHandler_RequiresPinnedClients(t *testing.T) {
 	}
 
 	// Pinned member B -> A: accepted, real body.
-	code, info := get(meshB, "uuid-a")
+	code, info := get(meshB, "39d19921-e31d-4cf9-8361-266223440d30")
 	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "uuid-a", info.HostUUID)
+	assert.Equal(t, "39d19921-e31d-4cf9-8361-266223440d30", info.HostUUID)
 	assert.NotNil(t, info.Peer)
 
 	// Self-read A -> A: accepted via self-trust (A isn't in its own trusted/).
-	code, info = get(meshA, "uuid-a")
+	code, info = get(meshA, "39d19921-e31d-4cf9-8361-266223440d30")
 	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "uuid-a", info.HostUUID)
+	assert.Equal(t, "39d19921-e31d-4cf9-8361-266223440d30", info.HostUUID)
 	assert.NotNil(t, info.Peer)
 
 	// C completes the handshake (it pins A) but A doesn't pin C -> 403 at the gate.
-	code, _ = get(meshC, "uuid-a")
+	code, _ = get(meshC, "39d19921-e31d-4cf9-8361-266223440d30")
 	require.Equal(t, http.StatusForbidden, code, "non-member read")
 }
 
 func TestNodeInfoHandler_PreservesHardwareForPinnedPeers(t *testing.T) {
 	// A pinned peer must receive the populated hardware snapshot alongside
 	// registry metadata, including sample validity and its original age.
-	serverCert, serverKey := genLeaf(t, "uuid-a")
-	clientCert, clientKey := genLeaf(t, "uuid-b")
-	serverDir := setupNode(t, serverCert, serverKey, map[string][]byte{"uuid-b": clientCert})
-	clientDir := setupNode(t, clientCert, clientKey, map[string][]byte{"uuid-a": serverCert})
+	serverCert, serverKey := genLeaf(t, "39d19921-e31d-4cf9-8361-266223440d30")
+	clientCert, clientKey := genLeaf(t, "59c1d4b3-d293-4def-8dde-e5e32d1a3151")
+	serverDir := setupNode(t, serverCert, serverKey, map[string][]byte{"59c1d4b3-d293-4def-8dde-e5e32d1a3151": clientCert})
+	clientDir := setupNode(t, clientCert, clientKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": serverCert})
 	serverMesh, clientMesh := clustertrust.Open(serverDir), clustertrust.Open(clientDir)
-	principal := "uuid-a"
+	principal := "39d19921-e31d-4cf9-8361-266223440d30"
 	snapshot := NodeInfoResponse{
 		GPUs:           []GPUInfo{{Name: "GPU 0", VramBytes: 48 << 30, VramUsedBytes: 12 << 30, UtilizationPercent: 42}},
 		CPU:            &CPUInfo{Name: "CPU 0", Cores: 64, UtilizationPercent: 7},
@@ -153,7 +153,7 @@ func TestNodeInfoHandler_PreservesHardwareForPinnedPeers(t *testing.T) {
 	server.TLS = serverMesh.ServerTLSConfig()
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	clientTLS, ok := clientMesh.ClientTLSConfig("uuid-a")
+	clientTLS, ok := clientMesh.ClientTLSConfig("39d19921-e31d-4cf9-8361-266223440d30")
 	require.True(t, ok)
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: clientTLS}}
 	t.Cleanup(client.CloseIdleConnections)
