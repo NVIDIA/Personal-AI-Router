@@ -25,7 +25,7 @@ func TestResolveCandidatesUnclustered_DropsRelayPeers(t *testing.T) {
 		ID: "peer-a", Host: "peer-a", Port: 11434,
 		Addresses:   []string{"192.0.2.10"},
 		IP:          "192.0.2.10",
-		ClusterUUID: "cluster-uuid-a",
+		ClusterUUID: "38543c8a-bfd0-4a7f-8e43-35b318219efc",
 	}})
 	disc.AddManual(Node{
 		ID: "manual-x", Host: "manual-x", Port: 11434,

@@ -52,10 +52,10 @@ func newBroadcastManagerForPeer(t *testing.T, selfDir string, peer *httptest.Ser
 	port, err := strconv.Atoi(portStr)
 	require.NoError(t, err, "parse test peer port")
 
-	m := NewManager(NewCodec(codecNop{}), 0, "uuid-self", selfDir)
+	m := NewManager(NewCodec(codecNop{}), 0, "eecada3c-6537-4b68-8c80-aee75d11c54b", selfDir)
 	m.peers.Replace([]PeerNode{{
 		ID: "peer-1", Addresses: []string{host}, Port: port,
-		TXT: []string{"cluster-uuid=uuid-peer"},
+		TXT: []string{"cluster-uuid=5088aeab-21ea-4eec-8df5-75e2f4fa017b"},
 	}})
 	return m
 }

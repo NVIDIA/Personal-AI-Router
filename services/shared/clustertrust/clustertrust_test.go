@@ -64,13 +64,13 @@ func writePin(t *testing.T, clusterDir, uuid, certPEM string) {
 
 func TestLoadIdentity_ExtractsCertificateAndNodeUUID(t *testing.T) {
 	dir := t.TempDir()
-	certPEM, keyPEM, _ := genLeaf(t, "uuid-self")
+	certPEM, keyPEM, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "node.crt"), certPEM, 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "node.key"), keyPEM, 0o600))
 
 	id, err := LoadIdentity(dir)
 	require.NoError(t, err, "LoadIdentity")
-	assert.Equal(t, "uuid-self", id.NodeUUID)
+	assert.Equal(t, "22222222-2222-4222-8222-222222222222", id.NodeUUID)
 	assert.NotEmpty(t, id.Cert.Certificate, "identity cert not loaded")
 
 	// Missing keypair is an error (caller falls back to plain HTTP).
@@ -80,30 +80,30 @@ func TestLoadIdentity_ExtractsCertificateAndNodeUUID(t *testing.T) {
 
 func TestTrustPin_AuthorizesOnlyMatchingCertificate(t *testing.T) {
 	dir := t.TempDir()
-	selfCert, selfKey, _ := genLeaf(t, "uuid-self")
+	selfCert, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "node.crt"), selfCert, 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "node.key"), selfKey, 0o600))
 	id, err := LoadIdentity(dir)
 	require.NoError(t, err, "LoadIdentity")
 
-	peerCertPEM, _, peerDER := genLeaf(t, "uuid-peer")
-	writePin(t, dir, "uuid-peer", string(peerCertPEM))
+	peerCertPEM, _, peerDER := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, dir, "11111111-1111-4111-8111-111111111111", string(peerCertPEM))
 
 	tr := newTrust(dir)
 	tr.Reload()
 	assert.Equal(t, 1, tr.Count(), "trust count")
-	assert.True(t, tr.MatchDER("uuid-peer", peerDER), "pinned peer DER should match")
-	assert.False(t, tr.MatchDER("uuid-peer", []byte("nope")), "wrong DER must not match")
-	assert.False(t, tr.MatchDER("uuid-unknown", peerDER), "unknown uuid must not match")
+	assert.True(t, tr.MatchDER("11111111-1111-4111-8111-111111111111", peerDER), "pinned peer DER should match")
+	assert.False(t, tr.MatchDER("11111111-1111-4111-8111-111111111111", []byte("nope")), "wrong DER must not match")
+	assert.False(t, tr.MatchDER("77777777-7777-4777-8777-777777777777", peerDER), "unknown uuid must not match")
 
 	// The cluster gate is the pin lookup: a pinned peer resolves a DER (so the
 	// caller can build a pinned client), an unknown peer does not.
-	der, okDER := tr.DER("uuid-peer")
+	der, okDER := tr.DER("11111111-1111-4111-8111-111111111111")
 	require.True(t, okDER, "pinned peer DER should resolve")
 	cfg := ClientTLSConfig(id.Cert, der)
 	require.NotNil(t, cfg, "ClientTLSConfig should present our leaf")
 	require.Len(t, cfg.Certificates, 1, "ClientTLSConfig should present our leaf")
-	_, ok := tr.DER("uuid-unknown")
+	_, ok := tr.DER("77777777-7777-4777-8777-777777777777")
 	require.False(t, ok, "an unpinned peer must not resolve a DER (cluster gate)")
 
 	// Server config presents our leaf and requires a client cert.
@@ -114,28 +114,28 @@ func TestTrustPin_AuthorizesOnlyMatchingCertificate(t *testing.T) {
 
 func TestTrustDER_ReturnsIndependentCertificateBytes(t *testing.T) {
 	clusterDir := t.TempDir()
-	certPEM, _, expected := genLeaf(t, "uuid-peer")
-	writePin(t, clusterDir, "uuid-peer", string(certPEM))
+	certPEM, _, expected := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, clusterDir, "11111111-1111-4111-8111-111111111111", string(certPEM))
 	trust := newTrust(clusterDir)
 	trust.Reload()
-	der, ok := trust.DER("uuid-peer")
+	der, ok := trust.DER("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok)
 	require.Equal(t, expected, der)
 
 	// A caller changing its returned bytes must not change the saved pin or
 	// the certificate another caller receives.
 	der[0] ^= 0xff
-	assert.True(t, trust.MatchDER("uuid-peer", expected))
-	next, ok := trust.DER("uuid-peer")
+	assert.True(t, trust.MatchDER("11111111-1111-4111-8111-111111111111", expected))
+	next, ok := trust.DER("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok)
 	assert.Equal(t, expected, next)
 }
 
 func TestVerifyClientPin_AcceptsPinnedCertificateAndRejectsUnpinnedClient(t *testing.T) {
 	dir := t.TempDir()
-	peerCertPEM, _, _ := genLeaf(t, "uuid-peer")
-	writePin(t, dir, "uuid-peer", string(peerCertPEM))
-	otherCertPEM, _, _ := genLeaf(t, "uuid-other")
+	peerCertPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, dir, "11111111-1111-4111-8111-111111111111", string(peerCertPEM))
+	otherCertPEM, _, _ := genLeaf(t, "33333333-3333-4333-8333-333333333333")
 	tr := newTrust(dir)
 	tr.Reload()
 
@@ -155,7 +155,7 @@ func TestVerifyClientPin_AcceptsPinnedCertificateAndRejectsUnpinnedClient(t *tes
 
 	uuid, ok := VerifyClientPin(reqWith(parse(peerCertPEM)), tr.MatchDER)
 	require.True(t, ok, "pinned client should verify")
-	assert.Equal(t, "uuid-peer", uuid, "pinned client should verify")
+	assert.Equal(t, "11111111-1111-4111-8111-111111111111", uuid, "pinned client should verify")
 	_, ok = VerifyClientPin(reqWith(parse(otherCertPEM)), tr.MatchDER)
 	require.False(t, ok, "an unpinned client must be rejected")
 	_, ok = VerifyClientPin(reqWith(nil), tr.MatchDER)
@@ -170,43 +170,87 @@ func TestVerifyClientPin_AcceptsPinnedCertificateAndRejectsUnpinnedClient(t *tes
 // reach its own gated endpoints.
 func TestMeshClusterOfOne_TrustsOnlyItself(t *testing.T) {
 	dir := t.TempDir()
-	certPEM, keyPEM, _ := genLeaf(t, "self-uuid")
+	certPEM, keyPEM, _ := genLeaf(t, "66666666-6666-4666-8666-666666666666")
 	writeIdentity(t, dir, certPEM, keyPEM)
 	writeAdmission(t, dir, "cluster-abc", 1)
 
 	m := Open(dir)
 	assert.True(t, m.Clustered(), "an active admission must make the node clustered")
 	assert.Equal(t, 0, m.PeerCount())
-	assert.False(t, m.HasPin("some-browsed-peer"), "a node with an identity but no pins must not trust a browsed peer")
-	assert.True(t, m.HasPin("self-uuid"), "self-trust: the node must trust its own principal")
+	assert.False(t, m.HasPin("dddddddd-dddd-4ddd-8ddd-dddddddddddd"), "a node with an identity but no pins must not trust a browsed peer")
+	assert.True(t, m.HasPin("66666666-6666-4666-8666-666666666666"), "self-trust: the node must trust its own principal")
 
 	// Membership is what opens the gate, not the keypair: with the admission torn
 	// down the same loaded identity trusts nobody, including itself, so no
 	// cluster-scoped surface can be served or dialed.
 	writeAdmission(t, dir, "", 0)
 	m.Refresh()
-	assert.False(t, m.HasPin("self-uuid"), "a non-member must not resolve any principal, including its own")
+	assert.False(t, m.HasPin("66666666-6666-4666-8666-666666666666"), "a non-member must not resolve any principal, including its own")
 }
 
 func TestTrustReload_SkipsTamperedPins(t *testing.T) {
 	dir := t.TempDir()
-	aPEM, _, _ := genLeaf(t, "uuid-a")
-	writePin(t, dir, "uuid-a", string(aPEM))
+	aPEM, _, _ := genLeaf(t, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	writePin(t, dir, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", string(aPEM))
 	tr := newTrust(dir)
 	tr.Reload()
 	assert.Equal(t, 1, tr.Count())
 
 	// A newly-paired peer appears; Reload picks it up.
-	bPEM, _, _ := genLeaf(t, "uuid-b")
-	writePin(t, dir, "uuid-b", string(bPEM))
+	bPEM, _, _ := genLeaf(t, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+	writePin(t, dir, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", string(bPEM))
 	tr.Reload()
 	assert.Equal(t, 2, tr.Count(), "after reload count")
 
 	// A tampered file (filename UUID != cert principal) is skipped.
-	cPEM, _, _ := genLeaf(t, "uuid-c")
-	body, err := json.Marshal(map[string]string{"nodeUuid": "uuid-wrong", "certPem": string(cPEM)})
+	cPEM, _, _ := genLeaf(t, "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+	body, err := json.Marshal(map[string]string{"nodeUuid": "99999999-9999-4999-8999-999999999999", "certPem": string(cPEM)})
 	require.NoError(t, err, "marshal mismatched peer pin")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "trusted", "uuid-wrong.json"), body, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "trusted", "99999999-9999-4999-8999-999999999999.json"), body, 0o600))
 	tr.Reload()
 	assert.Equal(t, 2, tr.Count(), "tampered pin must be skipped, count")
+}
+
+func TestIsCanonicalUUID_RejectsNonCanonicalForms(t *testing.T) {
+	cases := []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{"lowercase v4", "11111111-1111-4111-8111-111111111111", true},
+		{"uppercase hex", "AAAAAAAA-1111-4111-8111-111111111111", false},
+		{"safe opaque name", "peer.name-1", false},
+		{"empty", "", false},
+		{"missing hyphens", "11111111111141118111111111111111", false},
+		{"braced", "{11111111-1111-4111-8111-111111111111}", false},
+		{"trailing newline", "11111111-1111-4111-8111-111111111111\n", false},
+		{"traversal", "../11111111-1111-4111-8111-1111111111", false},
+		{"non-hex digit", "g1111111-1111-4111-8111-111111111111", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsCanonicalUUID(tc.id))
+		})
+	}
+}
+
+// TestTrustReload_SkipsNonCanonicalPrincipalPins covers a pin the cluster
+// manager refuses to load: its filename, inner nodeUuid and certificate
+// principal all agree, but the principal is not a canonical UUID. Every reader of
+// the trusted/ directory must reject it the same way.
+func TestTrustReload_SkipsNonCanonicalPrincipalPins(t *testing.T) {
+	test := func(name, principal string) {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			pem, _, _ := genLeaf(t, principal)
+			writePin(t, dir, principal, string(pem))
+			tr := newTrust(dir)
+			tr.Reload()
+			assert.Equal(t, 0, tr.Count(), "non-canonical pin was trusted")
+			_, ok := tr.DER(principal)
+			assert.False(t, ok, "non-canonical pin has a certificate")
+		})
+	}
+	test("safe opaque name", "peer.name-1")
+	test("uppercase hex", "AAAAAAAA-1111-4111-8111-111111111111")
 }

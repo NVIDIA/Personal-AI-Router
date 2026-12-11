@@ -19,10 +19,10 @@ import (
 func TestResolveHostUUIDFlag_Wins(t *testing.T) {
 	base := t.TempDir()
 	seeded := nodeid.Resolve(base) // a different identity persisted under base
-	if seeded == "broker-uuid" {
+	if seeded == "4a696a01-0847-4f51-8ab4-d1cb0d8e1df6" {
 		t.Skip("astronomically unlikely uuid collision with the flag literal")
 	}
-	require.Equal(t, "broker-uuid", resolveHostUUID("broker-uuid", filepath.Join(base, "cluster")), "flag should win over any resolved identity:")
+	require.Equal(t, "4a696a01-0847-4f51-8ab4-d1cb0d8e1df6", resolveHostUUID("4a696a01-0847-4f51-8ab4-d1cb0d8e1df6", filepath.Join(base, "cluster")), "flag should win over any resolved identity:")
 }
 
 // TestResolveHostUUIDFallsBackToClusterRoot: standalone (no --node-id) node-info

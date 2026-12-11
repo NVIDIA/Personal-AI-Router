@@ -38,7 +38,7 @@ func TestNodeInfo_StreamsPrivateSnapshotsAndAcceptsMetadata(t *testing.T) {
 	// Verify that unsolicited snapshots reflect membership updates, metadata
 	// requests are acknowledged, and public HTTP stays available without
 	// exposing the peer metadata.
-	const hostUUID = "owned-host"
+	const hostUUID = "6d3c7b52-0f0a-4b0e-9b61-0c5f0f7a2e11"
 	const clusterPrincipal = "principal"
 	const peerName = "workstation"
 	const peerAddress = "192.0.2.20"
@@ -89,7 +89,7 @@ func TestNodeInfo_StreamsPrivateSnapshotsAndAcceptsMetadata(t *testing.T) {
 // Drive membership on disk while a real owned worker is running. Its private
 // stream and public hardware display must work before join and after leave.
 func TestNodeInfo_PrivateIPCContinuesAcrossJoinAndLeave(t *testing.T) {
-	const hostUUID = "owned-host"
+	const hostUUID = "6d3c7b52-0f0a-4b0e-9b61-0c5f0f7a2e11"
 	dir := t.TempDir()
 	process := startNodeInfoForTest(t, hostUUID, "--cluster-dir", dir)
 	initial := process.nextSnapshot(t)
@@ -320,24 +320,24 @@ type pairedNodeInfoProcess struct {
 
 func startPairedNodeInfoForTest(t *testing.T) pairedNodeInfoProcess {
 	t.Helper()
-	serverCert, serverKey := genLeaf(t, "uuid-a")
-	clientCert, clientKey := genLeaf(t, "uuid-b")
-	serverDir := setupNode(t, serverCert, serverKey, map[string][]byte{"uuid-b": clientCert})
+	serverCert, serverKey := genLeaf(t, "39d19921-e31d-4cf9-8361-266223440d30")
+	clientCert, clientKey := genLeaf(t, "59c1d4b3-d293-4def-8dde-e5e32d1a3151")
+	serverDir := setupNode(t, serverCert, serverKey, map[string][]byte{"59c1d4b3-d293-4def-8dde-e5e32d1a3151": clientCert})
 	// Keep membership active when the client's pin alone is removed or replaced.
 	require.NoError(t, os.WriteFile(filepath.Join(serverDir, "admission.json"), []byte(`{"clusterId":"test-cluster","epoch":1}`), 0o600))
-	clientDir := setupNode(t, clientCert, clientKey, map[string][]byte{"uuid-a": serverCert})
-	cfg, ok := clustertrust.Open(clientDir).ClientTLSConfig("uuid-a")
+	clientDir := setupNode(t, clientCert, clientKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": serverCert})
+	cfg, ok := clustertrust.Open(clientDir).ClientTLSConfig("39d19921-e31d-4cf9-8361-266223440d30")
 	require.True(t, ok, "pinned client configuration must be available")
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
 	t.Cleanup(client.CloseIdleConnections)
-	process := startNodeInfoForTest(t, "uuid-a", "--cluster-dir", serverDir)
+	process := startNodeInfoForTest(t, "39d19921-e31d-4cf9-8361-266223440d30", "--cluster-dir", serverDir)
 	process.nextSnapshot(t) // startup has bound both listener personalities
 	return pairedNodeInfoProcess{process: process, clusterDir: serverDir, client: client, peerURL: strings.Replace(process.inventoryURL, "http://", "https://", 1)}
 }
 
 func nodeInfoMetadataForTest(port int) noderec.PeerMetadataParams {
 	return noderec.PeerMetadataParams{
-		HostUUID: "uuid-a", ClusterUUID: "uuid-a",
+		HostUUID: "39d19921-e31d-4cf9-8361-266223440d30", ClusterUUID: "39d19921-e31d-4cf9-8361-266223440d30",
 		Peer: noderec.PeerMetadata{
 			Name: "workstation", Addresses: []string{"192.0.2.20"},
 			Services: map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceOllama: 11434},
@@ -382,7 +382,7 @@ func TestNodeInfo_PublicInventoryRemainsAvailableWhileClustered(t *testing.T) {
 	t.Cleanup(public.CloseIdleConnections)
 	result := getNodeInfoForTest(t, public, paired.process.inventoryURL)
 	assert.Equal(t, http.StatusOK, result.status)
-	assert.Equal(t, "uuid-a", result.inventory.HostUUID)
+	assert.Equal(t, "39d19921-e31d-4cf9-8361-266223440d30", result.inventory.HostUUID)
 	assert.Nil(t, result.inventory.Peer)
 }
 
@@ -394,9 +394,9 @@ func TestNodeInfo_PeerNodeInventoryServesCompleteMatchingNodeDetails(t *testing.
 	paired.process.requestPeerMetadata(t, metadata)
 	result := getNodeInfoForTest(t, paired.client, paired.peerURL)
 	require.Equal(t, http.StatusOK, result.status)
-	assert.Equal(t, "uuid-a", result.inventory.HostUUID)
+	assert.Equal(t, "39d19921-e31d-4cf9-8361-266223440d30", result.inventory.HostUUID)
 	require.NotNil(t, result.inventory.ClusterUUID)
-	assert.Equal(t, "uuid-a", *result.inventory.ClusterUUID)
+	assert.Equal(t, "39d19921-e31d-4cf9-8361-266223440d30", *result.inventory.ClusterUUID)
 	assert.Equal(t, &metadata.Peer, result.inventory.Peer)
 }
 
@@ -454,13 +454,13 @@ func TestNodeInfo_RechecksTrustOnReusedConnections(t *testing.T) {
 	}
 	removePin := func(t *testing.T, dir string) {
 		t.Helper()
-		require.NoError(t, os.Remove(filepath.Join(dir, "trusted", "uuid-b.json")))
+		require.NoError(t, os.Remove(filepath.Join(dir, "trusted", "59c1d4b3-d293-4def-8dde-e5e32d1a3151.json")))
 	}
 	test("pin removal", removePin)
 	test("pin replacement with the same UUID", func(t *testing.T, dir string) {
 		t.Helper()
-		cert, _ := genLeaf(t, "uuid-b")
-		clustertrusttest.WritePeerPinFromCertificate(t, dir, "uuid-b", cert)
+		cert, _ := genLeaf(t, "59c1d4b3-d293-4def-8dde-e5e32d1a3151")
+		clustertrusttest.WritePeerPinFromCertificate(t, dir, "59c1d4b3-d293-4def-8dde-e5e32d1a3151", cert)
 	})
 	test("local departure retaining the keypair", func(t *testing.T, dir string) {
 		t.Helper()
@@ -472,12 +472,12 @@ func TestNodeInfo_RechecksTrustOnReusedConnections(t *testing.T) {
 func TestNodeInfoHandler_RejectsInventoryIfTrustChangesDuringCollection(t *testing.T) {
 	// Revoke the client's pin during response collection and verify that the
 	// in-flight request is rejected instead of serving the completed inventory.
-	serverCert, serverKey := genLeaf(t, "uuid-a")
-	clientCert, clientKey := genLeaf(t, "uuid-b")
-	serverDir := setupNode(t, serverCert, serverKey, map[string][]byte{"uuid-b": clientCert})
-	clientDir := setupNode(t, clientCert, clientKey, map[string][]byte{"uuid-a": serverCert})
+	serverCert, serverKey := genLeaf(t, "39d19921-e31d-4cf9-8361-266223440d30")
+	clientCert, clientKey := genLeaf(t, "59c1d4b3-d293-4def-8dde-e5e32d1a3151")
+	serverDir := setupNode(t, serverCert, serverKey, map[string][]byte{"59c1d4b3-d293-4def-8dde-e5e32d1a3151": clientCert})
+	clientDir := setupNode(t, clientCert, clientKey, map[string][]byte{"39d19921-e31d-4cf9-8361-266223440d30": serverCert})
 	mesh := clustertrust.Open(serverDir)
-	clientConfig, ok := clustertrust.Open(clientDir).ClientTLSConfig("uuid-a")
+	clientConfig, ok := clustertrust.Open(clientDir).ClientTLSConfig("39d19921-e31d-4cf9-8361-266223440d30")
 	require.True(t, ok, "client certificate fixture must be available")
 	require.NotEmpty(t, clientConfig.Certificates)
 	require.NotNil(t, clientConfig.Certificates[0].Leaf)
@@ -486,9 +486,9 @@ func TestNodeInfoHandler_RejectsInventoryIfTrustChangesDuringCollection(t *testi
 	// so trust can be changed deterministically while it builds the response.
 	request := httptest.NewRequest(http.MethodGet, "https://localhost/v1/node-info", nil)
 	request.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{clientConfig.Certificates[0].Leaf}}
-	principal := "uuid-a"
+	principal := "39d19921-e31d-4cf9-8361-266223440d30"
 	snapshot := func() NodeInfoResponse {
-		require.NoError(t, os.Remove(filepath.Join(serverDir, "trusted", "uuid-b.json")))
+		require.NoError(t, os.Remove(filepath.Join(serverDir, "trusted", "59c1d4b3-d293-4def-8dde-e5e32d1a3151.json")))
 		return buildResponse(nil, nil, 0, statsSnapshot{}, principal, &principal)
 	}
 	response := httptest.NewRecorder()

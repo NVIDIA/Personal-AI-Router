@@ -90,14 +90,14 @@ func TestNotifyPeerSettings_ForwardsEverySupportedEngine(t *testing.T) {
 // Two pinned peers observe the same mutation, then one loses its pin. Revocation
 // must close its existing stream as well as reject new unauthenticated requests.
 func TestPairedSettings_PushesChangesAndRevokesObservers(t *testing.T) {
-	a, certA := settingsMesh(t, "a")
-	b, certB := settingsMesh(t, "b")
-	c, certC := settingsMesh(t, "c")
-	stranger, _ := settingsMesh(t, "stranger")
-	settingsPin(t, a, "b", certB)
-	settingsPin(t, a, "c", certC)
+	a, certA := settingsMesh(t, "4140221c-aea8-4e64-85e4-5958b0fc89fe")
+	b, certB := settingsMesh(t, "27326dc1-39af-4275-8d8b-2bdd80114175")
+	c, certC := settingsMesh(t, "26a51f62-0c5f-417e-8961-0a44e9ed3458")
+	stranger, _ := settingsMesh(t, "7fbf8a8b-90bc-4b2b-8650-cc8b0714b739")
+	settingsPin(t, a, "27326dc1-39af-4275-8d8b-2bdd80114175", certB)
+	settingsPin(t, a, "26a51f62-0c5f-417e-8961-0a44e9ed3458", certC)
 	for _, dir := range []string{b, c, stranger} {
-		settingsPin(t, dir, "a", certA)
+		settingsPin(t, dir, "4140221c-aea8-4e64-85e4-5958b0fc89fe", certA)
 	}
 	mesh := clustertrust.Open(a)
 	exec := settingsExecutor(t, false)
@@ -126,7 +126,7 @@ func TestPairedSettings_PushesChangesAndRevokesObservers(t *testing.T) {
 	defer server.Close()
 	client := func(dir string) *http.Client {
 		m := clustertrust.Open(dir)
-		config, ok := m.ClientTLSConfig("a")
+		config, ok := m.ClientTLSConfig("4140221c-aea8-4e64-85e4-5958b0fc89fe")
 		require.True(t, ok, "pin unavailable")
 		tr := &http.Transport{TLSClientConfig: config}
 		t.Cleanup(tr.CloseIdleConnections)
@@ -172,12 +172,12 @@ func TestPairedSettings_PushesChangesAndRevokesObservers(t *testing.T) {
 	mu.Lock()
 	seen := callerSeen
 	mu.Unlock()
-	require.Equal(t, "b", seen, "caller not authenticated")
+	require.Equal(t, "27326dc1-39af-4275-8d8b-2bdd80114175", seen, "caller not authenticated")
 	response, err = client(stranger).Post(server.URL+settingsPath+"apply", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, 403, response.StatusCode, "unpinned mutation accepted")
-	require.NoError(t, os.Remove(filepath.Join(a, "trusted", "c.json")))
+	require.NoError(t, os.Remove(filepath.Join(a, "trusted", "26a51f62-0c5f-417e-8961-0a44e9ed3458.json")))
 	mesh.Refresh()
 	ended := make(chan error, 1)
 	go func() { _, err := io.Copy(io.Discard, resC.Body); ended <- err }()
@@ -194,10 +194,10 @@ func TestPairedSettings_PushesChangesAndRevokesObservers(t *testing.T) {
 // Ordinary environment options pass through for pinned peers. Only changes
 // to the engine's CORS environment require an edit on the owning device.
 func TestSettingsRemoteOnlyCORS_IsLocalOnly(t *testing.T) {
-	a, certA := settingsMesh(t, "a")
-	b, certB := settingsMesh(t, "b")
-	settingsPin(t, a, "b", certB)
-	settingsPin(t, b, "a", certA)
+	a, certA := settingsMesh(t, "4140221c-aea8-4e64-85e4-5958b0fc89fe")
+	b, certB := settingsMesh(t, "27326dc1-39af-4275-8d8b-2bdd80114175")
+	settingsPin(t, a, "27326dc1-39af-4275-8d8b-2bdd80114175", certB)
+	settingsPin(t, b, "4140221c-aea8-4e64-85e4-5958b0fc89fe", certA)
 	mesh := clustertrust.Open(a)
 	exec := settingsExecutor(t, false)
 	exec.settingsParent = func(context.Context, string, settings.Request, string) (json.RawMessage, error) {
@@ -207,7 +207,7 @@ func TestSettingsRemoteOnlyCORS_IsLocalOnly(t *testing.T) {
 	server.TLS = mesh.ServerTLSConfig()
 	server.StartTLS()
 	defer server.Close()
-	config, ok := clustertrust.Open(b).ClientTLSConfig("a")
+	config, ok := clustertrust.Open(b).ClientTLSConfig("4140221c-aea8-4e64-85e4-5958b0fc89fe")
 	require.True(t, ok, "pin unavailable")
 	transport := &http.Transport{TLSClientConfig: config}
 	t.Cleanup(transport.CloseIdleConnections)

@@ -294,7 +294,9 @@ Note the deliberate splits: a **malformed** PIN (not six digits) is
 mirrors this to the inviter, which pushes `cluster:invite-failed`). An
 unreachable peer is likewise a `failed` *result* but with an empty `reason`.
 A target that refuses because it is **already clustered** is a `result` with
-`state:"rejected"` (`reason:"already-clustered"`), also not an error. Full table
+`state:"rejected"` (`reason:"already-clustered"`), also not an error. So is a
+target that cannot pin the inviter's identity: `reason:"invalid-node-id"` (the
+inviter's node UUID is not canonical) or `reason:"invalid-pairing-info"`. Full table
 and per-method surface in spec §7.6.
 
 ## Identity, certificates & storage
@@ -307,11 +309,13 @@ Generated on first run and reused forever after, under
   identity.json            # { "node_uuid": "...", "created_at": <epoch ms> }
   node.key                 # this node's private key (PEM) — never leaves the host
   node.crt                 # this node's self-signed leaf (PEM)
-  trusted/                 # the trusted-node store: ONE <peerUuid>.json per pinned peer
+  trusted/                 # the trusted-node store: ONE <peerUuid>.json per pinned peer (canonical lowercase UUID)
 ```
 
 The **node UUID is the trust principal** (cert subject `CN`/URI SAN), not
-the hostname — hostnames are mutable, non-unique, and spoofable. Removing a
+the hostname — hostnames are mutable, non-unique, and spoofable. It must be
+a canonical lowercase `8-4-4-4-12` UUID; any other principal is rejected by
+every reader of `trusted/`. Removing a
 node deletes its `trusted/<uuid>.json`, which is the only revocation
 mechanism (no CRL/OCSP). This keypair + `trusted/` store is the shared
 trust fabric other inter-node services (`nvpair-workload-manager`,

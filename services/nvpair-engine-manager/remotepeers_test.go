@@ -16,7 +16,7 @@ import (
 // another address. Building the peer directory must retain the verified endpoint
 // so a later discovery claim cannot redirect engine commands.
 func TestPeerDirectory_UnverifiedClaimsCannotReplaceVerifiedEndpoints(t *testing.T) {
-	const peerUUID = "peer"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const peerAddress = "192.0.2.20"
 	directory := newPeerDirectory()
 	peer := noderec.DirectoryNode{
@@ -42,7 +42,7 @@ func TestPeerDirectory_UnverifiedClaimsCannotReplaceVerifiedEndpoints(t *testing
 // A record with a complete engine-control endpoint must still be absent from
 // the directory unless it has both proved peer identity and current trust.
 func TestPeerDirectory_RejectsUnverifiedOrUntrustedPeers(t *testing.T) {
-	const hostUUID = "peer"
+	const hostUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	test := func(name string, verification noderec.IdentityVerification, trusted bool) {
 		t.Run(name, func(t *testing.T) {
 			directory := newPeerDirectory()
@@ -70,7 +70,7 @@ func TestPeerDirectory_RejectsUnverifiedOrUntrustedPeers(t *testing.T) {
 // Locally owned engine-control records remain available without cluster
 // membership. Remote peer trust is not required for the local worker's record.
 func TestPeerDirectory_AcceptsLocalRecordsWithoutPeerTrust(t *testing.T) {
-	const hostUUID = "self"
+	const hostUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
 	const controlPort = 14323
 	directory := newPeerDirectory()
 	node := noderec.DirectoryNode{
@@ -92,9 +92,9 @@ func TestPeerDirectory_AcceptsLocalRecordsWithoutPeerTrust(t *testing.T) {
 }
 
 func TestPeerDirectory_ReplacesEntriesAndResolvesPeers(t *testing.T) {
-	const peerUUID = "uuid-b"
-	const noControlUUID = "uuid-c"
-	const noAddressUUID = "uuid-d"
+	const peerUUID = "59c1d4b3-d293-4def-8dde-e5e32d1a3151"
+	const noControlUUID = "52863068-aeb6-4779-8eab-90f008626796"
+	const noAddressUUID = "c31483af-5b20-4681-8e9f-435911b72271"
 	const primaryAddress = "192.168.1.42"
 	const secondaryAddress = "10.0.0.42"
 	const clusterUUID = "cuuid-b"
@@ -155,7 +155,7 @@ func TestPeerDirectory_ReplacesEntriesAndResolvesPeers(t *testing.T) {
 // a rename and same-named peers stay distinct. A record without a
 // hostUuid falls back to the instance name.
 func TestPeerDirectory_KeysByHostUUID(t *testing.T) {
-	const hostUUID = "uuid-b"
+	const hostUUID = "59c1d4b3-d293-4def-8dde-e5e32d1a3151"
 	const hostName = "nodeB"
 	const address = "192.168.1.42"
 	d := newPeerDirectory()

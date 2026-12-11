@@ -115,15 +115,15 @@ func TestModelSurface_RestrictsPlaintextToLoopback(t *testing.T) {
 // cluster peer and nobody else — including while this node belongs to no cluster,
 // where it must admit no one at all rather than falling open.
 func TestModelSurface_RequiresPinnedPeerForEveryClusterRequest(t *testing.T) {
-	selfCert, selfKey := mintLeaf(t, "uuid-self")
-	peerCert, peerKey := mintLeaf(t, "uuid-peer")
-	strangerCert, strangerKey := mintLeaf(t, "uuid-stranger")
+	selfCert, selfKey := mintLeaf(t, "eecada3c-6537-4b68-8c80-aee75d11c54b")
+	peerCert, peerKey := mintLeaf(t, "5088aeab-21ea-4eec-8df5-75e2f4fa017b")
+	strangerCert, strangerKey := mintLeaf(t, "1c0af0fb-8de0-413e-8301-501b7d18d9c9")
 
 	// self pins peer only. peer and stranger both pin self, so both can complete a
 	// handshake to self — the asymmetry that proves the pin gate does the work.
-	selfMesh := clustertrust.Open(clusterDirFor(t, selfCert, selfKey, map[string][]byte{"uuid-peer": peerCert}))
-	peerMesh := clustertrust.Open(clusterDirFor(t, peerCert, peerKey, map[string][]byte{"uuid-self": selfCert}))
-	strangerMesh := clustertrust.Open(clusterDirFor(t, strangerCert, strangerKey, map[string][]byte{"uuid-self": selfCert}))
+	selfMesh := clustertrust.Open(clusterDirFor(t, selfCert, selfKey, map[string][]byte{"5088aeab-21ea-4eec-8df5-75e2f4fa017b": peerCert}))
+	peerMesh := clustertrust.Open(clusterDirFor(t, peerCert, peerKey, map[string][]byte{"eecada3c-6537-4b68-8c80-aee75d11c54b": selfCert}))
+	strangerMesh := clustertrust.Open(clusterDirFor(t, strangerCert, strangerKey, map[string][]byte{"eecada3c-6537-4b68-8c80-aee75d11c54b": selfCert}))
 
 	srv := httptest.NewUnstartedServer(requirePinnedPeer(selfMesh, okHandler(t)))
 	srv.TLS = selfMesh.ServerTLSConfig()
@@ -131,8 +131,8 @@ func TestModelSurface_RequiresPinnedPeerForEveryClusterRequest(t *testing.T) {
 	defer srv.Close()
 
 	get := func(m *clustertrust.Mesh) (int, error) {
-		cfg, ok := m.ClientTLSConfig("uuid-self")
-		require.True(t, ok, "a mesh pinning uuid-self must build a client for it")
+		cfg, ok := m.ClientTLSConfig("eecada3c-6537-4b68-8c80-aee75d11c54b")
+		require.True(t, ok, "a mesh pinning eecada3c-6537-4b68-8c80-aee75d11c54b must build a client for it")
 		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
 		resp, err := client.Get(srv.URL + modelsPath)
 		if err != nil {

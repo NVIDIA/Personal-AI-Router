@@ -213,7 +213,7 @@ func TestBroker_BridgesManualNodeUnderLearnedUUID(t *testing.T) {
 
 	waitForMethod(t, msgs, "app:ready", 10*time.Second)
 
-	const nodeName = "xproc-manual-learned-uuid"
+	const nodeName = "609bf71e-18f0-4444-86d7-c0928255ed32"
 	addReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":940,"method":"node/add","params":{"address":"127.0.0.1","name":%q,"tls_port":%d}}`, nodeName, nodeInfoPort) + "\n"
 	_, err := stdin.Write([]byte(addReq))
 	require.NoError(t, err, "write node/add")

@@ -22,7 +22,7 @@ import (
 // One authenticated read must update the peer's metadata and hardware and send
 // that same sample to scheduling, rather than waiting for another inventory read.
 func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.info.Peer.Name = "updated peer"
 	f.info.Peer.Services[noderec.ServiceOllama] = 11435
@@ -58,7 +58,7 @@ func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
 	}
 
 	assert.Equal(t, int32(1), reads.Load())
-	node, present := f.daemon.dir.get("peer-uuid")
+	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.Equal(t, "updated peer", node.Name)
 	assert.Equal(t, 11435, node.Services[noderec.ServiceOllama].Port)
@@ -77,7 +77,7 @@ func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
 			require.NoError(t, json.Unmarshal(message.Params, &snapshot))
 		}
 	}
-	assert.Equal(t, "peer-uuid", telemetry.HostUUID)
+	assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", telemetry.HostUUID)
 	assert.True(t, telemetry.TelemetryValid)
 	assert.Equal(t, uint32(95), telemetry.GPUUtilizationPct)
 	assert.Equal(t, f.info.CPU, snapshot.Info.CPU)
@@ -85,13 +85,13 @@ func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
 }
 
 func TestTelemetryDispatch_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.info.GPUs[0].VramBytes = 8192
 	f.info.GPUs[0].VramUsedBytes = 1024
 	f.info.CPU = &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 10}
 	f.info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048}
 	f.discover(t)
-	node, present := f.daemon.dir.get("peer-uuid")
+	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	node.LastSeen = 1
 	f.daemon.dir.upsert(node)
@@ -103,7 +103,7 @@ func TestTelemetryDispatch_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t
 	f.daemon.codec = NewCodec(&output)
 	f.daemon.refreshTelemetryOnce(context.Background())
 
-	current, present := f.daemon.dir.get("peer-uuid")
+	current, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.Equal(t, int64(1), current.LastSeen)
 	assert.Equal(t, f.info.GPUs, current.GPUs)
@@ -133,10 +133,10 @@ func TestTelemetryDispatch_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t
 }
 
 func TestTelemetryDispatch_BackoffDoesNotInterruptHealthyPeer(t *testing.T) {
-	failing := newDiscoveryPeerFixture(t, "failing-peer")
+	failing := newDiscoveryPeerFixture(t, "5f2585bd-217e-4fe9-81f3-f21bb548f171")
 	failing.discover(t)
 	d := failing.daemon
-	healthy := newDiscoveryPeerFixture(t, "healthy-peer")
+	healthy := newDiscoveryPeerFixture(t, "993fc751-75c5-4e50-8517-fe26908df59b")
 	healthy.attach(t, d)
 	var failedReads, healthyReads atomic.Int32
 	failing.respond = func(w http.ResponseWriter, _ *http.Request) bool {
@@ -180,13 +180,13 @@ func TestTelemetryDispatch_BackoffDoesNotInterruptHealthyPeer(t *testing.T) {
 		assert.True(t, sample.TelemetryValid)
 		assert.Equal(t, uint32(fakePeerGPUUtilization), sample.GPUUtilizationPct)
 	}
-	assert.Equal(t, []string{"healthy-peer", "healthy-peer"}, sampledHosts)
+	assert.Equal(t, []string{"993fc751-75c5-4e50-8517-fe26908df59b", "993fc751-75c5-4e50-8517-fe26908df59b"}, sampledHosts)
 }
 
 func TestTelemetryDispatch_AnnouncementUpdatePreservesBackoff(t *testing.T) {
 	test := func(name string, extraTXT []string) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "failing-peer")
+			f := newDiscoveryPeerFixture(t, "5f2585bd-217e-4fe9-81f3-f21bb548f171")
 			f.discover(t)
 			var reads atomic.Int32
 			f.respond = func(w http.ResponseWriter, _ *http.Request) bool {

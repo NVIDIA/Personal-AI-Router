@@ -62,7 +62,7 @@ type interNodeCluster struct {
 func newInterNodeCluster(t *testing.T) *interNodeCluster {
 	t.Helper()
 	nodeDir, peerDir := t.TempDir(), t.TempDir()
-	const nodeUUID, peerUUID = "data-plane-node", "data-plane-peer"
+	const nodeUUID, peerUUID = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"
 	nodeCert := mintClusterIdentity(t, nodeDir, nodeUUID)
 	peerCert := mintClusterIdentity(t, peerDir, peerUUID)
 	writePin(t, nodeDir, peerUUID, peerCert) // the node under test trusts the peer
@@ -204,7 +204,7 @@ func assertPlaintextRefused(t *testing.T, hostPath, body string) {
 // so an accepted event can never be confused with a refused one.
 const dataPlaneWorkloadFrame = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"intruder-wl","model":"m","engine":"ollama","state":"running","originatedFrom":"intruder-node","createdAt":1716998400000}}}`
 
-const dataPlanePeerFrame = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"pinned-peer-wl","model":"m","engine":"ollama","state":"running","originatedFrom":"data-plane-peer","createdAt":1716998400000}}}`
+const dataPlanePeerFrame = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"pinned-peer-wl","model":"m","engine":"ollama","state":"running","originatedFrom":"aaaaaaaa-0000-4000-8000-000000000002","createdAt":1716998400000}}}`
 
 const dataPlaneErrorsEnvelope = `{"nodeId":"intruder-node","errors":[{"id":"intruder:err","nodeId":"intruder-node","severity":"error","message":"injected"}]}`
 

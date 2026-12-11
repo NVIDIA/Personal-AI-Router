@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"eapnoob"
+	"nvpair-shared/clustertrust"
 )
 
 // pairingInfoVersion is the schema version of the PairingInfo object embedded in
@@ -53,6 +55,11 @@ func (m *Manager) localPairingInfo(addr string, admissionEpoch ...uint64) eapnoo
 	}
 }
 
+// errNonCanonicalNodeUUID is returned for a PairingInfo whose nodeUuid is not a
+// canonical UUID. The joiner reports it to the inviter as a rejection so the
+// inviter can show the failure at once instead of waiting for the invite to expire.
+var errNonCanonicalNodeUUID = errors.New("PairingInfo nodeUuid is not a canonical UUID")
+
 // parsePairingInfo decodes a peer's PairingInfo from the authenticated EAP-NOOB
 // transcript and validates that the embedded cert's principal matches its
 // nodeUuid (§7.2: a PairingInfo whose cert CN/URI != nodeUuid is rejected).
@@ -63,6 +70,9 @@ func parsePairingInfo(raw []byte) (*eapnoob.PairingInfo, *x509.Certificate, erro
 	}
 	if pi.NodeUUID == "" {
 		return nil, nil, fmt.Errorf("PairingInfo missing nodeUuid")
+	}
+	if !clustertrust.IsCanonicalUUID(pi.NodeUUID) {
+		return nil, nil, errNonCanonicalNodeUUID
 	}
 	block, _ := pem.Decode([]byte(pi.Cert))
 	if block == nil || block.Type != "CERTIFICATE" {

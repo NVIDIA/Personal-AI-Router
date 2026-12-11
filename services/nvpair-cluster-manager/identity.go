@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
 	"time"
 
+	"nvpair-shared/clustertrust"
 	"nvpair-shared/nodeid"
 )
 
@@ -63,7 +65,7 @@ func loadOrMintIdentity(clusterDir string) (*NodeIdentity, error) {
 	idData, idErr := os.ReadFile(idPath)
 	if idErr == nil {
 		var idf identityFile
-		if err := json.Unmarshal(idData, &idf); err != nil || idf.NodeUUID == "" {
+		if err := json.Unmarshal(idData, &idf); err != nil || !clustertrust.IsCanonicalUUID(idf.NodeUUID) {
 			return nil, fmt.Errorf("identity.json is present but unreadable (%v); refusing to mint a new UUID — restore the file or remove the cluster dir to re-pair", err)
 		}
 		certPEM, keyPEM, kerr := readKeypair(crtPath, keyPath)
@@ -86,6 +88,19 @@ func loadOrMintIdentity(clusterDir string) (*NodeIdentity, error) {
 	uuid := nodeid.Resolve(filepath.Dir(clusterDir))
 	if uuid == "" {
 		return nil, fmt.Errorf("mint node uuid: system CSPRNG unavailable")
+	}
+	// identity.json is validated as canonical on every later start, so adopting
+	// an identifier it would reject (an opaque node-id.json value written by an
+	// earlier build) would write a file this process cannot reload. Mint a
+	// canonical identifier instead; once identity.json exists nodeid.Resolve
+	// returns it, so every process converges on the new value.
+	if !clustertrust.IsCanonicalUUID(uuid) {
+		minted, err := newUUIDv4()
+		if err != nil {
+			return nil, fmt.Errorf("mint node uuid: %w", err)
+		}
+		log.Printf("identity: existing node id is not a canonical UUID; minting a new one (previous cluster pins for this host will not match)")
+		uuid = minted
 	}
 	certPEM, keyPEM, err := generateLeaf(uuid, hostname)
 	if err != nil {
@@ -200,18 +215,10 @@ func certFingerprintFromDER(der []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// uuidFromCert extracts the claimed node UUID from a parsed certificate's URI
-// SAN (preferred) or subject CN. Returns "" if neither carries a UUID.
+// uuidFromCert delegates to the shared implementation so the cluster manager
+// and every trust reader accept exactly the same principals.
 func uuidFromCert(cert *x509.Certificate) string {
-	for _, u := range cert.URIs {
-		if u != nil {
-			s := u.String()
-			if len(s) > len(nodeURISANPrefix) && s[:len(nodeURISANPrefix)] == nodeURISANPrefix {
-				return s[len(nodeURISANPrefix):]
-			}
-		}
-	}
-	return cert.Subject.CommonName
+	return clustertrust.UUIDFromCert(cert)
 }
 
 // newUUIDv4 generates a random RFC 4122 version-4 UUID string without pulling

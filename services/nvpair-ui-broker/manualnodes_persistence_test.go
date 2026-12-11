@@ -138,7 +138,7 @@ func TestManualNodeRelay_RemovesByNodeKey(t *testing.T) {
 	b := &Broker{
 		codec:                 NewCodec(clientBroker),
 		manualNodesConfigPath: path,
-		manualNodeStatuses:    map[string]manualNodeStatusEntry{"lab": {key: "node-uuid"}},
+		manualNodeStatuses:    map[string]manualNodeStatusEntry{"lab": {key: "8416ce24-f60f-4c24-8820-c363a4e14945"}},
 	}
 	b.setManualNodes(worker)
 	id := json.RawMessage("2")
@@ -146,7 +146,7 @@ func TestManualNodeRelay_RemovesByNodeKey(t *testing.T) {
 		JSONRPC: "2.0",
 		ID:      &id,
 		Method:  "node/remove",
-		Params:  json.RawMessage(`{"nodeId":"node-uuid"}`),
+		Params:  json.RawMessage(`{"nodeId":"8416ce24-f60f-4c24-8820-c363a4e14945"}`),
 	})
 	response, err := NewCodec(clientSide).Read()
 	require.NoError(t, err, "read remove response")

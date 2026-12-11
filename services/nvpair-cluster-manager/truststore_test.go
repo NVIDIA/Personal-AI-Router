@@ -92,7 +92,7 @@ func TestTrustStore_RejectsUnsafeRemoveIdentifiers(t *testing.T) {
 	test := func(name, uuid string) {
 		t.Run(name, func(t *testing.T) {
 			ts, count := newAnnouncingStore(t)
-			pin := testPin(t, "safe-peer")
+			pin := testPin(t, "22222222-2222-4222-8222-222222222222")
 			require.NoError(t, ts.Pin(pin), "pin safe peer")
 			victim := filepath.Join(filepath.Dir(ts.dir), "victim.json")
 			require.NoError(t, os.WriteFile(victim, []byte("preserve me"), 0o600), "write victim")
@@ -143,18 +143,24 @@ func TestTrustStoreLoad_SkipsUnsafePinIdentifiers(t *testing.T) {
 	test("parent directory principal", "..")
 }
 
-func TestTrustStore_PreservesSafeOpaqueIdentifierAcrossReload(t *testing.T) {
+func TestTrustStore_PreservesCanonicalIdentifierAcrossReload(t *testing.T) {
 	ts, err := newTrustStore(t.TempDir())
 	require.NoError(t, err, "open store")
-	pin := testPin(t, "peer.name-1")
-	require.NoError(t, ts.Pin(pin), "pin safe opaque identifier")
+	pin := testPin(t, "44444444-4444-4444-8444-444444444444")
+	require.NoError(t, ts.Pin(pin), "pin canonical identifier")
 	reloaded, err := newTrustStore(filepath.Dir(ts.dir))
 	require.NoError(t, err, "reload store")
 	got, ok := reloaded.Get(pin.NodeUUID)
-	require.True(t, ok, "safe opaque identifier did not survive reload")
-	require.Equal(t, pin.CertPem, got.CertPem, "safe opaque identifier's certificate changed")
-	require.NoError(t, reloaded.Remove(pin.NodeUUID), "remove safe pin")
-	require.NoError(t, reloaded.Remove(pin.NodeUUID), "repeat safe removal")
+	require.True(t, ok, "canonical identifier did not survive reload")
+	require.Equal(t, pin.CertPem, got.CertPem, "canonical identifier's certificate changed")
+	require.NoError(t, reloaded.Remove(pin.NodeUUID), "remove pin")
+	require.NoError(t, reloaded.Remove(pin.NodeUUID), "repeat removal")
+}
+
+func TestTrustStore_RejectsSafeButNonCanonicalPrincipal(t *testing.T) {
+	ts, _ := newAnnouncingStore(t)
+	require.Error(t, ts.Pin(pinWithCommonName(t, "peer.name-1")), "non-canonical principal was pinned")
+	assert.Empty(t, ts.List())
 }
 
 func TestMergeRoster_RejectsTraversalPrincipal(t *testing.T) {
@@ -220,7 +226,7 @@ func testPin(t *testing.T, uuid string) *TrustedPin {
 // intentionally changes only live authorization. Each must announce once.
 func TestTrustStore_AnnouncesEveryMutation(t *testing.T) {
 	ts, count := newAnnouncingStore(t)
-	const uuid = "principal-peer"
+	const uuid = "33333333-3333-4333-8333-333333333333"
 
 	require.NoError(t, ts.Pin(testPin(t, uuid)), "pin")
 	require.Equal(t, 1, count(), "announcements after pin")
@@ -282,7 +288,7 @@ func TestTrustStore_AnnouncesNewEndorsementsAfterPersistence(t *testing.T) {
 	test := func(name string, merge endorsementMerge) {
 		t.Run(name, func(t *testing.T) {
 			ts, _ := newAnnouncingStore(t)
-			pin := testPin(t, "principal-peer")
+			pin := testPin(t, "33333333-3333-4333-8333-333333333333")
 			first := Endorsement{By: "trusted-peer", Sig: "signature-1"}
 			second := Endorsement{By: "trusted-peer", SigV2: "signature-2"}
 			pin.Endorsements = []Endorsement{first}
@@ -321,7 +327,7 @@ func TestTrustStore_StaysSilentWhenEndorsementWriteFails(t *testing.T) {
 	test := func(name string, merge endorsementMerge) {
 		t.Run(name, func(t *testing.T) {
 			ts, count := newAnnouncingStore(t)
-			pin := testPin(t, "principal-peer")
+			pin := testPin(t, "33333333-3333-4333-8333-333333333333")
 			first := Endorsement{By: "trusted-peer", Sig: "signature-1"}
 			second := Endorsement{By: "trusted-peer", SigV2: "signature-2"}
 			pin.Endorsements = []Endorsement{first}
@@ -358,7 +364,7 @@ func TestTrustStore_StaysSilentWhenEndorsementWriteFails(t *testing.T) {
 func TestTrustStore_AnnouncesConcurrentDuplicateEndorsementsOnce(t *testing.T) {
 	ts, err := newTrustStore(t.TempDir())
 	require.NoError(t, err)
-	pin := testPin(t, "principal-peer")
+	pin := testPin(t, "33333333-3333-4333-8333-333333333333")
 	require.NoError(t, ts.Pin(pin))
 	endorsement := Endorsement{By: "trusted-peer", SigV2: "signature-1"}
 	want := []Endorsement{endorsement}
@@ -418,7 +424,7 @@ func TestTrustStore_EmitsNothingWhenEndorsementTargetIsMissing(t *testing.T) {
 // reconciliation into a broadcast loop.
 func TestTrustStore_StaysSilentWhenNothingChanged(t *testing.T) {
 	ts, count := newAnnouncingStore(t)
-	const uuid = "principal-peer"
+	const uuid = "33333333-3333-4333-8333-333333333333"
 	pin := testPin(t, uuid)
 
 	require.NoError(t, ts.Pin(pin), "pin")
