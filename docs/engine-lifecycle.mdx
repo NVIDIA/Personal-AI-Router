@@ -207,6 +207,11 @@ available versions.
   user-installed copy or an installation whose ownership PAIR cannot confirm.
   Follow those instructions on the machine where the engine is installed.
 
+For LM Studio, PAIR refreshes the update button when it detects a different
+host or CLI path. If PAIR temporarily cannot read the host status, the last
+confirmed offer stays visible while PAIR schedules another check. Switching
+between the desktop app and the headless daemon requires a fresh release check.
+
 When PAIR replaces a managed engine from an archive, it keeps the previous
 installation until the replacement passes its readiness check. If the engine
 was stopped, installing the verified files completes the update. If PAIR

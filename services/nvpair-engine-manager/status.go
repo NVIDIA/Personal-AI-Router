@@ -350,8 +350,8 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 		st.revision++
 	}
 	st.mu.Unlock()
-	if hostChanged {
-		e.refreshLMStudioOffer(ctx, st)
+	if hostChanged && e.refreshLMStudioOffer(ctx, st) {
+		emit = true
 	}
 	if emit {
 		e.emitState(engine)

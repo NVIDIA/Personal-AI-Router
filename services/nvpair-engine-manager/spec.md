@@ -271,6 +271,8 @@ implementation is used.
 
 `update` is the newer release the engine manager's own update watcher last found for an installed engine, and is absent when none is known. The watcher checks the vendor shortly after startup and then about every six hours, with jitter, and publishes any change through `engine:state-changed`. Clients render `update` and do not schedule checks. Setting `NVPAIR_NO_UPDATE_CHECK` to a non-empty value turns the watcher off.
 
+When the LM Studio host or detected CLI path changes, the manager refreshes the update action for the same product and installed version. It publishes a changed offer even if the engine is still running at the same port. If it cannot read the host, it keeps the last confirmed offer and schedules a fresh check for the next watcher sweep. A confirmed change of product or version clears the previous offer.
+
 `LogLine` object (entry in `engine:logs`):
 ```json
 { time: string, stream: "stdout" | "stderr", text: string }

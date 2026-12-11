@@ -250,9 +250,10 @@ func lmStudioOffer(st *engineState, snap engineUpdateSnapshot, target lmStudioTa
 
 // The CLI can switch between the desktop app and llmster as hosts start or
 // stop. Reuse the advertised release only for the same product and version.
-func (e *Executor) refreshLMStudioOffer(ctx context.Context, st *engineState) {
+// Report whether the offer changed so the caller can publish it with the host state.
+func (e *Executor) refreshLMStudioOffer(ctx context.Context, st *engineState) bool {
 	if st.manifest.Engine != "lmstudio" || e.shuttingDown.Load() {
-		return
+		return false
 	}
 	st.mu.Lock()
 	st.installGen++
@@ -262,7 +263,7 @@ func (e *Executor) refreshLMStudioOffer(ctx context.Context, st *engineState) {
 			st.updateDue = time.Now()
 		}
 		st.mu.Unlock()
-		return
+		return false
 	}
 	gen := st.installGen
 	snap := engineUpdateSnapshot{binPath: st.binPath, running: st.running, adopted: st.adopted}
@@ -275,12 +276,18 @@ func (e *Executor) refreshLMStudioOffer(ctx context.Context, st *engineState) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.installGen == gen && st.update == offer {
-		st.update = refreshed
-		if refreshed == nil {
-			st.updateDue = time.Now()
-		}
+	if st.installGen != gen || st.update != offer {
+		return false
 	}
+	if refreshed == nil {
+		st.updateDue = time.Now()
+	}
+	// A failed host read leaves the last confirmed offer available until the next check.
+	if err != nil || reflect.DeepEqual(offer, refreshed) {
+		return false
+	}
+	st.update = refreshed
+	return true
 }
 
 func (e *Executor) UpdateLMStudio(ctx context.Context) error {
