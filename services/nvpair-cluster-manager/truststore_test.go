@@ -157,29 +157,6 @@ func TestTrustStore_PreservesCanonicalIdentifierAcrossReload(t *testing.T) {
 	require.NoError(t, reloaded.Remove(pin.NodeUUID), "repeat removal")
 }
 
-func TestIsCanonicalUUID_RejectsNonCanonicalForms(t *testing.T) {
-	cases := []struct {
-		name string
-		id   string
-		want bool
-	}{
-		{"lowercase v4", "11111111-1111-4111-8111-111111111111", true},
-		{"uppercase hex", "AAAAAAAA-1111-4111-8111-111111111111", false},
-		{"safe opaque name", "peer.name-1", false},
-		{"empty", "", false},
-		{"missing hyphens", "11111111111141118111111111111111", false},
-		{"braced", "{11111111-1111-4111-8111-111111111111}", false},
-		{"trailing newline", "11111111-1111-4111-8111-111111111111\n", false},
-		{"traversal", "../11111111-1111-4111-8111-1111111111", false},
-		{"non-hex digit", "g1111111-1111-4111-8111-111111111111", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isCanonicalUUID(tc.id))
-		})
-	}
-}
-
 func TestTrustStore_RejectsSafeButNonCanonicalPrincipal(t *testing.T) {
 	ts, _ := newAnnouncingStore(t)
 	require.Error(t, ts.Pin(pinWithCommonName(t, "peer.name-1")), "non-canonical principal was pinned")

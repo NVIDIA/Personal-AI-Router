@@ -23,24 +23,24 @@ import (
 // the paired peer's hardware and scheduling eligibility remain unchanged.
 func TestDiscoveryStore_KeepsPublicPreviewSeparateFromVerifiedHardware(t *testing.T) {
 	store := newDiscoveryStore()
-	principal := "peer"
+	principal := "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	store.Upsert(EnrichedNode{
-		HostUUID: "peer", ID: "paired", DiscoveryRecordID: "pin:peer",
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ID: "paired", DiscoveryRecordID: "pin:peer",
 		IdentityVerification: noderec.IdentityPinned, Trusted: true,
 	}, sourceScanner)
 	store.Upsert(EnrichedNode{
-		HostUUID: "peer", ID: "unpaired", DiscoveryRecordID: "observation:other",
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ID: "unpaired", DiscoveryRecordID: "observation:other",
 		IdentityVerification: noderec.IdentityUnverified,
 	}, sourceScanner)
 	_, ok := store.AcceptInfo(noderec.NodeInfoEvent{
-		HostUUID: "peer", ClusterUUID: principal, DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned,
-		Info: noderec.NodeInfo{HostUUID: "peer", ClusterUUID: &principal, GPUs: []GPUInfo{{Name: "paired GPU"}}},
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: principal, DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned,
+		Info: noderec.NodeInfo{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: &principal, GPUs: []GPUInfo{{Name: "paired GPU"}}},
 	}, time.Now())
 	require.True(t, ok)
 	accepted, ok := store.AcceptInfo(noderec.NodeInfoEvent{
-		HostUUID: "peer", DiscoveryRecordID: "observation:other", IdentityVerification: noderec.IdentityUnverified,
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "observation:other", IdentityVerification: noderec.IdentityUnverified,
 		Info: noderec.NodeInfo{
-			HostUUID: "peer", ClusterUUID: &principal, Peer: &noderec.PeerMetadata{Name: "forged"},
+			HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: &principal, Peer: &noderec.PeerMetadata{Name: "forged"},
 			GPUs: []GPUInfo{{Name: "preview GPU"}},
 		},
 	}, time.Now())
@@ -77,16 +77,16 @@ func TestDiscoveryStore_KeepsPublicPreviewSeparateFromVerifiedHardware(t *testin
 // must not also change the observation retained for later discovery queries.
 func TestDiscoveryStore_ForwardedHardwareKeepsIndependentSampleAge(t *testing.T) {
 	store := newDiscoveryStore()
-	principal := "peer"
+	principal := "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	store.Upsert(EnrichedNode{
-		HostUUID: "peer", DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned, Trusted: true,
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned, Trusted: true,
 	}, sourceScanner)
 	receivedAt := time.Now()
 	// A source-supplied ObservedAt deliberately uses another clock. The broker
 	// must replace it, then preserve its own timestamp while delivery age grows.
 	accepted, ok := store.AcceptInfo(noderec.NodeInfoEvent{
-		HostUUID: "peer", ClusterUUID: principal, DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned,
-		Info: noderec.NodeInfo{HostUUID: "peer", ClusterUUID: &principal, TelemetryValid: true, MSSince: 137, ObservedAt: 1},
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: principal, DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned,
+		Info: noderec.NodeInfo{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: &principal, TelemetryValid: true, MSSince: 137, ObservedAt: 1},
 	}, receivedAt)
 	require.True(t, ok)
 
@@ -110,13 +110,13 @@ func TestDiscoveryStore_ForwardedHardwareKeepsIndependentSampleAge(t *testing.T)
 func TestDiscoveryStore_PreservesHardwareAgeAcrossModelUpdates(t *testing.T) {
 	store := newDiscoveryStore()
 	observedAt := time.Now().Add(-3 * time.Second)
-	info := noderec.NodeInfo{HostUUID: "self", GPUs: []GPUInfo{{Name: "GPU"}}, TelemetryValid: true, MSSince: 137}
+	info := noderec.NodeInfo{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", GPUs: []GPUInfo{{Name: "GPU"}}, TelemetryValid: true, MSSince: 137}
 	node := EnrichedNode{
-		HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+		HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 	}
 	store.Upsert(node, sourceScanner)
 	_, ok := store.AcceptInfo(noderec.NodeInfoEvent{
-		HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+		HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 		Info: info,
 	}, observedAt)
 	require.True(t, ok)
@@ -149,12 +149,12 @@ func TestDiscoveryStore_DisplayTimeIsIndependentOfGPUAge(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := newDiscoveryStore()
 			store.Upsert(EnrichedNode{
-				HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+				HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 			}, sourceScanner)
 			event := noderec.NodeInfoEvent{
-				HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+				HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 				Info: noderec.NodeInfo{
-					HostUUID: "self", TelemetryValid: gpuValid, MSSince: firstAge,
+					HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", TelemetryValid: gpuValid, MSSince: firstAge,
 					CPU:    &CPUInfo{Name: "CPU", UtilizationPercent: 7},
 					Memory: &MemoryInfo{TotalBytes: 1024, UsedBytes: 256},
 				},
@@ -188,9 +188,9 @@ func TestDiscoveryStore_ClearsCachedHardwareWhenRecordChanges(t *testing.T) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			store := newDiscoveryStore()
-			info := noderec.NodeInfo{HostUUID: "peer"}
+			info := noderec.NodeInfo{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"}
 			node := EnrichedNode{
-				HostUUID: "peer", DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned,
+				HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "pin:peer", IdentityVerification: noderec.IdentityPinned,
 				Trusted: true, Port: 14318, Addresses: []string{"192.0.2.20"},
 				Info: &info, infoReceivedAt: time.Now(),
 			}
@@ -220,13 +220,13 @@ func TestDiscoveryStore_ClearsCachedHardwareWhenRecordChanges(t *testing.T) {
 func TestDiscoveryStore_FillsMissingScannerHardwareFromMatchingManualRecord(t *testing.T) {
 	store := newDiscoveryStore()
 	store.Upsert(EnrichedNode{
-		ID: "scanner", HostUUID: "peer", DiscoveryRecordID: "pin:peer",
+		ID: "scanner", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "pin:peer",
 		IdentityVerification: noderec.IdentityPinned, Trusted: true,
 		Addresses: []string{"192.0.2.20"}, Port: 14318, Models: []string{"scanner model"},
 	}, sourceScanner)
 	observedAt := time.Now().Add(-3 * time.Second)
 	store.Upsert(manualToEnriched(manualNodeStatus{
-		ID: "configured", HostUUID: "peer", DiscoveryRecordID: "pin:peer",
+		ID: "configured", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "pin:peer",
 		IdentityVerification: noderec.IdentityPinned, Address: "192.0.2.30", NodeInfoPort: 14418,
 		OllamaModels: []string{"manual model"},
 		GPUs:         []GPUInfo{{Name: "manual GPU"}}, TelemetryValid: true, MSSince: 137,
@@ -239,7 +239,7 @@ func TestDiscoveryStore_FillsMissingScannerHardwareFromMatchingManualRecord(t *t
 
 	require.Len(t, nodes, 1)
 	assert.Equal(t, "scanner", nodes[0].ID)
-	assert.Equal(t, "peer", nodes[0].HostUUID)
+	assert.Equal(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", nodes[0].HostUUID)
 	assert.Equal(t, "192.0.2.20", nodes[0].IPAddress)
 	assert.Equal(t, 14318, nodes[0].Port)
 	assert.Equal(t, []string{"scanner model"}, nodes[0].Models)
@@ -264,11 +264,11 @@ func TestDiscoveryStore_RejectsManualHardwareWithoutMatchingVerification(t *test
 		t.Run(name, func(t *testing.T) {
 			store := newDiscoveryStore()
 			scanner := EnrichedNode{
-				ID: "scanner", HostUUID: "peer", DiscoveryRecordID: "pin:peer",
+				ID: "scanner", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "pin:peer",
 				IdentityVerification: noderec.IdentityPinned, Trusted: true,
 			}
 			manual := manualToEnriched(manualNodeStatus{
-				ID: "configured", HostUUID: "peer", DiscoveryRecordID: "pin:peer",
+				ID: "configured", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "pin:peer",
 				IdentityVerification: noderec.IdentityPinned, GPUs: []GPUInfo{{Name: "manual GPU"}},
 			}, time.Now())
 			change(&scanner, &manual)
@@ -306,14 +306,14 @@ func TestDiscoveryStore_RejectsManualHardwareWithoutMatchingVerification(t *test
 // its age or making that older observation appear newly collected.
 func TestDiscoveryStore_PreservesManualHardwareAgeAfterScannerRemoval(t *testing.T) {
 	store := newDiscoveryStore()
-	scannerInfo := noderec.NodeInfo{HostUUID: "peer", GPUs: []GPUInfo{{Name: "scanner GPU"}}}
+	scannerInfo := noderec.NodeInfo{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", GPUs: []GPUInfo{{Name: "scanner GPU"}}}
 	store.Upsert(EnrichedNode{
-		HostUUID: "peer", DiscoveryRecordID: "scanner-proof", IdentityVerification: noderec.IdentityPinned, Trusted: true,
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "scanner-proof", IdentityVerification: noderec.IdentityPinned, Trusted: true,
 		Info: &scannerInfo, infoReceivedAt: time.Now(),
 	}, sourceScanner)
 	observedAt := time.Now().Add(-3 * time.Second)
 	store.Upsert(manualToEnriched(manualNodeStatus{
-		ID: "configured", HostUUID: "peer", DiscoveryRecordID: "manual-proof", IdentityVerification: noderec.IdentityPinned,
+		ID: "configured", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "manual-proof", IdentityVerification: noderec.IdentityPinned,
 		GPUs: []GPUInfo{{Name: "manual GPU"}}, TelemetryValid: true, MSSince: 137,
 		ObservedAt: observedAt.UnixMilli(),
 	}, observedAt), sourceManual)
@@ -322,7 +322,7 @@ func TestDiscoveryStore_PreservesManualHardwareAgeAfterScannerRemoval(t *testing
 	require.NotNil(t, beforeRemoval[0].Info)
 	assert.Equal(t, []GPUInfo{{Name: "scanner GPU"}}, beforeRemoval[0].Info.GPUs)
 
-	store.Remove("peer", sourceScanner)
+	store.Remove("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner)
 
 	beforeRead := time.Now()
 	snapshot := store.Snapshot()
@@ -357,7 +357,7 @@ func TestDiscoveryStore_KeepsManualRouteWithoutPreviewHardwareInScheduling(t *te
 
 func TestScannerTelemetry_IncludesDiscoveryLockWaitInSampleAge(t *testing.T) {
 	store := newDiscoveryStore()
-	store.Upsert(EnrichedNode{HostUUID: "self", IdentityVerification: noderec.IdentityLocal}, sourceScanner)
+	store.Upsert(EnrichedNode{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", IdentityVerification: noderec.IdentityLocal}, sourceScanner)
 	var stateMu sync.Mutex
 	var received noderec.NodeTelemetry
 	scanner := &scannerProcess{
@@ -365,7 +365,7 @@ func TestScannerTelemetry_IncludesDiscoveryLockWaitInSampleAge(t *testing.T) {
 		onTelemetry: func(sample noderec.NodeTelemetry) { received = sample },
 	}
 	wait := holdDiscoveryNotification(t, &stateMu, func() {
-		scanner.handleNotify(noderec.NotifyNodeTelemetry, json.RawMessage(`{"hostUuid":"self","telemetryValid":true,"msSince":137}`))
+		scanner.handleNotify(noderec.NotifyNodeTelemetry, json.RawMessage(`{"hostUuid":"590f53e8-6998-47c6-8a49-8cc11a4cbe63","telemetryValid":true,"msSince":137}`))
 	})
 
 	assert.True(t, received.TelemetryValid)
@@ -376,14 +376,14 @@ func TestScannerTelemetry_IncludesDiscoveryLockWaitInSampleAge(t *testing.T) {
 // snapshots. Acceptance cannot restart the age clock after that wait.
 func TestScannerNodeInfo_IncludesCacheLockWaitInSampleAge(t *testing.T) {
 	store := newDiscoveryStore()
-	store.Upsert(EnrichedNode{HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal}, sourceScanner)
+	store.Upsert(EnrichedNode{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal}, sourceScanner)
 	var received []noderec.NodeInfoEvent
 	scanner := &scannerProcess{
 		store:      store,
 		onNodeInfo: func(value noderec.NodeInfoEvent) { received = append(received, value) },
 	}
 	wait := holdDiscoveryNotification(t, &store.mu, func() {
-		scanner.handleNotify(noderec.NotifyNodeInfo, json.RawMessage(`{"hostUuid":"self","discoveryRecordId":"local:self","identityVerification":"local","info":{"hostUuid":"self","telemetryValid":true,"msSince":137}}`))
+		scanner.handleNotify(noderec.NotifyNodeInfo, json.RawMessage(`{"hostUuid":"590f53e8-6998-47c6-8a49-8cc11a4cbe63","discoveryRecordId":"local:self","identityVerification":"local","info":{"hostUuid":"590f53e8-6998-47c6-8a49-8cc11a4cbe63","telemetryValid":true,"msSince":137}}`))
 	})
 
 	require.Len(t, received, 1)
@@ -397,13 +397,13 @@ func TestScannerNodeInfo_IncludesCacheLockWaitInSampleAge(t *testing.T) {
 
 func TestScannerNodeInfo_RejectsSnapshotsForReplacedRecord(t *testing.T) {
 	store := newDiscoveryStore()
-	node := EnrichedNode{HostUUID: "peer", DiscoveryRecordID: "old-proof", IdentityVerification: noderec.IdentityPinned, Trusted: true}
+	node := EnrichedNode{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "old-proof", IdentityVerification: noderec.IdentityPinned, Trusted: true}
 	store.Upsert(node, sourceScanner)
-	principal := "peer"
+	principal := "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	value := noderec.NodeInfoEvent{
-		HostUUID: "peer", ClusterUUID: principal, DiscoveryRecordID: "old-proof",
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: principal, DiscoveryRecordID: "old-proof",
 		IdentityVerification: noderec.IdentityPinned,
-		Info:                 noderec.NodeInfo{HostUUID: "peer", ClusterUUID: &principal},
+		Info:                 noderec.NodeInfo{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: &principal},
 	}
 	var received []noderec.NodeInfoEvent
 	scanner := &scannerProcess{store: store, onNodeInfo: func(value noderec.NodeInfoEvent) {
@@ -437,7 +437,7 @@ func TestScannerProcess_PinReplacementRetiresSupersededRecords(t *testing.T) {
 	test := func(name string, clearStoreFirst bool) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			clustertrusttest.Join(t, dir, "cluster", "self", "peer")
+			clustertrusttest.Join(t, dir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 			mesh := clustertrust.Open(dir)
 			store := newDiscoveryStore()
 			relayDir := relay.NewDirectory()
@@ -446,7 +446,7 @@ func TestScannerProcess_PinReplacementRetiresSupersededRecords(t *testing.T) {
 				store: store, mesh: mesh, relayDir: relayDir,
 				onTelemetryRemoved: func(string) { telemetryRemoved++ },
 			}
-			node := noderec.DirectoryNode{HostUUID: "peer", DiscoveryRecordID: mesh.PeerRecordID("peer"), IdentityVerification: noderec.IdentityPinned, Trusted: true}
+			node := noderec.DirectoryNode{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"), IdentityVerification: noderec.IdentityPinned, Trusted: true}
 			send := func(method string, node noderec.DirectoryNode) {
 				t.Helper()
 				params, err := json.Marshal(noderec.NodeEvent{Node: node})
@@ -454,19 +454,19 @@ func TestScannerProcess_PinReplacementRetiresSupersededRecords(t *testing.T) {
 				scanner.handleNotify(method, params)
 			}
 			send(noderec.NotifyNodeDiscovered, node)
-			require.True(t, store.verifiedSource("peer", sourceScanner))
+			require.True(t, store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner))
 			if clearStoreFirst {
 				// Leave the relay entry behind to verify cleanup when the client
 				// store can no longer identify the superseded record.
-				store.Remove("peer", sourceScanner)
+				store.Remove("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner)
 			}
-			clustertrusttest.WritePeerPin(t, dir, "peer")
+			clustertrusttest.WritePeerPin(t, dir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 
 			send(noderec.NotifyNodeUpdated, node)
-			assert.Equal(t, !clearStoreFirst, store.verifiedSource("peer", sourceScanner), "a queued old update must leave source ownership unchanged")
+			assert.Equal(t, !clearStoreFirst, store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner), "a queued old update must leave source ownership unchanged")
 			mesh.Refresh()
 			replacement := node
-			replacement.DiscoveryRecordID = mesh.PeerRecordID("peer")
+			replacement.DiscoveryRecordID = mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 			send(noderec.NotifyNodeDiscovered, replacement)
 			if !clearStoreFirst {
 				// Replacement must retire the old relay entry without waiting for
@@ -496,7 +496,7 @@ func TestDiscoveryStore_IsolatesUnverifiedClaimsFromVerifiedPeers(t *testing.T) 
 	store := newDiscoveryStore()
 	const knownUUID = "host-a"
 	const peerRecordID = "peer:host-a"
-	const peerName = "peer"
+	const peerName = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const peerAddress = "192.0.2.20"
 	peer := noderec.DirectoryNode{
 		DiscoveryRecordID:    peerRecordID,
@@ -674,7 +674,7 @@ func TestManualToEnriched_UnverifiedHostClaimsKeepTheirConfigurationKey(t *testi
 	const storeKey = "manual:manual:10.0.0.9"
 	withUUID := manualToEnriched(manualNodeStatus{
 		ID:       manualID,
-		HostUUID: "real-uuid",
+		HostUUID: "7a0ff5a0-1984-4256-89b7-104db99480ad",
 	}, time.Now())
 	require.Equal(t, storeKey, withUUID.storeKey(), "store key")
 	noUUID := manualToEnriched(manualNodeStatus{ID: manualID}, time.Now())
@@ -699,7 +699,7 @@ func TestDiscoveryStore_RejectsEmptyKey(t *testing.T) {
 // claims it is it forgotten. This is what stops a manual remove (or a
 // manual-nodes crash) from evicting a still-live scanner node.
 func TestDiscoveryStore_PreservesClaimsFromOtherSources(t *testing.T) {
-	const uuid = "shared-uuid"
+	const uuid = "bf2c617b-b4b9-4164-84c9-f4d9a2fc8643"
 	const name = "host"
 	const nodeInfoPort = 14318
 
@@ -748,7 +748,7 @@ func TestDiscoveryStore_PreservesClaimsFromOtherSources(t *testing.T) {
 // scanner (mDNS) view is projected — it carries trusted/clusterUuid and
 // per-engine models the manual probe lacks.
 func TestDiscoveryStoreScannerProjection_Wins(t *testing.T) {
-	const uuid = "shared-uuid"
+	const uuid = "bf2c617b-b4b9-4164-84c9-f4d9a2fc8643"
 	const manualName = "manual-host"
 	const scannerName = "mdns-host"
 	s := newDiscoveryStore()
@@ -781,11 +781,11 @@ func TestDiscoveryStoreScannerProjection_Wins(t *testing.T) {
 func TestDiscoveryStore_CarriesEveryModelListFromTheScanner(t *testing.T) {
 	s := newDiscoveryStore()
 	s.Upsert(directoryToEnriched(noderec.DirectoryNode{
-		DiscoveryRecordID:    "pin:peer-uuid",
+		DiscoveryRecordID:    "pin:2abc3d03-84cc-4e2f-85ca-c2eae6594e7d",
 		IdentityVerification: noderec.IdentityPinned,
 		Trusted:              true,
-		HostUUID:             "peer-uuid",
-		Name:                 "peer",
+		HostUUID:             "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d",
+		Name:                 "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e",
 		Models:               []string{"qwen-api"},
 		ModelsByEngine:       map[string][]string{"vllm": {"qwen-api"}},
 		LoadedByEngine:       map[string][]string{"vllm": {"Qwen/Qwen3.5-4B"}},
@@ -824,7 +824,7 @@ func manualStatus(id, addr, uuid string) manualNodeStatus {
 // keep the node — reprojected from the surviving alias's payload so the removed
 // alias's address doesn't linger — and only the last removal releases the key.
 func TestManualAliases_KeepSharedKeyUntilLastAliasIsRemoved(t *testing.T) {
-	const uuid = "shared-uuid"
+	const uuid = "bf2c617b-b4b9-4164-84c9-f4d9a2fc8643"
 	test := func(name, removeFirst, survivorID, survivorAddr string) {
 		t.Run(name, func(t *testing.T) {
 			b := newManualTestBroker()
@@ -854,13 +854,13 @@ func TestManualAliases_KeepSharedKeyUntilLastAliasIsRemoved(t *testing.T) {
 // alias's new record.
 func TestManualRekey_ReprojectsSharedOldKey(t *testing.T) {
 	b := newManualTestBroker()
-	const shared = "shared-uuid"
+	const shared = "bf2c617b-b4b9-4164-84c9-f4d9a2fc8643"
 
 	b.upsertManualNode(manualStatus("alias-a", "10.0.0.1", shared))
 	b.upsertManualNode(manualStatus("alias-b", "10.0.0.2", shared))
 
 	// alias-a rekeys onto its own UUID; alias-b still owns the shared key.
-	b.upsertManualNode(manualStatus("alias-a", "10.0.0.1", "alias-a-uuid"))
+	b.upsertManualNode(manualStatus("alias-a", "10.0.0.1", "a9fa101b-5b48-47e4-8af0-4878ba9863bd"))
 
 	snap := b.store.Snapshot()
 	require.Len(t, snap, 2, "want two records (shared survivor + rekeyed alias)")
@@ -895,7 +895,7 @@ func TestDiscoveryStore_IgnoresRemovalFromUnrelatedSource(t *testing.T) {
 // TestDiscoveryStoreRemoveReportsFinalClaim: Remove reports whether it dropped
 // the FINAL claim, so the node-loss sweep only fires when a node is truly gone.
 func TestDiscoveryStoreRemove_ReportsFinalClaim(t *testing.T) {
-	const uuid = "shared-uuid"
+	const uuid = "bf2c617b-b4b9-4164-84c9-f4d9a2fc8643"
 	const name = "host"
 	s := newDiscoveryStore()
 	s.Upsert(EnrichedNode{
@@ -936,7 +936,7 @@ func nodeRemovedFrame(t *testing.T, name, uuid string) json.RawMessage {
 // node-loss sweep must NOT fire — otherwise a still-reachable node's jobs get
 // wrongly failed.
 func TestHandleNotify_ReportsNodeLostOnlyAfterFinalClaimIsRemoved(t *testing.T) {
-	const uuid = "peer-uuid"
+	const uuid = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	const name = "peer-friendly-name"
 	store := newDiscoveryStore()
 	store.Upsert(EnrichedNode{
@@ -968,7 +968,7 @@ func TestHandleNotify_ReportsNodeLostOnlyAfterFinalClaimIsRemoved(t *testing.T) 
 // sweep with the node's stable HostUUID (what workloads are keyed by), not its
 // display hostname — the name != uuid case is exactly the bug.
 func TestHandleNotifyNodeLost_UsesHostUUID(t *testing.T) {
-	const uuid = "peer-uuid"
+	const uuid = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	const name = "peer-friendly-name"
 	store := newDiscoveryStore()
 	store.Upsert(EnrichedNode{
@@ -997,7 +997,7 @@ func TestHandleNotifyNodeLost_UsesHostUUID(t *testing.T) {
 }
 
 func TestScannerProcess_RoutesAndRemovesTelemetry(t *testing.T) {
-	const hostUUID = "peer-uuid"
+	const hostUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	want := noderec.NodeTelemetry{
 		HostUUID:          hostUUID,
 		GPUUtilizationPct: 84,
@@ -1026,7 +1026,7 @@ func TestScannerProcess_RoutesAndRemovesTelemetry(t *testing.T) {
 	require.GreaterOrEqual(t, got.MSSince, want.MSSince, "routed telemetry age includes broker processing")
 	require.Equal(t, uint32(84), got.GPUUtilizationPct, "routed utilization")
 
-	sp.handleNotify(noderec.NotifyNodeRemoved, nodeRemovedFrame(t, "peer", hostUUID))
+	sp.handleNotify(noderec.NotifyNodeRemoved, nodeRemovedFrame(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", hostUUID))
 	require.Equal(t, hostUUID, removed, "removed telemetry host")
 }
 

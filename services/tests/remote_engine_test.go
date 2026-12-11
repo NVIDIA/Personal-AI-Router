@@ -109,7 +109,7 @@ func writeActiveAdmission(t *testing.T, dir string) {
 // back.
 func TestRemoteEngine_ReturnsInstalledEnginesForPeer(t *testing.T) {
 	dirA, dirB := t.TempDir(), t.TempDir()
-	const uuidA, uuidB = "test-node-a", "test-node-b"
+	const uuidA, uuidB = "bbbbbbbb-0000-4000-8000-00000000000a", "bbbbbbbb-0000-4000-8000-00000000000b"
 	certA := mintClusterIdentity(t, dirA, uuidA)
 	certB := mintClusterIdentity(t, dirB, uuidB)
 	writePin(t, dirA, uuidB, certB) // A trusts B
@@ -152,7 +152,7 @@ func TestRemoteEngine_ReturnsInstalledEnginesForPeer(t *testing.T) {
 // a 403 that surfaces as a JSON-RPC error rather than an engine list.
 func TestRemoteEngine_RejectsUntrusted(t *testing.T) {
 	dirA, dirB := t.TempDir(), t.TempDir()
-	const uuidA, uuidB = "untrusted-a", "server-b"
+	const uuidA, uuidB = "dddddddd-0000-4000-8000-00000000000a", "dddddddd-0000-4000-8000-00000000000b"
 	_ = mintClusterIdentity(t, dirA, uuidA)
 	certB := mintClusterIdentity(t, dirB, uuidB)
 	writePin(t, dirA, uuidB, certB) // A trusts B (so A can complete the handshake)
@@ -180,7 +180,7 @@ func TestRemoteEngine_RejectsUntrusted(t *testing.T) {
 
 func TestRemoteEngineUpdate_UsesTheSelectedPeersInstallation(t *testing.T) {
 	controllerDir, targetDir := t.TempDir(), t.TempDir()
-	const controller, target = "update-controller", "update-target"
+	const controller, target = "ffffffff-0000-4000-8000-00000000000a", "ffffffff-0000-4000-8000-00000000000b"
 	controllerCert := mintClusterIdentity(t, controllerDir, controller)
 	targetCert := mintClusterIdentity(t, targetDir, target)
 	writePin(t, targetDir, controller, controllerCert)
@@ -235,7 +235,7 @@ func TestRemoteEngineUpdate_UsesTheSelectedPeersInstallation(t *testing.T) {
 // nothing as a no-op rather than an error.
 func TestRemoteEngineCancelPull_AnswersAtOnceWithNothingToStop(t *testing.T) {
 	dirA, dirB := t.TempDir(), t.TempDir()
-	const uuidA, uuidB = "cancel-node-a", "cancel-node-b"
+	const uuidA, uuidB = "cccccccc-0000-4000-8000-00000000000a", "cccccccc-0000-4000-8000-00000000000b"
 	certA := mintClusterIdentity(t, dirA, uuidA)
 	certB := mintClusterIdentity(t, dirB, uuidB)
 	writePin(t, dirA, uuidB, certB) // A trusts B
@@ -287,7 +287,7 @@ func TestRemoteEngineCancelPull_AnswersAtOnceWithNothingToStop(t *testing.T) {
 // cancel is not acknowledged while the partial is still on disk.
 func TestRemoteEngineCancelPull_StopsTheDownloadAndRemovesItsPartial(t *testing.T) {
 	dirA, dirB := t.TempDir(), t.TempDir()
-	const uuidA, uuidB = "active-cancel-a", "active-cancel-b"
+	const uuidA, uuidB = "eeeeeeee-0000-4000-8000-00000000000a", "eeeeeeee-0000-4000-8000-00000000000b"
 	certA := mintClusterIdentity(t, dirA, uuidA)
 	certB := mintClusterIdentity(t, dirB, uuidB)
 	writePin(t, dirA, uuidB, certB) // A trusts B

@@ -355,13 +355,13 @@ func TestProxyDiscovery_CoalescesWhilePipeIsBlocked(t *testing.T) {
 	writing := make(chan struct{})
 	writer := &observedProxyWriter{Conn: brokerSide, onWrite: sync.OnceFunc(func() { close(writing) })}
 	b := newManualTestBroker()
-	b.nodeID, b.clusterDir = "self", t.TempDir()
-	clustertrusttest.Join(t, b.clusterDir, "cluster", "self", "peer")
+	b.nodeID, b.clusterDir = "590f53e8-6998-47c6-8a49-8cc11a4cbe63", t.TempDir()
+	clustertrusttest.Join(t, b.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(b.clusterDir)
 	b.relayDir = relay.NewDirectory()
 	scanner := &scannerProcess{store: b.store, relayDir: b.relayDir, stateMu: &b.discoveryMu, mesh: mesh}
 	node := noderec.DirectoryNode{
-		HostUUID: "peer", Name: "initial", DiscoveryRecordID: mesh.PeerRecordID("peer"),
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", Name: "initial", DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"),
 		IdentityVerification: noderec.IdentityPinned, Trusted: true,
 		Services: map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceOllama: {Port: 11434}},
 	}
@@ -402,10 +402,10 @@ func TestProxyDiscovery_CoalescesWhilePipeIsBlocked(t *testing.T) {
 	finished(scanned, "scanner update")
 	owned := make(chan struct{})
 	go func() {
-		b.nodeInfoNotificationHandler(0)(noderec.NotifyInfoUpdated, localInfoPayload(t, noderec.NodeInfo{HostUUID: "self"}, time.Now()))
+		b.nodeInfoNotificationHandler(0)(noderec.NotifyInfoUpdated, localInfoPayload(t, noderec.NodeInfo{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63"}, time.Now()))
 		close(owned)
 	}()
-	clustertrusttest.RemovePeerPin(t, b.clusterDir, "peer")
+	clustertrusttest.RemovePeerPin(t, b.clusterDir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	withdrawn := make(chan struct{})
 	go func() {
 		b.reconcileDiscoveryTrust()
@@ -460,7 +460,7 @@ func TestProxyDiscovery_KeepsEachEnginesLatestSubscriptionSnapshot(t *testing.T)
 	writer := &observedProxyWriter{Conn: brokerSide, onWrite: sync.OnceFunc(func() { close(writing) })}
 	directory := relay.NewDirectory()
 	node := noderec.DirectoryNode{
-		HostUUID: "peer", DiscoveryRecordID: "peer:peer", Name: "initial",
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "peer:peer", Name: "initial",
 		Services: map[noderec.ServiceKey]noderec.ServiceStatus{
 			noderec.ServiceOllama: {Port: 11434}, noderec.ServiceLMStudio: {Port: 1234},
 		},

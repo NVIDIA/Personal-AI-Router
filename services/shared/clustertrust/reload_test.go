@@ -27,12 +27,12 @@ func TestReload_KeepsPinsWhenDirUnreadable(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	clusterDir := t.TempDir()
-	certPEM, _, der := genLeaf(t, "uuid-peer")
-	writePin(t, clusterDir, "uuid-peer", string(certPEM))
+	certPEM, _, der := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, clusterDir, "11111111-1111-4111-8111-111111111111", string(certPEM))
 
 	trust := newTrust(clusterDir)
 	trust.Reload()
-	got, ok := trust.DER("uuid-peer")
+	got, ok := trust.DER("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "first load")
 	assert.Equal(t, string(der), string(got), "first load")
 
@@ -41,16 +41,16 @@ func TestReload_KeepsPinsWhenDirUnreadable(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, os.Chmod(trusted, 0o700), "restore trusted directory permissions") })
 
 	trust.Reload()
-	_, ok = trust.DER("uuid-peer")
+	_, ok = trust.DER("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "an unreadable trusted/ dir dropped a pin we already held")
 	assert.Equal(t, 1, trust.Count(), "pin count")
 
 	// Readable again with the pin genuinely gone: that IS a revocation and must
 	// take effect, which is what keeps a removal propagating.
 	require.NoError(t, os.Chmod(trusted, 0o700), "restore chmod")
-	require.NoError(t, os.Remove(filepath.Join(trusted, "uuid-peer.json")), "remove pin")
+	require.NoError(t, os.Remove(filepath.Join(trusted, "11111111-1111-4111-8111-111111111111.json")), "remove pin")
 	trust.Reload()
-	_, ok = trust.DER("uuid-peer")
+	_, ok = trust.DER("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "a removed pin survived a successful reload")
 }
 
@@ -60,8 +60,8 @@ func TestReload_KeepsPinsWhenDirUnreadable(t *testing.T) {
 // rather than preserving whatever it last held.
 func TestTrustReload_EmptiesPinsWhenDirectoryIsAbsent(t *testing.T) {
 	clusterDir := t.TempDir()
-	certPEM, _, _ := genLeaf(t, "uuid-peer")
-	writePin(t, clusterDir, "uuid-peer", string(certPEM))
+	certPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, clusterDir, "11111111-1111-4111-8111-111111111111", string(certPEM))
 
 	trust := newTrust(clusterDir)
 	trust.Reload()
@@ -78,16 +78,16 @@ func TestTrustReload_EmptiesPinsWhenDirectoryIsAbsent(t *testing.T) {
 // one failure this store exists to prevent.
 func TestReload_DropsUnparseablePin(t *testing.T) {
 	clusterDir := t.TempDir()
-	certPEM, _, _ := genLeaf(t, "uuid-peer")
-	writePin(t, clusterDir, "uuid-peer", string(certPEM))
+	certPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, clusterDir, "11111111-1111-4111-8111-111111111111", string(certPEM))
 
 	trust := newTrust(clusterDir)
 	trust.Reload()
 	assert.Equal(t, 1, trust.Count(), "first load count")
 
-	pin := filepath.Join(clusterDir, "trusted", "uuid-peer.json")
+	pin := filepath.Join(clusterDir, "trusted", "11111111-1111-4111-8111-111111111111.json")
 	require.NoError(t, os.WriteFile(pin, []byte("{not json"), 0o600), "corrupt pin")
 	trust.Reload()
-	_, ok := trust.DER("uuid-peer")
+	_, ok := trust.DER("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "a pin that no longer parses was carried forward")
 }

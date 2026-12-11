@@ -45,7 +45,7 @@ func (d *daemon) refreshTelemetryOnce(ctx context.Context) {
 }
 
 func TestDiscovery_CandidateAliasesYieldBusyOriginToVerifiedTelemetry(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	var requests atomic.Int32
 	f.respond = func(http.ResponseWriter, *http.Request) bool {
@@ -86,7 +86,7 @@ func TestDiscovery_CandidateAliasesYieldBusyOriginToVerifiedTelemetry(t *testing
 	var unverified int
 	for _, node := range nodes {
 		if node.IdentityVerification == noderec.IdentityUnverified {
-			assert.Equal(t, "peer-uuid", node.HostUUID)
+			assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", node.HostUUID)
 			assert.False(t, node.Trusted)
 			unverified++
 		}
@@ -103,7 +103,7 @@ func TestDiscovery_CandidateAliasesYieldBusyOriginToVerifiedTelemetry(t *testing
 	require.Equal(t, noderec.NotifyNodeTelemetry, message.Method)
 	var sample noderec.NodeTelemetry
 	require.NoError(t, json.Unmarshal(message.Params, &sample))
-	assert.Equal(t, "peer-uuid", sample.HostUUID)
+	assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", sample.HostUUID)
 	assert.Equal(t, uint32(fakePeerGPUUtilization), sample.GPUUtilizationPct)
 	assert.True(t, sample.TelemetryValid)
 	assert.Equal(t, int32(1), requests.Load())
@@ -282,21 +282,21 @@ func TestReloadIdentity_UsesClusterIdentityUUIDAndRemovesOldRecord(t *testing.T)
 // Windows may stop receiving its own multicast announcements and report the local
 // node as removed. Discovery events must preserve its local service registry record.
 func TestDiscovery_BrowseEventsKeepLocalNode(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.168.1.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.168.1.17")
 	d.reg.register(noderec.RegisterParams{Service: noderec.ServiceNodeInfo, Port: 14318})
 	d.publishSelf()
-	_, ok := d.dir.get("self-uuid")
+	_, ok := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, ok, "publishSelf should put the local node in the directory")
 
 	// Losing the local announcement must not remove the local directory record.
-	selfTXT := []string{"v=1", "uuid=self-uuid", "ip=192.168.1.17", "ni=14318"}
+	selfTXT := []string{"v=1", "uuid=bc3b42fd-0371-4038-89ff-34eff3ef7305", "ip=192.168.1.17", "ni=14318"}
 	d.onBrowse(DiscoveryEvent{Type: "removed", Node: RawNode{ID: "myhost", TXT: selfTXT}})
-	_, ok = d.dir.get("self-uuid")
+	_, ok = d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	assert.True(t, ok, "a removed event for our own UUID must preserve the local node")
 
 	// Receiving the announcement again must not replace the registry's local name.
 	d.onBrowse(DiscoveryEvent{Type: "discovered", Node: RawNode{ID: "myhost", TXT: selfTXT}})
-	n, ok := d.dir.get("self-uuid")
+	n, ok := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, ok)
 	assert.Equal(t, "myhost", n.Name)
 }
@@ -305,7 +305,7 @@ func TestLocalNodeInfo_UsesMeasurementsFromLocalWorker(t *testing.T) {
 	// Use measurements from the local worker before joining and after leaving a
 	// cluster. Registering another service must retain those hardware measurements.
 	want := NodeInfoResponse{
-		HostUUID:       "self-uuid",
+		HostUUID:       "bc3b42fd-0371-4038-89ff-34eff3ef7305",
 		GPUs:           []GPUInfo{{Name: "NVIDIA GeForce RTX 5090"}},
 		CPU:            &CPUInfo{Name: "AMD Ryzen 7 9800X3D", Cores: 8},
 		Memory:         &MemoryInfo{TotalBytes: 68719476736},
@@ -315,10 +315,10 @@ func TestLocalNodeInfo_UsesMeasurementsFromLocalWorker(t *testing.T) {
 	want.GPUs[0].UtilizationPercent = 61
 	test := func(name string, leftCluster bool) {
 		t.Run(name, func(t *testing.T) {
-			d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+			d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 			if leftCluster {
-				d.reg.setIdentity("self-uuid", "former-principal", selfAddrs("192.0.2.17"))
-				d.reg.setIdentity("self-uuid", "", selfAddrs("192.0.2.17"))
+				d.reg.setIdentity("bc3b42fd-0371-4038-89ff-34eff3ef7305", "former-principal", selfAddrs("192.0.2.17"))
+				d.reg.setIdentity("bc3b42fd-0371-4038-89ff-34eff3ef7305", "", selfAddrs("192.0.2.17"))
 			}
 			d.reg.register(noderec.RegisterParams{Service: noderec.ServiceNodeInfo, Port: 14318})
 			params, err := json.Marshal(noderec.LocalNodeInfoParams{Info: want, CapturedAt: time.Now().UnixMilli()})
@@ -326,7 +326,7 @@ func TestLocalNodeInfo_UsesMeasurementsFromLocalWorker(t *testing.T) {
 			var output bytes.Buffer
 			d.codec = NewCodec(&output)
 			require.True(t, d.handle(&Message{Method: "discovery:local-node-info", Params: params}))
-			node, ok := d.dir.get("self-uuid")
+			node, ok := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 			require.True(t, ok)
 			assert.Equal(t, noderec.IdentityLocal, node.IdentityVerification)
 			assert.Equal(t, "192.0.2.17", node.IP)
@@ -336,7 +336,7 @@ func TestLocalNodeInfo_UsesMeasurementsFromLocalWorker(t *testing.T) {
 			// A later service registration must retain the local hardware measurements.
 			d.reg.register(noderec.RegisterParams{Service: noderec.ServiceOllama, Port: 11434})
 			d.publishSelf()
-			node, _ = d.dir.get("self-uuid")
+			node, _ = d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 			assert.Equal(t, want.GPUs, node.GPUs, "registration must retain local inventory")
 			var telemetry noderec.NodeTelemetry
 			decoder := json.NewDecoder(&output)
@@ -347,7 +347,7 @@ func TestLocalNodeInfo_UsesMeasurementsFromLocalWorker(t *testing.T) {
 					require.NoError(t, json.Unmarshal(msg.Params, &telemetry))
 				}
 			}
-			assert.Equal(t, "self-uuid", telemetry.HostUUID)
+			assert.Equal(t, "bc3b42fd-0371-4038-89ff-34eff3ef7305", telemetry.HostUUID)
 			assert.True(t, telemetry.TelemetryValid)
 			assert.Equal(t, uint32(61), telemetry.GPUUtilizationPct)
 			assert.GreaterOrEqual(t, telemetry.MSSince, int64(137))
@@ -380,12 +380,12 @@ func (w *localNodePublicationWriter) Write(frame []byte) (int, error) {
 }
 
 func TestLocalNodeInfo_SerializesHardwarePublicationWithModelUpdates(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	// Start with a local record but no hardware so the snapshot emits a full update.
 	d.publishSelf()
 	output := &localNodePublicationWriter{modelUpdateMu: &d.peerMu}
 	d.codec = NewCodec(output)
-	info := noderec.NodeInfo{HostUUID: "self-uuid", GPUs: []GPUInfo{{Name: "GPU"}}}
+	info := noderec.NodeInfo{HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", GPUs: []GPUInfo{{Name: "GPU"}}}
 
 	d.acceptLocalNodeInfo(info)
 
@@ -399,15 +399,15 @@ func TestLocalNodeInfo_SerializesHardwarePublicationWithModelUpdates(t *testing.
 }
 
 func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	info := noderec.NodeInfo{
-		HostUUID: "self-uuid", TelemetryValid: true,
+		HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", TelemetryValid: true,
 		GPUs:   []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 1024, UtilizationPercent: 10}},
 		CPU:    &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 10},
 		Memory: &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048},
 	}
 	d.acceptLocalNodeInfo(info)
-	node, present := d.dir.get("self-uuid")
+	node, present := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, present)
 	node.LastSeen = 1
 	d.dir.upsert(node)
@@ -419,7 +419,7 @@ func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *te
 	d.codec = NewCodec(&output)
 	d.acceptLocalNodeInfo(info)
 
-	current, present := d.dir.get("self-uuid")
+	current, present := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, present)
 	assert.Equal(t, int64(1), current.LastSeen)
 	assert.Equal(t, info.GPUs, current.GPUs)
@@ -449,11 +449,11 @@ func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *te
 }
 
 func TestLocalNodeInfo_IncludesBrokerPipeWaitInGPUAge(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	// A timestamp twelve seconds ago models a blocked broker-to-scanner pipe
 	// without sleeping. Scheduling must see this sample as older than ten seconds.
 	params, err := json.Marshal(noderec.LocalNodeInfoParams{
-		Info:       noderec.NodeInfo{HostUUID: "self-uuid", TelemetryValid: true, MSSince: 137},
+		Info:       noderec.NodeInfo{HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", TelemetryValid: true, MSSince: 137},
 		CapturedAt: time.Now().Add(-12 * time.Second).UnixMilli(),
 	})
 	require.NoError(t, err)
@@ -471,9 +471,9 @@ func TestLocalNodeInfo_IncludesBrokerPipeWaitInGPUAge(t *testing.T) {
 
 // Local scheduling must reflect the busiest GPU, regardless of its list position.
 func TestLocalNodeInfo_ReportsHighestGPUUtilization(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	params, err := json.Marshal(noderec.LocalNodeInfoParams{CapturedAt: time.Now().UnixMilli(), Info: noderec.NodeInfo{
-		HostUUID: "self-uuid", TelemetryValid: true,
+		HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", TelemetryValid: true,
 		GPUs: []GPUInfo{
 			{Name: "first GPU", UtilizationPercent: 12},
 			{Name: "busiest GPU", UtilizationPercent: 84},
@@ -498,14 +498,14 @@ func TestLocalNodeInfo_NeverPollsPublicInventory(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		_, _ = w.Write([]byte(`{"hostUuid":"self-uuid","GPUs":[{"name":"unverified hardware"}]}`))
+		_, _ = w.Write([]byte(`{"hostUuid":"bc3b42fd-0371-4038-89ff-34eff3ef7305","GPUs":[{"name":"unverified hardware"}]}`))
 	}))
 	t.Cleanup(server.Close)
 	serverURL, err := url.Parse(server.URL)
 	require.NoError(t, err)
 	port, err := strconv.Atoi(serverURL.Port())
 	require.NoError(t, err)
-	d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	d.reg.register(noderec.RegisterParams{Service: noderec.ServiceNodeInfo, Port: port})
 	d.publishSelf()
 	d.refreshTelemetryOnce(context.Background())
@@ -514,9 +514,9 @@ func TestLocalNodeInfo_NeverPollsPublicInventory(t *testing.T) {
 
 // Use the loopback address when no LAN address has been selected at startup.
 func TestPublishSelf_UsesLoopbackWhenNoLANAddressIsAvailable(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "") // BestLocalIP() empty
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "") // BestLocalIP() empty
 	d.publishSelf()
-	n, ok := d.dir.get("self-uuid")
+	n, ok := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, ok, "self missing from directory")
 	assert.Equal(t, loopbackHost, n.IP, "self IP with no LAN address (%v)", loopbackHost)
 }
@@ -524,19 +524,19 @@ func TestPublishSelf_UsesLoopbackWhenNoLANAddressIsAvailable(t *testing.T) {
 // An unverified peer record is removed when its announcement disappears.
 // With no advertised services, there is no node-info endpoint to authenticate.
 func TestDiscovery_RemovesUnverifiedRecordWhenAnnouncementDisappears(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.168.1.17")
-	peerTXT := []string{"v=1", "uuid=peer-uuid", "ip=192.168.1.99"}
-	d.onBrowse(DiscoveryEvent{Type: "discovered", Node: RawNode{ID: "peer", TXT: peerTXT}})
-	_, present := d.dir.get(nodeDiscoveryRecordID(RawNode{ID: "peer", TXT: peerTXT}))
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.168.1.17")
+	peerTXT := []string{"v=1", "uuid=2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "ip=192.168.1.99"}
+	d.onBrowse(DiscoveryEvent{Type: "discovered", Node: RawNode{ID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TXT: peerTXT}})
+	_, present := d.dir.get(nodeDiscoveryRecordID(RawNode{ID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TXT: peerTXT}))
 	require.True(t, present)
-	d.onBrowse(DiscoveryEvent{Type: "removed", Node: RawNode{ID: "peer", TXT: peerTXT}})
-	_, present = d.dir.get(nodeDiscoveryRecordID(RawNode{ID: "peer", TXT: peerTXT}))
+	d.onBrowse(DiscoveryEvent{Type: "removed", Node: RawNode{ID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TXT: peerTXT}})
+	_, present = d.dir.get(nodeDiscoveryRecordID(RawNode{ID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TXT: peerTXT}))
 	assert.False(t, present)
 }
 
 func TestDiscovery_RejectsAdvertisementsClaimingTheLocalHost(t *testing.T) {
 	// Another announcement cannot become a candidate for the locally owned host.
-	const selfUUID = "self-uuid"
+	const selfUUID = "bc3b42fd-0371-4038-89ff-34eff3ef7305"
 	d := newSelfTestDaemon(selfUUID, "192.0.2.1")
 	d.publishSelf()
 	self := RawNode{
@@ -550,12 +550,12 @@ func TestDiscovery_RejectsAdvertisementsClaimingTheLocalHost(t *testing.T) {
 }
 
 func TestPublishSelf_LocalRecordHasLocalVerificationAndDiscoveryRecordID(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.0.2.10")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.10")
 	d.publishSelf()
-	node, ok := d.dir.get("self-uuid")
+	node, ok := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, ok, "local registry record must exist")
 	assert.Equal(t, noderec.IdentityLocal, node.IdentityVerification)
-	assert.Equal(t, "local:self-uuid", node.DiscoveryRecordID)
+	assert.Equal(t, "local:bc3b42fd-0371-4038-89ff-34eff3ef7305", node.DiscoveryRecordID)
 }
 
 // Remove the old local identity and inspect its removal event. Its
@@ -604,10 +604,10 @@ const (
 func newDiscoveryPeerFixture(t *testing.T, uuid string) *discoveryPeerFixture {
 	t.Helper()
 	selfDir, peerDir := t.TempDir(), t.TempDir()
-	clustertrusttest.Join(t, selfDir, "test-cluster", "self-uuid")
+	clustertrusttest.Join(t, selfDir, "test-cluster", "bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	clustertrusttest.Join(t, peerDir, "test-cluster", uuid)
 	writePinFromCert(t, selfDir, uuid, filepath.Join(peerDir, "node.crt"))
-	writePinFromCert(t, peerDir, "self-uuid", filepath.Join(selfDir, "node.crt"))
+	writePinFromCert(t, peerDir, "bc3b42fd-0371-4038-89ff-34eff3ef7305", filepath.Join(selfDir, "node.crt"))
 	mesh, peerMesh := clustertrust.Open(selfDir), clustertrust.Open(peerDir)
 	f := &discoveryPeerFixture{selfDir: selfDir, peerDir: peerDir}
 	f.info = NodeInfoResponse{
@@ -641,13 +641,13 @@ func newDiscoveryPeerFixture(t *testing.T, uuid string) *discoveryPeerFixture {
 	f.info.Peer.Services = map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceOllama: fakePeerPort}
 	f.raw = RawNode{ID: "unverified name", Host: "peer.local.", Addresses: []string{"127.0.0.1"},
 		TXT: []string{"uuid=" + uuid, "cluster-uuid=" + uuid, fmt.Sprintf("ni=%d", port), "ol=1"}}
-	f.daemon = newSelfTestDaemon("self-uuid", "192.0.2.1")
+	f.daemon = newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.1")
 	f.daemon.mesh = mesh
 	f.daemon.clusterDir = selfDir
 	// Trust reload may resolve local identity. Keep that lookup inside this
 	// fixture rather than the developer's default application directory.
 	f.daemon.baseDir = t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(f.daemon.baseDir, "node-id.json"), []byte(`{"node_uuid":"self-uuid"}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.daemon.baseDir, "node-id.json"), []byte(`{"node_uuid":"bc3b42fd-0371-4038-89ff-34eff3ef7305"}`), 0o600))
 	f.daemon.modelsClients = clustertrust.NewPeerClientPool(mesh, modelsFetchTimeout)
 	t.Cleanup(f.daemon.modelsClients.CloseIdle)
 	f.daemon.nodeInfoClients = newNodeInfoClients(mesh)
@@ -656,9 +656,9 @@ func newDiscoveryPeerFixture(t *testing.T, uuid string) *discoveryPeerFixture {
 }
 
 func TestDiscovery_ReplacesUnverifiedDiscoveryWithVerifiedPeer(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	node, ok := f.daemon.dir.get("peer-uuid")
+	node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	assert.Equal(t, noderec.IdentityPinned, node.IdentityVerification)
 	assert.True(t, node.Trusted)
@@ -677,12 +677,12 @@ func TestDiscovery_ReplacesUnverifiedDiscoveryWithVerifiedPeer(t *testing.T) {
 // target is hashed are TestToDirectoryNode_DoesNotHashTheSRVTarget and
 // TestNodeDiscoveryRecordID_IgnoresTheSRVTarget in directory_test.go.
 func TestDiscovery_PinnedPeerRecordIDIgnoresTheSRVTarget(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	pinned, ok := f.daemon.dir.get("peer-uuid")
+	pinned, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok, "the pinned peer is missing from the directory")
 	require.Equal(t, noderec.IdentityPinned, pinned.IdentityVerification)
-	require.Equal(t, f.daemon.mesh.PeerRecordID("peer-uuid"), pinned.DiscoveryRecordID)
+	require.Equal(t, f.daemon.mesh.PeerRecordID("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"), pinned.DiscoveryRecordID)
 	assert.False(t, strings.HasPrefix(pinned.DiscoveryRecordID, "observation:"),
 		"a verified record must not carry the unverified observation prefix (%q)", pinned.DiscoveryRecordID)
 
@@ -690,7 +690,7 @@ func TestDiscovery_PinnedPeerRecordIDIgnoresTheSRVTarget(t *testing.T) {
 	f.raw.Host = "another-host.local."
 	f.discover(t)
 
-	again, ok := f.daemon.dir.get("peer-uuid")
+	again, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok, "the peer disappeared after re-announcing a different host label")
 	assert.Equal(t, pinned.DiscoveryRecordID, again.DiscoveryRecordID,
 		"the host label moved a verified record's ID")
@@ -702,7 +702,7 @@ func TestDiscovery_PinnedPeerRecordIDIgnoresTheSRVTarget(t *testing.T) {
 // notifications. Exactly one full hardware snapshot must carry that verified
 // record's identity and the hardware supplied by its authenticated response.
 func TestDiscovery_PublishesAuthenticatedHardwareSnapshots(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	var output bytes.Buffer
 	f.daemon.codec = NewCodec(&output)
 
@@ -726,7 +726,7 @@ func TestDiscovery_PublishesAuthenticatedHardwareSnapshots(t *testing.T) {
 		}
 		var snapshot hardwareSnapshot
 		require.NoError(t, json.Unmarshal(message.Params, &snapshot))
-		assert.Equal(t, f.daemon.mesh.PeerRecordID("peer-uuid"), snapshot.DiscoveryRecordID)
+		assert.Equal(t, f.daemon.mesh.PeerRecordID("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"), snapshot.DiscoveryRecordID)
 		assert.Equal(t, noderec.IdentityPinned, snapshot.IdentityVerification)
 		assert.Equal(t, f.info.GPUs, snapshot.Info.GPUs)
 		snapshots++
@@ -753,7 +753,7 @@ func (w *delayedNodeEventsWriter) Write(frame []byte) (int, error) {
 // 100 ms. The later snapshot must include that delay in its GPU sample age,
 // preventing a blocked notification write from making old data look fresh.
 func TestDiscovery_SnapshotAgeIncludesNotificationWait(t *testing.T) {
-	const peerUUID = "peer-uuid"
+	const peerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	f := newDiscoveryPeerFixture(t, peerUUID)
 	output := &delayedNodeEventsWriter{}
 	f.daemon.codec = NewCodec(output)
@@ -776,7 +776,7 @@ func TestDiscovery_SnapshotAgeIncludesNotificationWait(t *testing.T) {
 }
 
 func TestDiscovery_FetchesModelsAfterAuthentication(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.info.Peer.Services[noderec.ServiceEngineManager] = portFromURL(t, f.server.URL)
 	type modelResponse struct {
 		Models         []string            `json:"models"`
@@ -793,7 +793,7 @@ func TestDiscovery_FetchesModelsAfterAuthentication(t *testing.T) {
 		if r.URL.Path != "/v1/models" {
 			return false
 		}
-		node, ok := f.daemon.dir.get("peer-uuid")
+		node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 		assert.True(t, ok, "models require an authenticated peer")
 		assert.Equal(t, noderec.IdentityPinned, node.IdentityVerification)
 		requested <- struct{}{}
@@ -816,7 +816,7 @@ func TestDiscovery_FetchesModelsAfterAuthentication(t *testing.T) {
 	// The refresh finishes its model update before the loop observes cancellation.
 	cancel()
 	<-done
-	node, ok := f.daemon.dir.get("peer-uuid")
+	node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	assert.Equal(t, response.Models, node.Models)
 	assert.Equal(t, response.ModelsByEngine, node.ModelsByEngine)
@@ -824,12 +824,12 @@ func TestDiscovery_FetchesModelsAfterAuthentication(t *testing.T) {
 }
 
 func TestDiscovery_ModelEndpointChangeSchedulesRefresh(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.info.Peer.Services[noderec.ServiceEngineManager] = 14322
 	f.discover(t)
 	require.Len(t, f.daemon.modelsWake, 1)
 	<-f.daemon.modelsWake
-	peer, present := f.daemon.dir.get("peer-uuid")
+	peer, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 
 	// Routine inventory samples leave the periodic model schedule alone.
@@ -846,9 +846,9 @@ func TestDiscovery_SpoofedClaimsCannotChangeVerifiedPeers(t *testing.T) {
 	// clusterUuid is the peer's node UUID from its cluster identity.
 	test := func(name, hostClaim, clusterUUIDClaim string) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			f.discover(t)
-			before, ok := f.daemon.dir.get("peer-uuid")
+			before, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			require.True(t, ok, "established peer must exist")
 			var publicReads atomic.Int32
 			rogue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -862,7 +862,7 @@ func TestDiscovery_SpoofedClaimsCannotChangeVerifiedPeers(t *testing.T) {
 			}
 			f.daemon.onBrowse(DiscoveryEvent{Type: "discovered", Node: raw})
 			f.daemon.refreshCandidatesOnce(context.Background())
-			after, present := f.daemon.dir.get("peer-uuid")
+			after, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			require.True(t, present)
 			assert.Equal(t, before, after, "rogue discovery must preserve the established peer")
 			var unverified int
@@ -877,15 +877,15 @@ func TestDiscovery_SpoofedClaimsCannotChangeVerifiedPeers(t *testing.T) {
 			assert.Equal(t, 1, unverified)
 			assert.Equal(t, int32(0), publicReads.Load())
 			f.daemon.onBrowse(DiscoveryEvent{Type: "removed", Node: raw})
-			after, present = f.daemon.dir.get("peer-uuid")
+			after, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			require.True(t, present)
 			assert.Equal(t, before, after, "rogue removal must preserve the established peer")
 		})
 	}
-	test("copied host and cluster UUIDs", "peer-uuid", "peer-uuid")
-	test("copied host UUID without cluster UUID", "peer-uuid", "")
-	test("copied host UUID with another cluster UUID", "peer-uuid", "other-peer")
-	test("new host UUID with copied cluster UUID", "fresh-uuid", "peer-uuid")
+	test("copied host and cluster UUIDs", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	test("copied host UUID without cluster UUID", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "")
+	test("copied host UUID with another cluster UUID", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "other-peer")
+	test("new host UUID with copied cluster UUID", "3b007899-b14d-4a9e-8b88-875c33f1a80c", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 }
 
 // discover reports the peer's announcement and waits for authentication attempts.
@@ -925,7 +925,7 @@ func (f *discoveryPeerFixture) rescheduleAuthenticationFailure(t *testing.T, che
 func TestAuthenticationDispatch_AnnouncementUpdatesPreserveBackoff(t *testing.T) {
 	test := func(name string, extraTXT []string) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			var reads atomic.Int32
 			f.respond = func(w http.ResponseWriter, _ *http.Request) bool {
 				reads.Add(1)
@@ -953,7 +953,7 @@ func TestAuthenticationDispatch_AnnouncementUpdatesPreserveBackoff(t *testing.T)
 
 // A failed candidate must be reconsidered after backoff without another announcement.
 func TestAuthenticationDispatch_RetriesCandidateAfterBackoff(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	var reads atomic.Int32
 	f.respond = func(w http.ResponseWriter, _ *http.Request) bool {
 		reads.Add(1)
@@ -974,7 +974,7 @@ func TestAuthenticationDispatch_RetriesCandidateAfterBackoff(t *testing.T) {
 
 // A failed old endpoint must not delay authentication of a newly announced endpoint.
 func TestAuthenticationDispatch_ChangedEndpointCanAuthenticateDuringBackoff(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	oldURL, err := url.Parse(f.server.URL)
 	require.NoError(t, err)
 	var oldReads, newReads atomic.Int32
@@ -1010,7 +1010,7 @@ func TestAuthenticationDispatch_ChangedEndpointCanAuthenticateDuringBackoff(t *t
 
 	assert.Equal(t, int32(1), oldReads.Load(), "old endpoint must remain backed off")
 	assert.Equal(t, int32(1), newReads.Load())
-	node, present := f.daemon.dir.get("peer-uuid")
+	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.Equal(t, noderec.IdentityPinned, node.IdentityVerification)
 	assert.Equal(t, port, node.Services[noderec.ServiceNodeInfo].Port)
@@ -1037,10 +1037,10 @@ func splitHostPort(t *testing.T, addr string) (string, int) {
 func TestDiscovery_RejectsMissingOrInvalidPeerDetails(t *testing.T) {
 	test := func(name string, change func(*NodeInfoResponse)) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			change(&f.info)
 			f.discover(t)
-			_, present := f.daemon.dir.get("peer-uuid")
+			_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			assert.False(t, present)
 			nodes := f.daemon.dir.snapshot("")
 			require.Len(t, nodes, 1)
@@ -1060,7 +1060,7 @@ func TestDiscovery_RejectsMissingOrInvalidPeerDetails(t *testing.T) {
 }
 
 func TestDiscovery_RejectsCertificatesThatDoNotMatchExpectedPeer(t *testing.T) {
-	const expectedPeerUUID = "peer-uuid"
+	const expectedPeerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 
 	test := func(name, presentedUUID string) {
 		t.Run(name, func(t *testing.T) {
@@ -1085,21 +1085,27 @@ func TestDiscovery_RejectsCertificatesThatDoNotMatchExpectedPeer(t *testing.T) {
 func TestDiscovery_DiscardsResultsInvalidatedDuringRead(t *testing.T) {
 	test := func(name string, invalidate func(*testing.T, *discoveryPeerFixture)) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			f.invalidateDuringRead(t, invalidate, func() { f.discover(t) })
-			_, present := f.daemon.dir.get("peer-uuid")
+			_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			assert.False(t, present)
 			key := hostKey{recordKey: nodeDiscoveryRecordID(f.raw), service: noderec.ServiceNodeInfo}
 			assert.Empty(t, f.daemon.enrichHosts.get(key), "invalidated responses must not retain candidate address memory")
 		})
 	}
-	test("saved peer certificate removed", func(t *testing.T, f *discoveryPeerFixture) { clustertrusttest.RemovePeerPin(t, f.selfDir, "peer-uuid") })
-	test("saved peer certificate replaced", func(t *testing.T, f *discoveryPeerFixture) { clustertrusttest.WritePeerPin(t, f.selfDir, "peer-uuid") })
+	test("saved peer certificate removed", func(t *testing.T, f *discoveryPeerFixture) {
+		clustertrusttest.RemovePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	})
+	test("saved peer certificate replaced", func(t *testing.T, f *discoveryPeerFixture) {
+		clustertrusttest.WritePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	})
 	test("local node leaves cluster", func(t *testing.T, f *discoveryPeerFixture) {
-		clustertrusttest.RemovePeerPin(t, f.selfDir, "peer-uuid")
+		clustertrusttest.RemovePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 		require.NoError(t, os.Remove(filepath.Join(f.selfDir, "admission.json")))
 	})
-	test("local certificate replaced", func(t *testing.T, f *discoveryPeerFixture) { clustertrusttest.WriteKeypair(t, f.selfDir, "self-uuid") })
+	test("local certificate replaced", func(t *testing.T, f *discoveryPeerFixture) {
+		clustertrusttest.WriteKeypair(t, f.selfDir, "bc3b42fd-0371-4038-89ff-34eff3ef7305")
+	})
 	test("local node readmitted with the same certificate", func(t *testing.T, f *discoveryPeerFixture) {
 		clustertrusttest.WriteAdmission(t, f.selfDir, "test-cluster", 2)
 	})
@@ -1135,9 +1141,9 @@ func (f *discoveryPeerFixture) invalidateDuringRead(t *testing.T, invalidate fun
 }
 
 func TestDiscovery_PendingAnnouncementDoesNotDuplicateVerifiedPeer(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	peer, present := f.daemon.dir.get("peer-uuid")
+	peer, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	updated := f.raw
 	updated.TXT = append(append([]string(nil), f.raw.TXT...), "er=14319")
@@ -1157,7 +1163,7 @@ func TestDiscovery_PendingAnnouncementDoesNotDuplicateVerifiedPeer(t *testing.T)
 func TestDiscovery_TrustChangesRestoreUnverifiedObservations(t *testing.T) {
 	test := func(name string, changeTrust func(*testing.T, *discoveryPeerFixture)) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			f.discover(t)
 			var output bytes.Buffer
 			f.daemon.codec = NewCodec(&output)
@@ -1165,7 +1171,7 @@ func TestDiscovery_TrustChangesRestoreUnverifiedObservations(t *testing.T) {
 
 			f.daemon.reloadTrust()
 
-			_, present := f.daemon.dir.get("peer-uuid")
+			_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			assert.False(t, present, "the previous verified record must be withdrawn")
 			// Restore announcement claims without carrying authenticated hardware
 			// or model inventory into the unverified pairing row.
@@ -1186,7 +1192,7 @@ func TestDiscovery_TrustChangesRestoreUnverifiedObservations(t *testing.T) {
 				require.NoError(t, decoder.Decode(&message))
 				var event noderec.NodeEvent
 				require.NoError(t, json.Unmarshal(message.Params, &event))
-				if event.Node.HostUUID == "peer-uuid" {
+				if event.Node.HostUUID == "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d" {
 					methods = append(methods, message.Method)
 				}
 			}
@@ -1194,7 +1200,7 @@ func TestDiscovery_TrustChangesRestoreUnverifiedObservations(t *testing.T) {
 		})
 	}
 	test("peer pin removed", func(t *testing.T, f *discoveryPeerFixture) {
-		clustertrusttest.RemovePeerPin(t, f.selfDir, "peer-uuid")
+		clustertrusttest.RemovePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	})
 	test("local node leaves", func(t *testing.T, f *discoveryPeerFixture) {
 		require.NoError(t, os.Remove(filepath.Join(f.selfDir, "admission.json")))
@@ -1206,7 +1212,7 @@ func TestDiscovery_TrustChangesRestoreUnverifiedObservations(t *testing.T) {
 }
 
 func TestDiscovery_ChangedUUIDClaimRemainsUnverified(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	updated := f.raw
 	updated.TXT = append(append([]string(nil), f.raw.TXT...), "uuid=another-host")
@@ -1217,13 +1223,13 @@ func TestDiscovery_ChangedUUIDClaimRemainsUnverified(t *testing.T) {
 	require.True(t, present)
 	assert.Equal(t, "another-host", observation.HostUUID)
 	assert.Equal(t, noderec.IdentityUnverified, observation.IdentityVerification)
-	peer, present := f.daemon.dir.get("peer-uuid")
+	peer, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.Equal(t, noderec.IdentityPinned, peer.IdentityVerification)
 }
 
 func TestDiscovery_StaleAssociationDoesNotHideObservation(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	clustertrusttest.WriteAdmission(t, f.selfDir, "test-cluster", 2)
 
@@ -1236,11 +1242,11 @@ func TestDiscovery_StaleAssociationDoesNotHideObservation(t *testing.T) {
 }
 
 func TestDiscovery_ObservationExpiryClearsCandidateAndRetainsAvailablePeer(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	// Discovery expiry is unauthenticated. Even old cached availability must
 	// leave the verified peer in place until its own sampling loop checks it.
-	f.daemon.nodeInfoStatus["peer-uuid"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * retainedPeerGrace)}
+	f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * retainedPeerGrace)}
 	recordID := nodeDiscoveryRecordID(f.raw)
 	key := hostKey{recordKey: recordID, service: noderec.ServiceNodeInfo}
 	require.NotEmpty(t, f.daemon.enrichHosts.get(key))
@@ -1249,38 +1255,38 @@ func TestDiscovery_ObservationExpiryClearsCandidateAndRetainsAvailablePeer(t *te
 
 	assert.Empty(t, f.daemon.enrichHosts.get(key))
 	assert.Nil(t, f.daemon.candidates[recordID])
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present, "discovery expiry must not remove a verified peer")
 	f.daemon.refreshTelemetryOnce(t.Context())
-	_, present = f.daemon.dir.get("peer-uuid")
+	_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.True(t, present, "a successful authenticated read keeps the peer available")
 }
 
 func TestDiscovery_ReauthenticatesAfterSavedCertificateChanges(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	previous, present := f.daemon.dir.get("peer-uuid")
+	previous, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
-	clustertrusttest.WriteKeypair(t, f.peerDir, "peer-uuid")
-	writePinFromCert(t, f.selfDir, "peer-uuid", filepath.Join(f.peerDir, "node.crt"))
+	clustertrusttest.WriteKeypair(t, f.peerDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	writePinFromCert(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", filepath.Join(f.peerDir, "node.crt"))
 	f.daemon.reloadTrust()
-	_, present = f.daemon.dir.get("peer-uuid")
+	_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 	f.daemon.refreshCandidatesOnce(context.Background())
-	node, present := f.daemon.dir.get("peer-uuid")
+	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.True(t, node.Trusted)
 	assert.NotEqual(t, previous.DiscoveryRecordID, node.DiscoveryRecordID)
 }
 
 func TestDiscovery_LocalCertificateReplacementDiscardsVerifiedInventory(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 
-	clustertrusttest.WriteKeypair(t, f.selfDir, "self-uuid")
+	clustertrusttest.WriteKeypair(t, f.selfDir, "bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	f.daemon.reloadTrust()
 
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 }
 
@@ -1313,7 +1319,7 @@ func (body *heldModelResponseBody) Close() error {
 }
 
 func TestDiscovery_DiscardsModelResponseAfterSavedCertificateReplacement(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	port := portFromURL(t, f.server.URL)
 	f.info.Peer.Services[noderec.ServiceEngineManager] = port
 	type modelResponse struct {
@@ -1334,9 +1340,9 @@ func TestDiscovery_DiscardsModelResponseAfterSavedCertificateReplacement(t *test
 		return true
 	}
 	f.discover(t)
-	target, present := f.daemon.dir.get("peer-uuid")
+	target, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
-	client, ok := f.daemon.modelsClients.Client("peer-uuid")
+	client, ok := f.daemon.modelsClients.Client("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok, "authenticated models client must be available")
 	closed, release := make(chan struct{}), make(chan struct{})
 	// fetchModels closes the body after its certificate check. Pause there so
@@ -1355,11 +1361,11 @@ func TestDiscovery_DiscardsModelResponseAfterSavedCertificateReplacement(t *test
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "model response did not reach the point before directory update")
 	}
-	clustertrusttest.WriteKeypair(t, f.peerDir, "peer-uuid")
-	writePinFromCert(t, f.selfDir, "peer-uuid", filepath.Join(f.peerDir, "node.crt"))
+	clustertrusttest.WriteKeypair(t, f.peerDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	writePinFromCert(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", filepath.Join(f.peerDir, "node.crt"))
 	f.daemon.reloadTrust()
 	f.discover(t)
-	before, ok := f.daemon.dir.get("peer-uuid")
+	before, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	require.True(t, before.Trusted)
 	require.Empty(t, before.Models)
@@ -1368,19 +1374,19 @@ func TestDiscovery_DiscardsModelResponseAfterSavedCertificateReplacement(t *test
 	unblock()
 	<-done
 	assert.False(t, <-changed, "model response from the replaced certificate must not update the new peer")
-	after, ok := f.daemon.dir.get("peer-uuid")
+	after, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	assert.Equal(t, before, after)
 	assert.Empty(t, output.Bytes())
 	require.True(t, f.daemon.refreshNodeModels(before))
-	after, _ = f.daemon.dir.get("peer-uuid")
+	after, _ = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.Equal(t, response.Models, after.Models)
 	assert.Equal(t, response.ModelsByEngine, after.ModelsByEngine)
 	assert.Equal(t, response.LoadedByEngine, after.LoadedByEngine)
 }
 
 func TestRefreshNodeModels_AcceptsPinnedPeersWithMultipleAddresses(t *testing.T) {
-	const peerUUID = "peer-uuid"
+	const peerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	f := newDiscoveryPeerFixture(t, peerUUID)
 	port := portFromURL(t, f.server.URL)
 	f.info.Peer.Services[noderec.ServiceEngineManager] = port
@@ -1408,7 +1414,7 @@ func TestRefreshNodeModels_AcceptsPinnedPeersWithMultipleAddresses(t *testing.T)
 }
 
 func TestDiscovery_DiscardsModelsAfterSecondaryAddressChanges(t *testing.T) {
-	const peerUUID = "peer-uuid"
+	const peerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	const primaryAddress = "127.0.0.2"
 
 	test := func(name, secondaryAddress string, wantAccepted bool) {
@@ -1480,7 +1486,7 @@ func TestDiscovery_DiscardsModelsAfterSecondaryAddressChanges(t *testing.T) {
 }
 
 func TestDiscovery_DiscardsQueuedModelsForChangedAddresses(t *testing.T) {
-	const peerUUID = "peer-uuid"
+	const peerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	const primaryAddress = "127.0.0.2"
 	f := newDiscoveryPeerFixture(t, peerUUID)
 	port := portFromURL(t, f.server.URL)
@@ -1517,7 +1523,7 @@ func TestDiscovery_DiscardsQueuedModelsForChangedAddresses(t *testing.T) {
 }
 
 func TestDiscovery_DiscardsQueuedModelsAfterReadmission(t *testing.T) {
-	const peerUUID = "peer-uuid"
+	const peerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	f := newDiscoveryPeerFixture(t, peerUUID)
 	f.info.Peer.Services[noderec.ServiceEngineManager] = portFromURL(t, f.server.URL)
 	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
@@ -1553,11 +1559,11 @@ func TestDiscovery_DiscardsQueuedModelsAfterReadmission(t *testing.T) {
 }
 
 func TestDiscovery_RequiresReauthenticationBeforeReadmittedPeerTelemetry(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	before, present := f.daemon.dir.get("peer-uuid")
+	before, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
-	acceptedAt := f.daemon.nodeInfoStatus["peer-uuid"].lastAcceptedAt
+	acceptedAt := f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"].lastAcceptedAt
 	var output bytes.Buffer
 	f.daemon.codec = NewCodec(&output)
 
@@ -1565,15 +1571,15 @@ func TestDiscovery_RequiresReauthenticationBeforeReadmittedPeerTelemetry(t *test
 	// authenticated under the previous admission, even with the same certificate.
 	clustertrusttest.WriteAdmission(t, f.selfDir, "test-cluster", 2)
 	assert.False(t, f.daemon.refreshNodeTelemetryCandidates(context.Background(), before.HostUUID, before.CandidateIPs(), before.Services[noderec.ServiceNodeInfo].Port))
-	after, present := f.daemon.dir.get("peer-uuid")
+	after, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.Equal(t, before, after)
-	assert.Equal(t, acceptedAt, f.daemon.nodeInfoStatus["peer-uuid"].lastAcceptedAt)
+	assert.Equal(t, acceptedAt, f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"].lastAcceptedAt)
 	assert.Empty(t, output.Bytes())
 
 	f.daemon.reloadTrust()
 	f.daemon.refreshCandidatesOnce(context.Background())
-	after, present = f.daemon.dir.get("peer-uuid")
+	after, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.NotEqual(t, before.DiscoveryRecordID, after.DiscoveryRecordID)
 	assert.True(t, f.daemon.refreshNodeTelemetryCandidates(context.Background(), after.HostUUID, after.CandidateIPs(), after.Services[noderec.ServiceNodeInfo].Port))
@@ -1581,29 +1587,29 @@ func TestDiscovery_RequiresReauthenticationBeforeReadmittedPeerTelemetry(t *test
 
 func TestDiscovery_RefreshesOnlyAuthenticatedInventory(t *testing.T) {
 	const updatedPort = 11435
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.info.Peer.Name = "updated owned name"
 	f.info.Peer.Services[noderec.ServiceOllama] = updatedPort
 	f.info.CPU = &CPUInfo{Name: "updated CPU"}
 	f.daemon.refreshTelemetryOnce(context.Background())
-	node, ok := f.daemon.dir.get("peer-uuid")
+	node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	assert.Equal(t, f.info.Peer.Name, node.Name)
 	assert.Equal(t, updatedPort, node.Services[noderec.ServiceOllama].Port)
 	assert.Equal(t, f.info.CPU, node.CPU)
 	f.server.Close()
 	f.daemon.refreshTelemetryOnce(context.Background())
-	after, _ := f.daemon.dir.get("peer-uuid")
+	after, _ := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.Equal(t, node, after, "temporary failure must preserve inventory")
 }
 
 func TestDiscovery_SlowAuthenticationDoesNotBlockVerifiedPeerTelemetry(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	slow := newDiscoveryPeerFixture(t, "slow-peer")
-	writePinFromCert(t, f.selfDir, "slow-peer", filepath.Join(slow.peerDir, "node.crt"))
-	writePinFromCert(t, slow.peerDir, "self-uuid", filepath.Join(f.selfDir, "node.crt"))
+	slow := newDiscoveryPeerFixture(t, "470daa7c-aae1-49f8-8987-598b43ec0da3")
+	writePinFromCert(t, f.selfDir, "470daa7c-aae1-49f8-8987-598b43ec0da3", filepath.Join(slow.peerDir, "node.crt"))
+	writePinFromCert(t, slow.peerDir, "bc3b42fd-0371-4038-89ff-34eff3ef7305", filepath.Join(f.selfDir, "node.crt"))
 	entered, release := make(chan struct{}), make(chan struct{})
 	markEntered := sync.OnceFunc(func() { close(entered) })
 	slow.respond = func(http.ResponseWriter, *http.Request) bool {
@@ -1627,13 +1633,13 @@ func TestDiscovery_SlowAuthenticationDoesNotBlockVerifiedPeerTelemetry(t *testin
 	message := readTelemetryMessage(t, json.NewDecoder(&output))
 	var sample noderec.NodeTelemetry
 	require.NoError(t, json.Unmarshal(message.Params, &sample))
-	assert.Equal(t, "peer-uuid", sample.HostUUID)
+	assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", sample.HostUUID)
 	assert.Equal(t, uint32(fakePeerGPUUtilization), sample.GPUUtilizationPct)
 }
 
 func TestDiscovery_TelemetryIncludesSampleAgeAndReusesConnection(t *testing.T) {
 	const maxSampleAgeMillis = 3500
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	var output bytes.Buffer
 	f.daemon.codec = NewCodec(&output)
@@ -1645,7 +1651,7 @@ func TestDiscovery_TelemetryIncludesSampleAgeAndReusesConnection(t *testing.T) {
 		message := readTelemetryMessage(t, decoder)
 		var sample noderec.NodeTelemetry
 		require.NoError(t, json.Unmarshal(message.Params, &sample))
-		assert.Equal(t, "peer-uuid", sample.HostUUID)
+		assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", sample.HostUUID)
 		assert.Equal(t, uint32(fakePeerGPUUtilization), sample.GPUUtilizationPct)
 		assert.True(t, sample.TelemetryValid)
 		assert.GreaterOrEqual(t, sample.MSSince, int64(fakePeerSampleAgeMillis))
@@ -1656,7 +1662,7 @@ func TestDiscovery_TelemetryIncludesSampleAgeAndReusesConnection(t *testing.T) {
 
 // Authenticated remote telemetry must report the maximum across every GPU.
 func TestDiscovery_TelemetryReportsHighestGPUUtilization(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.info.GPUs = []GPUInfo{
 		{Name: "first GPU", UtilizationPercent: 12},
 		{Name: "busiest GPU", UtilizationPercent: 84},
@@ -1675,7 +1681,7 @@ func TestDiscovery_TelemetryReportsHighestGPUUtilization(t *testing.T) {
 }
 
 func TestDiscovery_InvalidTelemetryStaysInvalidAndReportsNoAge(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.info.TelemetryValid, f.info.MSSince = false, 10000
 	var output bytes.Buffer
@@ -1702,7 +1708,7 @@ func readTelemetryMessage(t *testing.T, decoder *json.Decoder) Message {
 func TestDiscovery_RechecksSavedCertificatesOnReusedConnections(t *testing.T) {
 	test := func(name string, invalidate func(*testing.T, *discoveryPeerFixture)) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			f.discover(t)
 			var output bytes.Buffer
 			f.daemon.codec = NewCodec(&output)
@@ -1711,12 +1717,16 @@ func TestDiscovery_RechecksSavedCertificatesOnReusedConnections(t *testing.T) {
 			assert.Equal(t, int32(1), f.connections.Load())
 		})
 	}
-	test("saved peer certificate removed during response", func(t *testing.T, f *discoveryPeerFixture) { clustertrusttest.RemovePeerPin(t, f.selfDir, "peer-uuid") })
-	test("saved peer certificate replaced during response", func(t *testing.T, f *discoveryPeerFixture) { clustertrusttest.WritePeerPin(t, f.selfDir, "peer-uuid") })
+	test("saved peer certificate removed during response", func(t *testing.T, f *discoveryPeerFixture) {
+		clustertrusttest.RemovePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	})
+	test("saved peer certificate replaced during response", func(t *testing.T, f *discoveryPeerFixture) {
+		clustertrusttest.WritePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	})
 }
 
 func TestDiscovery_QueuedNodeInfoRequestsGetTheirOwnTimeout(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.daemon.nodeInfoClients.CloseIdle()
 	f.daemon.nodeInfoClients = clustertrust.NewPeerClientPoolOpts(f.daemon.mesh, clustertrust.PeerClientOptions{
@@ -1726,7 +1736,7 @@ func TestDiscovery_QueuedNodeInfoRequestsGetTheirOwnTimeout(t *testing.T) {
 	// The requests share one connection, so the second waits for the first.
 	f.connections.Store(0)
 	f.respond = func(http.ResponseWriter, *http.Request) bool { time.Sleep(200 * time.Millisecond); return false }
-	node, ok := f.daemon.dir.get("peer-uuid")
+	node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok, "verified node must exist")
 	var workers sync.WaitGroup
 	results := make(chan bool, 2)
@@ -1747,26 +1757,26 @@ func TestDiscovery_QueuedNodeInfoRequestsGetTheirOwnTimeout(t *testing.T) {
 }
 
 func TestDiscovery_TriesNextAddressWhenFirstAddressFails(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.raw.Addresses = []string{"127.0.0.2", "127.0.0.1"}
 	f.discover(t)
-	node, ok := f.daemon.dir.get("peer-uuid")
+	node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	assert.Equal(t, noderec.IdentityPinned, node.IdentityVerification)
 }
 
 func TestDiscovery_NewSavedCertificateRequiresAuthenticationBeforeTrust(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
-	clustertrusttest.RemovePeerPin(t, f.selfDir, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	clustertrusttest.RemovePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present, "verification requires a saved certificate")
-	writePinFromCert(t, f.selfDir, "peer-uuid", filepath.Join(f.peerDir, "node.crt"))
+	writePinFromCert(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", filepath.Join(f.peerDir, "node.crt"))
 	f.daemon.reloadTrust()
-	_, present = f.daemon.dir.get("peer-uuid")
+	_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present, "saving a certificate must not grant trust before authentication")
 	f.daemon.refreshCandidatesOnce(context.Background())
-	node, present := f.daemon.dir.get("peer-uuid")
+	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.True(t, node.Trusted)
 }
@@ -1774,18 +1784,18 @@ func TestDiscovery_NewSavedCertificateRequiresAuthenticationBeforeTrust(t *testi
 func (f *discoveryPeerFixture) attach(t *testing.T, d *daemon) {
 	t.Helper()
 	writePinFromCert(t, d.clusterDir, f.info.HostUUID, filepath.Join(f.peerDir, "node.crt"))
-	writePinFromCert(t, f.peerDir, "self-uuid", filepath.Join(d.clusterDir, "node.crt"))
+	writePinFromCert(t, f.peerDir, "bc3b42fd-0371-4038-89ff-34eff3ef7305", filepath.Join(d.clusterDir, "node.crt"))
 	f.daemon = d
 	f.discover(t)
 }
 
 func TestDiscovery_TelemetryRequestsStayWithinConcurrencyLimitAcrossRefreshes(t *testing.T) {
-	first := newDiscoveryPeerFixture(t, "peer-0")
+	first := newDiscoveryPeerFixture(t, "702f3572-9ede-4a52-863d-af5982f13bd0")
 	d := first.daemon
 	first.discover(t)
 	fixtures := []*discoveryPeerFixture{first}
 	for i := 1; i <= telemetryRefreshConcurrency; i++ {
-		f := newDiscoveryPeerFixture(t, fmt.Sprintf("peer-%d", i))
+		f := newDiscoveryPeerFixture(t, fmt.Sprintf("00000000-0000-4000-8000-%012d", i))
 		f.attach(t, d)
 		fixtures = append(fixtures, f)
 	}
@@ -1828,20 +1838,20 @@ func TestDiscovery_TelemetryRequestsStayWithinConcurrencyLimitAcrossRefreshes(t 
 }
 
 func TestDiscovery_RemovesUnavailablePeerAfterItsDiscoveryExpires(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.server.Close()
-	delete(f.daemon.nodeInfoStatus, "peer-uuid")
+	delete(f.daemon.nodeInfoStatus, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.daemon.onBrowse(DiscoveryEvent{Type: "removed", Node: f.raw})
 	f.daemon.refreshTelemetryOnce(t.Context())
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 }
 
 func TestDiscovery_RemovesExpiredDiscoveryAfterUUIDClaimChanges(t *testing.T) {
 	test := func(name, uuidClaim string, discover func(*testing.T, *discoveryPeerFixture)) {
 		t.Run(name, func(t *testing.T) {
-			f := newDiscoveryPeerFixture(t, "peer-uuid")
+			f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			discover(t, f)
 			recordID := nodeDiscoveryRecordID(f.raw)
 			require.NotNil(t, f.daemon.candidates[recordID])
@@ -1850,7 +1860,7 @@ func TestDiscovery_RemovesExpiredDiscoveryAfterUUIDClaimChanges(t *testing.T) {
 			self, ok := f.daemon.dir.get(selfUUID)
 			require.True(t, ok, "local record must exist")
 			f.server.Close()
-			delete(f.daemon.nodeInfoStatus, "peer-uuid")
+			delete(f.daemon.nodeInfoStatus, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			updatedTXT := make([]string, 0, len(f.raw.TXT))
 			for _, field := range f.raw.TXT {
 				if !strings.HasPrefix(field, "uuid=") {
@@ -1869,17 +1879,17 @@ func TestDiscovery_RemovesExpiredDiscoveryAfterUUIDClaimChanges(t *testing.T) {
 			assert.Nil(t, f.daemon.candidates[recordID])
 			_, present := f.daemon.dir.get(recordID)
 			assert.False(t, present, "expired unverified discovery must be removed")
-			_, present = f.daemon.dir.get("peer-uuid")
+			_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 			assert.False(t, present, "expired unavailable peer must be removed")
 			after, present := f.daemon.dir.get(selfUUID)
 			require.True(t, present)
 			assert.Equal(t, self, after, "discovery removal must preserve the local record")
 		})
 	}
-	test("verified peer claims local UUID", "self-uuid", func(t *testing.T, f *discoveryPeerFixture) {
+	test("verified peer claims local UUID", "bc3b42fd-0371-4038-89ff-34eff3ef7305", func(t *testing.T, f *discoveryPeerFixture) {
 		f.discover(t)
 	})
-	test("unverified discovery claims local UUID", "self-uuid", func(t *testing.T, f *discoveryPeerFixture) {
+	test("unverified discovery claims local UUID", "bc3b42fd-0371-4038-89ff-34eff3ef7305", func(t *testing.T, f *discoveryPeerFixture) {
 		f.daemon.onBrowse(DiscoveryEvent{Type: "discovered", Node: f.raw})
 	})
 	test("verified peer drops UUID", "", func(t *testing.T, f *discoveryPeerFixture) {
@@ -1891,7 +1901,7 @@ func TestDiscovery_RemovesExpiredDiscoveryAfterUUIDClaimChanges(t *testing.T) {
 }
 
 func TestDiscovery_RetainedPeerExpiresAfterAvailabilityEvidenceEnds(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	refresh := func() {
 		var workers sync.WaitGroup
@@ -1902,25 +1912,25 @@ func TestDiscovery_RetainedPeerExpiresAfterAvailabilityEvidenceEnds(t *testing.T
 	f.daemon.onBrowse(DiscoveryEvent{Type: "removed", Node: f.raw})
 	assert.Empty(t, f.daemon.candidates)
 	refresh()
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present, "reachable peer must survive announcement expiry")
 	f.server.Close()
-	f.daemon.nodeInfoStatus["peer-uuid"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-15 * time.Second)}
+	f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-15 * time.Second)}
 	refresh()
-	_, present = f.daemon.dir.get("peer-uuid")
+	_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present, "temporary node-info failure must retain the peer")
-	status := f.daemon.nodeInfoStatus["peer-uuid"]
+	status := f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"]
 	status.lastAcceptedAt = time.Now().Add(-2 * time.Minute)
-	f.daemon.nodeInfoStatus["peer-uuid"] = status
-	f.daemon.noteActivity("peer-uuid", 0)
+	f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = status
+	f.daemon.noteActivity("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", 0)
 	refresh()
-	_, present = f.daemon.dir.get("peer-uuid")
+	_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present, "recent inference activity must retain the peer")
-	f.daemon.lastActivityAt["peer-uuid"] = time.Now().Add(-activityFreshness - time.Second)
+	f.daemon.lastActivityAt["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = time.Now().Add(-activityFreshness - time.Second)
 	var output bytes.Buffer
 	f.daemon.codec = NewCodec(&output)
 	refresh()
-	_, present = f.daemon.dir.get("peer-uuid")
+	_, present = f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 	assert.Empty(t, f.daemon.nodeInfoStatus)
 	var message Message
@@ -1928,19 +1938,19 @@ func TestDiscovery_RetainedPeerExpiresAfterAvailabilityEvidenceEnds(t *testing.T
 	var removed noderec.NodeEvent
 	require.NoError(t, json.Unmarshal(message.Params, &removed))
 	assert.Equal(t, noderec.NotifyNodeRemoved, message.Method)
-	assert.Equal(t, f.daemon.mesh.PeerRecordID("peer-uuid"), removed.Node.DiscoveryRecordID)
+	assert.Equal(t, f.daemon.mesh.PeerRecordID("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"), removed.Node.DiscoveryRecordID)
 	f.daemon.mesh.Refresh()
 	assert.True(t, f.daemon.mesh.Clustered())
-	assert.True(t, f.daemon.mesh.HasPin("peer-uuid"))
+	assert.True(t, f.daemon.mesh.HasPin("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"))
 }
 
 // A changed announcement must not keep its previously verified peer registered
 // after that peer becomes unavailable. Each case changes one UUID independently
 // so checking only the other UUID cannot preserve a stale association.
 func TestDiscovery_ChangedIdentityClaimsDoNotRetainUnavailablePeer(t *testing.T) {
-	const verifiedPeerUUID = "peer-uuid"
-	const replacementHostUUID = "replacement-host-uuid"
-	const replacementPrincipalUUID = "replacement-principal-uuid"
+	const verifiedPeerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
+	const replacementHostUUID = "a09150aa-8eae-4ad6-8ce8-1c110dd0b9cf"
+	const replacementPrincipalUUID = "12c07ac7-a606-4127-8ad5-16a0dd32ce49"
 	const expiredInventoryAge = 2 * retainedPeerGrace
 
 	test := func(name, hostUUID, clusterUUID string) {
@@ -1985,8 +1995,8 @@ func TestDiscovery_ChangedIdentityClaimsDoNotRetainUnavailablePeer(t *testing.T)
 // Changed claims remain available as unverified discovery data. They cannot
 // disconnect a healthy verified peer, even when its cached measurements are old.
 func TestDiscovery_ChangedClaimsPreserveVerifiedPeerAndConnection(t *testing.T) {
-	const verifiedPeerUUID = "peer-uuid"
-	const otherPeerUUID = "other-peer-uuid"
+	const verifiedPeerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
+	const otherPeerUUID = "acd0838e-19ba-4f5f-8dcb-b7bab1a51072"
 	const expiredInventoryAge = 2 * retainedPeerGrace
 
 	test := func(name, hostUUID, clusterUUID string) {
@@ -2027,18 +2037,18 @@ func TestDiscovery_ChangedClaimsPreserveVerifiedPeerAndConnection(t *testing.T) 
 }
 
 func TestDiscovery_FailedRefreshKeepsPeersWithActiveDiscoveries(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.server.Close()
-	f.daemon.nodeInfoStatus["peer-uuid"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * time.Minute)}
+	f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * time.Minute)}
 	f.daemon.refreshTelemetryOnce(context.Background())
-	node, present := f.daemon.dir.get("peer-uuid")
+	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	assert.True(t, node.Trusted)
 }
 
 func TestDiscovery_RejectsNodeInfoResponsesExceedingSizeLimit(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.respond = func(w http.ResponseWriter, _ *http.Request) bool {
 		assert.NoError(t, json.NewEncoder(w).Encode(f.info))
 		// Valid JSON plus whitespace must still fit the complete-body limit.
@@ -2047,12 +2057,12 @@ func TestDiscovery_RejectsNodeInfoResponsesExceedingSizeLimit(t *testing.T) {
 		return true
 	}
 	f.discover(t)
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 }
 
 func TestDiscovery_RejectsRedirectsToPublicHTTP(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	var reads atomic.Int32
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reads.Add(1) }))
 	t.Cleanup(public.Close)
@@ -2062,7 +2072,7 @@ func TestDiscovery_RejectsRedirectsToPublicHTTP(t *testing.T) {
 	}
 	f.discover(t)
 	assert.Equal(t, int32(0), reads.Load())
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 }
 
@@ -2072,7 +2082,7 @@ type peerProcessPipes struct {
 }
 
 func TestDiscovery_AuthenticatesRealNodeInfoProcess(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.server.Close()
 	path := filepath.Join(t.TempDir(), "nvpair-node-info")
 	if runtime.GOOS == "windows" {
@@ -2085,7 +2095,7 @@ func TestDiscovery_AuthenticatesRealNodeInfoProcess(t *testing.T) {
 	port := closedPort(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, path, "--cluster-dir", f.peerDir, "--node-id", "peer-uuid", "--port", strconv.Itoa(port))
+	cmd := exec.CommandContext(ctx, path, "--cluster-dir", f.peerDir, "--node-id", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "--port", strconv.Itoa(port))
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()
@@ -2103,7 +2113,7 @@ func TestDiscovery_AuthenticatesRealNodeInfoProcess(t *testing.T) {
 			break
 		}
 	}
-	metadata := noderec.PeerMetadataParams{HostUUID: "peer-uuid", ClusterUUID: "peer-uuid", Peer: noderec.PeerMetadata{
+	metadata := noderec.PeerMetadataParams{HostUUID: "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", ClusterUUID: "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", Peer: noderec.PeerMetadata{
 		Name: "owned process metadata", Addresses: []string{"127.0.0.1"}, Services: map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceOllama: fakePeerPort},
 	}}
 	params, err := json.Marshal(metadata)
@@ -2119,9 +2129,9 @@ func TestDiscovery_AuthenticatesRealNodeInfoProcess(t *testing.T) {
 		require.Nil(t, message.Error)
 		break
 	}
-	f.raw.TXT = []string{"uuid=peer-uuid", "cluster-uuid=peer-uuid", fmt.Sprintf("ni=%d", port), "ol=1"}
+	f.raw.TXT = []string{"uuid=2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "cluster-uuid=2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", fmt.Sprintf("ni=%d", port), "ol=1"}
 	f.discover(t)
-	node, ok := f.daemon.dir.get("peer-uuid")
+	node, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, ok)
 	assert.Equal(t, noderec.IdentityPinned, node.IdentityVerification)
 	assert.Equal(t, metadata.Peer.Name, node.Name)
@@ -2134,29 +2144,29 @@ func TestDiscovery_AuthenticatesRealNodeInfoProcess(t *testing.T) {
 	var info NodeInfoResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&info))
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "peer-uuid", info.HostUUID)
+	assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", info.HostUUID)
 	assert.Nil(t, info.Peer)
 }
 
 func TestDiscovery_UnverifiedAddressesCannotInfluenceLocalAddressSelection(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
-	f.daemon.onBrowse(DiscoveryEvent{Type: "discovered", Node: RawNode{ID: "rogue", Addresses: []string{"192.0.2.30"}, TXT: []string{"uuid=peer-uuid", "ni=14318"}}})
+	f.daemon.onBrowse(DiscoveryEvent{Type: "discovered", Node: RawNode{ID: "rogue", Addresses: []string{"192.0.2.30"}, TXT: []string{"uuid=2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "ni=14318"}}})
 	assert.Equal(t, []string{"127.0.0.1", "127.0.0.1"}, f.daemon.peerAddresses())
 }
 
 func TestDiscovery_FailedAnnouncementUpdateStillAllowsRemovalOfUnavailablePeer(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "peer-uuid")
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.server.Close()
-	delete(f.daemon.nodeInfoStatus, "peer-uuid")
+	delete(f.daemon.nodeInfoStatus, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	updated := f.raw
 	updated.TXT = append(append([]string(nil), f.raw.TXT...), "er=14319")
 	f.daemon.onBrowse(DiscoveryEvent{Type: "updated", Node: updated})
 	f.daemon.refreshCandidatesOnce(context.Background())
 	f.daemon.onBrowse(DiscoveryEvent{Type: "removed", Node: updated})
 	f.daemon.refreshTelemetryOnce(t.Context())
-	_, present := f.daemon.dir.get("peer-uuid")
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	assert.False(t, present)
 }
 
@@ -2271,7 +2281,7 @@ func assertStillWaitsForTheResponder(t *testing.T, runDone <-chan struct{}, resp
 // unsent.
 func TestDaemonRun_DoesNotReturnBeforeTheResponderHasShutDownWhenTheContextIsCancelled(t *testing.T) {
 	responder := newStalledResponder()
-	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.1")
 	d.responder = responder
 	d.browser = neverClosesEventsBrowser{}
 
@@ -2296,7 +2306,7 @@ func TestDaemonRun_DoesNotReturnBeforeTheResponderHasShutDownWhenTheContextIsCan
 // still in progress there.
 func TestDaemonRun_DoesNotReturnBeforeTheResponderHasShutDownWhenTheBrowserClosesItsEvents(t *testing.T) {
 	responder := newStalledResponder()
-	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.1")
 	d.responder = responder
 	d.browser = closedEventsBrowser{}
 

@@ -168,8 +168,8 @@ func (t *Trust) pin(uuid string) (trustedPin, bool) {
 
 // pinDER validates that a pin file's inner nodeUuid, filename, and embedded
 // certificate principal all agree (so a renamed/tampered file can't masquerade
-// as another UUID) and returns the certificate DER. Mirrors
-// nvpair-cluster-manager/truststore.go validatePin.
+// as another UUID) and returns the certificate DER. Shares
+// UUIDFromCert with nvpair-cluster-manager/truststore.go validatePin.
 func pinDER(innerUUID, certPem, fileUUID string) ([]byte, error) {
 	if innerUUID != fileUUID {
 		return nil, fmt.Errorf("inner nodeUuid %q != filename %q", innerUUID, fileUUID)
@@ -262,17 +262,47 @@ func ClientTLSConfig(leaf tls.Certificate, pinnedPeerDER []byte) *tls.Config {
 	}
 }
 
+// IsCanonicalUUID reports whether s is a lowercase 8-4-4-4-12 hexadecimal UUID,
+// the only form a node mints. Peer identifiers become filenames in the trust
+// store and map keys everywhere else, so anything else is rejected at the edge.
+func IsCanonicalUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch i {
+		case 8, 13, 18, 23:
+			if s[i] != '-' {
+				return false
+			}
+		default:
+			if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // UUIDFromCert extracts the node UUID from a certificate's URI SAN
-// (urn:nvpair:node:<uuid>, preferred) or its subject CN. Mirrors
-// nvpair-cluster-manager/identity.go uuidFromCert.
+// (urn:nvpair:node:<uuid>, preferred) or its subject CN. Returns "" if the
+// principal is not a canonical UUID, so a certificate with a malformed principal
+// never matches any identifier. This is the single implementation: the cluster
+// manager calls it too, so the writer and every reader agree on what is trusted.
 func UUIDFromCert(cert *x509.Certificate) string {
 	for _, u := range cert.URIs {
 		if u == nil {
 			continue
 		}
 		if s := u.String(); strings.HasPrefix(s, nodeURISANPrefix) {
-			return s[len(nodeURISANPrefix):]
+			if id := s[len(nodeURISANPrefix):]; IsCanonicalUUID(id) {
+				return id
+			}
+			return ""
 		}
 	}
-	return cert.Subject.CommonName
+	if cn := cert.Subject.CommonName; IsCanonicalUUID(cn) {
+		return cn
+	}
+	return ""
 }

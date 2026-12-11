@@ -28,15 +28,15 @@ func TestBrokerDiscoverySubscribe_IncludesCachedLocalHardware(t *testing.T) {
 	var output bytes.Buffer
 	broker := &Broker{codec: NewCodec(&output), store: newDiscoveryStore()}
 	broker.store.Upsert(EnrichedNode{
-		HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+		HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 	}, sourceScanner)
 	info := noderec.NodeInfo{
-		HostUUID: "self", GPUs: []GPUInfo{{Name: "local GPU"}},
+		HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", GPUs: []GPUInfo{{Name: "local GPU"}},
 		CPU: &CPUInfo{Name: "local CPU", Cores: 8}, Memory: &MemoryInfo{TotalBytes: 16384},
 	}
 	receivedAt := time.Now()
 	_, ok := broker.store.AcceptInfo(noderec.NodeInfoEvent{
-		HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+		HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 		Info: info,
 	}, receivedAt)
 	require.True(t, ok)
@@ -85,7 +85,7 @@ func TestBrokerDiscovery_ClientRequestsDoNotWaitForBlockedWorker(t *testing.T) {
 				handlers.Wait()
 			})
 			params, err := json.Marshal(noderec.NodeEvent{Node: noderec.DirectoryNode{
-				HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+				HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
 			}})
 			require.NoError(t, err)
 			handlers.Add(1)
@@ -130,8 +130,8 @@ func TestDiscoveryHardware_IncludesClientWriteWaitInSampleAge(t *testing.T) {
 	broker := &Broker{codec: NewCodec(&output)}
 	wait := holdDiscoveryNotification(t, &broker.subMu, func() {
 		broker.pushNodeInfo(noderec.NodeInfoEvent{
-			HostUUID: "self", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
-			Info: noderec.NodeInfo{HostUUID: "self", TelemetryValid: true, MSSince: 137},
+			HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", DiscoveryRecordID: "local:self", IdentityVerification: noderec.IdentityLocal,
+			Info: noderec.NodeInfo{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", TelemetryValid: true, MSSince: 137},
 		})
 	})
 
@@ -144,9 +144,9 @@ func TestDiscoveryHardware_IncludesClientWriteWaitInSampleAge(t *testing.T) {
 }
 
 func TestLocalNodeInfo_PreservesAgeAcrossDiscoveryLockWait(t *testing.T) {
-	broker := &Broker{nodeID: "self"}
+	broker := &Broker{nodeID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63"}
 	handler := broker.nodeInfoNotificationHandler(0)
-	params := localInfoPayload(t, noderec.NodeInfo{HostUUID: "self", TelemetryValid: true, MSSince: 137}, time.Now())
+	params := localInfoPayload(t, noderec.NodeInfo{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", TelemetryValid: true, MSSince: 137}, time.Now())
 	wait := holdDiscoveryNotification(t, &broker.discoveryMu, func() {
 		handler(noderec.NotifyInfoUpdated, params)
 	})
@@ -159,11 +159,11 @@ func TestLocalNodeInfo_PreservesAgeAcrossDiscoveryLockWait(t *testing.T) {
 func TestManualTelemetry_IncludesDiscoveryLockWaitInSampleAge(t *testing.T) {
 	broker := newManualTestBroker()
 	broker.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, broker.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, broker.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(broker.clusterDir)
 	params, err := json.Marshal(manualNodeStatus{
-		ID: "configured", Address: "192.0.2.20", HostUUID: "peer",
-		DiscoveryRecordID: mesh.PeerRecordID("peer"), IdentityVerification: noderec.IdentityPinned,
+		ID: "configured", Address: "192.0.2.20", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e",
+		DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"), IdentityVerification: noderec.IdentityPinned,
 		TelemetryValid: true, MSSince: 137,
 	})
 	require.NoError(t, err)
@@ -205,12 +205,12 @@ func holdDiscoveryNotification(t *testing.T, mu sync.Locker, notify func()) time
 func TestFanDiscoveryToScheduler_ExcludesPeersWhosePinWasRemoved(t *testing.T) {
 	b := newManualTestBroker()
 	b.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, b.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, b.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(b.clusterDir)
-	b.store.Upsert(EnrichedNode{HostUUID: "peer", DiscoveryRecordID: mesh.PeerRecordID("peer"), IdentityVerification: noderec.IdentityPinned, Trusted: true}, sourceScanner)
+	b.store.Upsert(EnrichedNode{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"), IdentityVerification: noderec.IdentityPinned, Trusted: true}, sourceScanner)
 	var output bytes.Buffer
 	b.setScheduler(&rpcWorker{peer: NewPeer(NewCodec(&output))})
-	clustertrusttest.RemovePeerPin(t, b.clusterDir, "peer")
+	clustertrusttest.RemovePeerPin(t, b.clusterDir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 
 	b.fanDiscoveryToScheduler()
 
@@ -226,7 +226,7 @@ func TestFanDiscoveryToScheduler_ExcludesPeersWhosePinWasRemoved(t *testing.T) {
 // notification and check that it contains only the peer and manual target.
 // A manual configuration authorizes routing without authorizing hardware data.
 func TestFanDiscoveryToScheduler_ExcludesUnverifiedDiscoveries(t *testing.T) {
-	const peerUUID = "peer"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const verifiedName = "verified"
 	const manualID = "configured"
 	brokerSide, schedulerSide := net.Pipe()
@@ -278,41 +278,41 @@ func TestFanDiscoveryToScheduler_ExcludesUnverifiedDiscoveries(t *testing.T) {
 func TestClusterTrustChange_DiscardsVerifiedRecordsAndMeasurements(t *testing.T) {
 	broker := newManualTestBroker()
 	broker.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, broker.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, broker.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	broker.relayDir = relay.NewDirectory()
 	mesh := clustertrust.Open(broker.clusterDir)
 	peer := noderec.DirectoryNode{
-		HostUUID: "peer", ClusterUUID: "peer",
-		DiscoveryRecordID:    mesh.PeerRecordID("peer"),
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e",
+		DiscoveryRecordID:    mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"),
 		IdentityVerification: noderec.IdentityPinned, Trusted: true,
 	}
 	broker.store.Upsert(directoryToEnriched(peer), sourceScanner)
 	broker.relayDir.Apply(noderec.NotifyNodeDiscovered, peer)
 	broker.upsertManualNode(manualNodeStatus{
-		ID: "configured", HostUUID: "peer", DiscoveryRecordID: peer.DiscoveryRecordID,
+		ID: "configured", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: peer.DiscoveryRecordID,
 		IdentityVerification: noderec.IdentityPinned, Address: "192.0.2.20",
 		OllamaUp: true, OllamaPort: 11434, TelemetryValid: true,
 	})
-	broker.ingestTelemetry(sourceScanner, noderec.NodeTelemetry{HostUUID: "peer", TelemetryValid: true})
-	candidate := noderec.DirectoryNode{HostUUID: "peer", DiscoveryRecordID: "candidate", IdentityVerification: noderec.IdentityUnverified}
+	broker.ingestTelemetry(sourceScanner, noderec.NodeTelemetry{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TelemetryValid: true})
+	candidate := noderec.DirectoryNode{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: "candidate", IdentityVerification: noderec.IdentityUnverified}
 	broker.store.Upsert(directoryToEnriched(candidate), sourceScanner)
 	broker.relayDir.Apply(noderec.NotifyNodeDiscovered, candidate)
-	principal := "peer"
+	principal := "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	value := noderec.NodeInfoEvent{
-		HostUUID: "peer", ClusterUUID: "peer", DiscoveryRecordID: peer.DiscoveryRecordID,
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: peer.DiscoveryRecordID,
 		IdentityVerification: noderec.IdentityPinned,
-		Info:                 noderec.NodeInfo{HostUUID: "peer", ClusterUUID: &principal},
+		Info:                 noderec.NodeInfo{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: &principal},
 	}
 	_, infoAccepted := broker.store.AcceptInfo(value, time.Now())
 	require.True(t, infoAccepted)
 
-	clustertrusttest.RemovePeerPin(t, broker.clusterDir, "peer")
+	clustertrusttest.RemovePeerPin(t, broker.clusterDir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	broker.applyClusterTrustChange()
 
 	assert.Empty(t, broker.telemetry.Snapshot(time.Now()))
-	assert.False(t, broker.store.verifiedSource("peer", sourceScanner))
-	assert.False(t, broker.store.verifiedSource("peer", sourceManual))
-	assert.Empty(t, broker.manualAliasForKey("peer"))
+	assert.False(t, broker.store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner))
+	assert.False(t, broker.store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceManual))
+	assert.Empty(t, broker.manualAliasForKey("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"))
 	assert.Equal(t, "configured", broker.manualAliasForKey("manual:configured"))
 	assert.Equal(t, []noderec.DirectoryNode{candidate}, broker.relayDir.Snapshot(""))
 	_, infoAccepted = broker.store.AcceptInfo(value, time.Now())
@@ -322,16 +322,16 @@ func TestClusterTrustChange_DiscardsVerifiedRecordsAndMeasurements(t *testing.T)
 func TestClusterTrustChange_PreservesProofsForUnchangedPins(t *testing.T) {
 	b := newManualTestBroker()
 	b.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, b.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, b.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(b.clusterDir)
-	peer := EnrichedNode{HostUUID: "peer", DiscoveryRecordID: mesh.PeerRecordID("peer"), IdentityVerification: noderec.IdentityPinned, Trusted: true}
+	peer := EnrichedNode{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"), IdentityVerification: noderec.IdentityPinned, Trusted: true}
 	b.store.Upsert(peer, sourceScanner)
-	b.ingestTelemetry(sourceScanner, noderec.NodeTelemetry{HostUUID: "peer", TelemetryValid: true, MSSince: 137})
+	b.ingestTelemetry(sourceScanner, noderec.NodeTelemetry{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TelemetryValid: true, MSSince: 137})
 
-	clustertrusttest.WritePeerPin(t, b.clusterDir, "new-peer")
+	clustertrusttest.WritePeerPin(t, b.clusterDir, "a2a6a0c3-e3d8-49f0-8057-e22853d62821")
 	b.applyClusterTrustChange()
 
-	node, present := b.store.sourceNode("peer", sourceScanner)
+	node, present := b.store.sourceNode("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner)
 	assert.True(t, present)
 	assert.Equal(t, peer, node)
 	samples := b.telemetry.Snapshot(time.Now())
@@ -341,8 +341,8 @@ func TestClusterTrustChange_PreservesProofsForUnchangedPins(t *testing.T) {
 }
 
 func TestClusterTrustChange_FailsWorkloadsForRemovedPeer(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const workloadID = "running-on-peer"
 
 	test := func(name string, sources ...nodeSource) {
@@ -391,8 +391,8 @@ func TestClusterTrustChange_FailsWorkloadsForRemovedPeer(t *testing.T) {
 }
 
 func TestManualNodes_FailsWorkloadsWhenTrustWithdrawalPrecedesNotification(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const manualID = "configured"
 	const manualAddress = "192.0.2.20"
 	const workloadID = "running-on-peer"
@@ -442,8 +442,8 @@ func TestManualNodes_FailsWorkloadsWhenTrustWithdrawalPrecedesNotification(t *te
 }
 
 func TestManualNodes_PreservesWorkloadsAfterUnverifiedUpdateWithCurrentPin(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const manualID = "configured"
 	const manualAddress = "192.0.2.20"
 	const workloadID = "running-on-peer"
@@ -479,8 +479,8 @@ func TestManualNodes_PreservesWorkloadsAfterUnverifiedUpdateWithCurrentPin(t *te
 }
 
 func TestClusterTrustChange_FailsWorkloadsWhenWorkerCleanupPrecedesNotification(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const workloadID = "running-on-peer"
 
 	test := func(name string, source nodeSource, cleanup func(*Broker)) {
@@ -526,8 +526,8 @@ func TestClusterTrustChange_FailsWorkloadsWhenWorkerCleanupPrecedesNotification(
 }
 
 func TestClusterTrustChange_PreservesWorkloadsWhileAnotherSourceIsCurrent(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const clusterID = "cluster"
 	const workloadID = "running-on-peer"
 	const runningState = "running"
@@ -567,8 +567,8 @@ func TestClusterTrustChange_PreservesWorkloadsWhileAnotherSourceIsCurrent(t *tes
 // notifications from that process must not restore them. Independently owned
 // manual entries, cached local inventory, and running workloads must survive.
 func TestScannerRestart_WithdrawsRecordsAndRejectsOldWorkerEvents(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const workloadID = "running-on-peer"
 	const runningState = "running"
 
@@ -639,11 +639,11 @@ func TestManualWorkerRestart_RejectsNotificationsFromPreviousWorker(t *testing.T
 func TestManualNodes_RejectsQueuedProofAfterPinReplacement(t *testing.T) {
 	b := newManualTestBroker()
 	b.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, b.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, b.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(b.clusterDir)
 	status := manualNodeStatus{
-		ID: "configured", HostUUID: "peer", Address: "192.0.2.20",
-		DiscoveryRecordID: mesh.PeerRecordID("peer"), IdentityVerification: noderec.IdentityPinned,
+		ID: "configured", HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", Address: "192.0.2.20",
+		DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"), IdentityVerification: noderec.IdentityPinned,
 		OllamaUp: true, OllamaPort: 11434, TelemetryValid: true,
 	}
 	notify := b.manualNotificationHandler(b.manualGeneration)
@@ -654,18 +654,18 @@ func TestManualNodes_RejectsQueuedProofAfterPinReplacement(t *testing.T) {
 		notify("node/updated", params)
 	}
 	send()
-	require.True(t, b.store.verifiedSource("peer", sourceManual))
-	clustertrusttest.WritePeerPin(t, b.clusterDir, "peer")
+	require.True(t, b.store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceManual))
+	clustertrusttest.WritePeerPin(t, b.clusterDir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 
 	send()
 
-	assert.False(t, b.store.verifiedSource("peer", sourceManual))
+	assert.False(t, b.store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceManual))
 	assert.Empty(t, b.telemetry.Snapshot(time.Now()))
 	assert.Equal(t, "configured", b.manualAliasForKey("manual:configured"))
 	mesh.Refresh()
-	status.DiscoveryRecordID = mesh.PeerRecordID("peer")
+	status.DiscoveryRecordID = mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	send()
-	assert.True(t, b.store.verifiedSource("peer", sourceManual))
+	assert.True(t, b.store.verifiedSource("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceManual))
 	assert.Len(t, b.telemetry.Snapshot(time.Now()), 1)
 }
 
@@ -674,8 +674,8 @@ func TestManualNodes_RejectsQueuedProofAfterPinReplacement(t *testing.T) {
 // measurements belonging to the previous authorization.
 func TestManualNodes_RecordReplacementDiscardsTelemetryBeforeDiscovery(t *testing.T) {
 	const clusterID = "cluster"
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const oldUtilization = uint32(80)
 	const newUtilization = uint32(10)
 
@@ -750,7 +750,7 @@ func TestRelayToEngine_PreservesPeerTerminalUpdateFailure(t *testing.T) {
 	b.setEngineMgr(worker)
 
 	id := json.RawMessage("1")
-	b.relayToEngine(&Message{ID: &id, Method: "engine:remote-update", Params: json.RawMessage(`{"node":"peer","engine":"ollama"}`)})
+	b.relayToEngine(&Message{ID: &id, Method: "engine:remote-update", Params: json.RawMessage(`{"node":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","engine":"ollama"}`)})
 	request, err := manager.Read()
 	require.NoError(t, err)
 	require.Equal(t, "engine:remote-update", request.Method)

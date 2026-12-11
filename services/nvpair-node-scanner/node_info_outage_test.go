@@ -34,14 +34,14 @@ func TestNodeInfoOutage_IsStatedOnceAtEachEnd(t *testing.T) {
 	d := &daemon{}
 
 	for range 3 {
-		d.noteNodeInfo("peer-uuid", "10.0.0.5:14300", false)
+		d.noteNodeInfo("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "10.0.0.5:14300", false)
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "node-info is not answering"), "outage reported")
 	require.Contains(t, logs.String(), "level=WARN", "an unreachable peer must be visible above debug")
 	require.Contains(t, logs.String(), "10.0.0.5:14300", "the report must name where the node was asked")
 
 	for range 2 {
-		d.noteNodeInfo("peer-uuid", "10.0.0.5:14300", true)
+		d.noteNodeInfo("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "10.0.0.5:14300", true)
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "node-info is answering again"), "recovery reported")
 }
@@ -52,7 +52,7 @@ func TestNodeInfoOutage_EmitsNothingWhileAvailabilityIsUnchanged(t *testing.T) {
 	d := &daemon{}
 
 	for range 5 {
-		d.noteNodeInfo("peer-uuid", "10.0.0.5:14300", true)
+		d.noteNodeInfo("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "10.0.0.5:14300", true)
 	}
 	require.Empty(t, logs.Bytes(), "a healthy peer must log nothing")
 }
