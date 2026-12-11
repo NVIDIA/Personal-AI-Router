@@ -1,6 +1,6 @@
 {
   "$comment": "Single source of truth for all version numbers. See VERSIONING.md for bump rules.",
-  "services": "2.22.3",
+  "services": "2.23.0",
   "components": {
     "nvpair-proxy": "1.6.1",
     "nvpair-node-info": "0.14.2",
@@ -10,7 +10,7 @@
     "nvpair-errors": "0.7.8",
     "nvpair-node-settings": "1.0.7",
     "nvpair-ui-broker": "1.9.1",
-    "nvpair-engine-manager": "0.28.4",
+    "nvpair-engine-manager": "0.28.5",
     "nvpair-cluster-manager": "1.2.1",
     "nvpair-job-scheduler": "0.6.2",
     "nvpair-tui": "1.2.2"

@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.20 — Allow more time for llama.cpp updates on macOS (#266)
+
+- PAIR gives llama.cpp up to 30 seconds to report its build on macOS. If the downloaded build takes too long, the update dialog explains the timeout and the current installation stays available.
+
 ## 1.1.19 — Corrected 1.1.8 note on how node lists show a node that shuts down (#253)
 
 - Correction to the 1.1.8 notes: a node that shuts down tells other mDNS caches on the network, such as Bonjour on macOS and Avahi on Linux, to forget it about a second later instead of up to two minutes later. PAIR's own node lists do not use that message, so they do not update immediately. An unpaired node that shuts down usually leaves them about a minute later. A paired node stays in the Overview and the terminal interface's Nodes tab and changes to Offline there, usually one to two minutes after it shuts down. The tray or menu bar window lists only online nodes, so the node leaves it at the same time.
