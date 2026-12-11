@@ -561,13 +561,31 @@ func (r *Responder) sendAnnouncement() {
 	}
 }
 
-// goodbyeMsg builds the TTL=0 PTR+SRV+TXT+A that tells peers to evict our
-// records at once instead of waiting out the record TTL. RFC 6762 §10.1 makes
-// a retraction the announced record with only its RR TTL set to zero, so the
-// records come from the same builders announcementMsg uses — at ttl 0, with
-// its flushCache arguments — never a hand-rolled second copy whose rdata
-// could drift from what the peer actually cached. ifIdx scopes the retraction
-// A records to the addresses announced on the interface the goodbye goes out.
+// goodbyeMsg builds the TTL=0 PTR+SRV+TXT+A that tells mDNS caches on the
+// network, such as the operating system's own responder (Bonjour or Avahi),
+// to drop our records about a second after it arrives instead of keeping them
+// for the record TTL. That second is §10.1's hold on a TTL=0 record, explained
+// below: a cache may keep answering from the record until it ends, and a
+// record another responder refreshes within it survives.
+//
+// PAIR's own directories do not depend on the goodbye: the shared discovery
+// browser's grandcat resolver discards TTL=0 answers without reporting them,
+// so a PAIR peer drops a departed node on its own schedule whether or not the
+// goodbye arrives. The scanner removes an unpaired node from its live
+// directory once the browser expires the node's discovery after missed scans.
+// A paired node that has shut down stays until that expiry too, and goes at
+// the first failed node-info read after it once a minute has passed in which
+// the scanner accepted no node-info response from the node and the proxies on
+// the scanner's computer saw no inference response bytes from it.
+// Removal does not end cluster membership, so the desktop's Overview and the
+// TUI's Nodes tab keep showing a paired node, as Offline.
+//
+// RFC 6762 §10.1 makes a retraction the announced record with only its RR TTL
+// set to zero, so the records come from the same builders announcementMsg
+// uses — at ttl 0, with its flushCache arguments — never a hand-rolled second
+// copy whose rdata could drift from what a cache actually holds. ifIdx scopes
+// the retraction A records to the addresses announced on the interface the
+// goodbye goes out.
 //
 // Why every record type retracts: §10.1, "In the case where a host knows
 // that certain resource record data is about to become invalid (for example,
@@ -581,14 +599,15 @@ func (r *Responder) sendAnnouncement() {
 // arrives and its flush bit does the retracting. Shutdown has no replacement,
 // so §10.1 governs and §10.2 requires the whole set — "it MUST send the
 // entire RRSet" and "The host MUST set the cache-flush bit on all members of
-// the unique RRSet." A goodbye that dropped the flush bit would carry a
-// different rrclass on the wire than the peer cached and would retract
-// nothing, so the unique members keep the bit exactly as announced.
+// the unique RRSet." That second rule is why the unique members keep the bit
+// exactly as announced. The bit is not part of the record class, which §10.2
+// defines as the low fifteen bits of the rrclass field, so it plays no part
+// in matching a retraction to the record a cache holds.
 //
 // Why one goodbye per record instead of repeating §8.3's "at least two
 // unsolicited responses, one second apart": that repetition is §8.3's
 // robustness device for announcements, and §10.1 asks for no such repetition
-// for retractions. The peer's one-second hold on a TTL=0 record — "Queriers
+// for retractions. A querier's one-second hold on a TTL=0 record — "Queriers
 // receiving a Multicast DNS response with a TTL of zero SHOULD NOT
 // immediately delete the record from the cache, but instead record a TTL of
 // 1 and then delete the record one second later" — gives "other cooperating
@@ -623,12 +642,14 @@ var goodbyeSend = func(r *Responder, buf []byte, ifIndex int) error {
 	return r.sendOnInterface(buf, ifIndex, mdnsTargetV4)
 }
 
-// sendGoodbye multicasts goodbyeMsg on every interface so peers evict us at
-// once on shutdown instead of waiting out the record TTL. A lost retraction
-// is operational impact — every peer then resolves this dead node until the
-// record TTL expires — so a goodbye that cannot be serialized or sent on one
-// interface is logged at Warn, the level the desktop configures services at
-// by default, and the other interfaces still retract.
+// sendGoodbye multicasts goodbyeMsg on every interface so mDNS caches on the
+// network drop our records about a second after shutdown instead of keeping
+// them for the record TTL; PAIR peers do not depend on it (see goodbyeMsg). A
+// lost retraction is operational impact — those caches then keep resolving
+// this dead node until the record TTL expires — so a goodbye that cannot be
+// serialized or sent on one interface is logged at Warn, the level the
+// desktop configures services at by default, and the other interfaces still
+// retract.
 func (r *Responder) sendGoodbye() {
 	for ifIdx := range r.ifaces() {
 		buf, err := r.goodbyeMsg(ifIdx).Pack()
