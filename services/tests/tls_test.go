@@ -154,43 +154,14 @@ func freePorts(t *testing.T, count int) []int {
 	return ports
 }
 
-// httpsClientWithCert builds an *http.Client that trusts the test
-// CA and presents the test client cert. Used by mTLS-positive
-// test paths.
-func httpsClientWithCert(t *testing.T, caPEM, clientCertPEM, clientKeyPEM []byte) *http.Client {
+func nodeInfoHTTPSClient(t *testing.T, caPEM []byte, cfg *tls.Config) *http.Client {
 	t.Helper()
 	pool := x509.NewCertPool()
 	require.True(t, pool.AppendCertsFromPEM(caPEM), "CA pool: no certs parsed")
-	cert, err := tls.X509KeyPair(clientCertPEM, clientKeyPEM)
-	require.NoError(t, err, "client keypair")
-	return &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				RootCAs:      pool,
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			},
-		},
-	}
-}
-
-// httpsClientNoCert builds an *http.Client that trusts the test
-// CA but presents no client cert. Used to verify that mTLS
-// rejects unauthenticated clients.
-func httpsClientNoCert(t *testing.T, caPEM []byte) *http.Client {
-	t.Helper()
-	pool := x509.NewCertPool()
-	require.True(t, pool.AppendCertsFromPEM(caPEM), "CA pool: no certs parsed")
-	return &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				RootCAs:    pool,
-				MinVersion: tls.VersionTLS12,
-			},
-		},
-	}
+	cfg.RootCAs = pool
+	transport := &http.Transport{TLSClientConfig: cfg}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Timeout: 5 * time.Second, Transport: transport}
 }
 
 // portReachable does a quick TCP connect to the given port and
@@ -223,7 +194,7 @@ func waitForPort(t *testing.T, host string, port int, timeout time.Duration) {
 	require.FailNow(t, fmt.Sprintf("port %s:%d did not start listening within %s", host, port, timeout))
 }
 
-func TestNodeInfoHTTPS_RequiresClientCertificateWhenConfigured(t *testing.T) {
+func TestNodeInfoMTLS_RequiresHybridKeyExchangeAndTrustedClientCertificate(t *testing.T) {
 	dir := t.TempDir()
 	caPEM, scPEM, skPEM, ccPEM, ckPEM := generateTestPKI(t, "localhost")
 	caPath := writePEM(t, dir, "ca.pem", caPEM)
@@ -249,27 +220,60 @@ func TestNodeInfoHTTPS_RequiresClientCertificateWhenConfigured(t *testing.T) {
 
 	waitForPort(t, "127.0.0.1", tlsPort, 10*time.Second)
 
-	// 1. HTTPS with the right client cert succeeds.
-	client := httpsClientWithCert(t, caPEM, ccPEM, ckPEM)
+	cert, err := tls.X509KeyPair(ccPEM, ckPEM)
+	require.NoError(t, err, "load trusted client keypair")
+	hybridConfig := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+	}
+	trustedClientConfig := hybridConfig.Clone()
+	trustedClientConfig.Certificates = []tls.Certificate{cert}
+	client := nodeInfoHTTPSClient(t, caPEM, trustedClientConfig)
 	url := fmt.Sprintf("https://localhost:%d/v1/node-info", tlsPort)
 	resp, err := client.Get(url)
 	require.NoError(t, err, "authenticated mTLS GET (%v)", url)
-	body, readErr := io.ReadAll(resp.Body)
-	require.NoError(t, readErr)
-	resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode, "authenticated mTLS GET status (%v)", body)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, string(body), "GPUs", "response body missing GPUs key")
-	t.Logf("mTLS-authenticated GET succeeded (%d bytes)", len(body))
+	require.NotNil(t, resp.TLS)
+	assert.Equal(t, uint16(tls.VersionTLS13), resp.TLS.Version)
+	assert.Equal(t, tls.X25519MLKEM768, resp.TLS.CurveID)
 
-	// 2. HTTPS without any client cert fails the handshake.
-	noCertClient := httpsClientNoCert(t, caPEM)
-	if _, err := noCertClient.Get(url); err == nil {
-		require.FailNow(t, "expected unauthenticated GET to fail, got nil error")
-	} else {
-		t.Logf("unauthenticated GET correctly rejected: %v", err)
+	_, _, _, untrustedPEM, untrustedKey := generateTestPKI(t, "localhost")
+	untrustedCert, err := tls.X509KeyPair(untrustedPEM, untrustedKey)
+	require.NoError(t, err, "load untrusted client keypair")
+	untrustedConfig := hybridConfig.Clone()
+	untrustedConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		// Present the untrusted certificate even though its CA wasn't requested.
+		return &untrustedCert, nil
 	}
-
-	// 3. The HTTP port is NOT listening.
+	for _, rejection := range []struct {
+		name   string
+		config *tls.Config
+	}{
+		{name: "no client certificate", config: hybridConfig.Clone()},
+		{name: "untrusted client CA", config: untrustedConfig},
+		{name: "TLS 1.2", config: &tls.Config{
+			Certificates:     []tls.Certificate{cert},
+			MaxVersion:       tls.VersionTLS12,
+			CurvePreferences: []tls.CurveID{tls.X25519},
+		}},
+		{name: "classical-only TLS 1.3", config: &tls.Config{
+			Certificates:     []tls.Certificate{cert},
+			MinVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.X25519},
+		}},
+	} {
+		t.Run(rejection.name, func(t *testing.T) {
+			response, err := nodeInfoHTTPSClient(t, caPEM, rejection.config).Get(url)
+			if response != nil {
+				assert.NoError(t, response.Body.Close())
+			}
+			require.Error(t, err)
+		})
+	}
 	assert.False(t, portReachable("127.0.0.1", httpPort), "HTTP port (%v)", httpPort)
 }
 
@@ -304,13 +308,14 @@ func TestNodeInfoHTTPS_AcceptsPlainHTTPOnSharedListener(t *testing.T) {
 	resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "HTTP GET status")
 
-	// HTTPS works too — server-only TLS, no client cert needed.
-	tlsClient := httpsClientNoCert(t, caPEM)
+	tlsClient := nodeInfoHTTPSClient(t, caPEM, &tls.Config{MaxVersion: tls.VersionTLS12})
 	tlsURL := fmt.Sprintf("https://localhost:%d/v1/node-info", tlsPort)
 	resp, err = tlsClient.Get(tlsURL)
 	require.NoError(t, err, "HTTPS GET (%v)", tlsURL)
 	resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "HTTPS GET status")
+	require.NotNil(t, resp.TLS)
+	assert.Equal(t, uint16(tls.VersionTLS12), resp.TLS.Version)
 }
 
 func TestNodeInfo_UsesPlainHTTPByDefault(t *testing.T) {

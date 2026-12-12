@@ -73,8 +73,8 @@ supplies that field instead. `log/set-level` is also accepted.
 The cert flags follow a bring-your-own contract, validated at startup:
 
 - `--cert` and `--key` must be supplied together; either alone is rejected.
-- `--client-ca` requires `--cert` and `--key`. When set, the server requires and verifies a client certificate (`RequireAndVerifyClientCert`); connections without a trusted client cert are dropped at handshake time.
-- TLS minimum version is pinned to TLS 1.2.
+- `--client-ca` requires `--cert` and `--key`. The server requires TLS 1.3 with hybrid `X25519MLKEM768` key exchange and verifies the client certificate against the configured CA bundle.
+- Server-authenticated HTTPS with `--cert` and `--key` alone supports TLS 1.2 and later.
 
 With operator-supplied `--cert`/`--key` and no `--cluster-dir`, the HTTP listener
 is dropped unless `--accept-http` is passed. Both listeners share the public

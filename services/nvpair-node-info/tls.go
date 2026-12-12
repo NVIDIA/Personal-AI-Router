@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"nvpair-shared/mtls"
 )
 
 // tlsOptions captures the four cert-related CLI knobs the operator
@@ -53,24 +55,16 @@ func (o tlsOptions) validate() error {
 	return nil
 }
 
-// buildTLSConfig loads the cert/key pair from disk and, when a
-// client CA is configured, the trust bundle to verify incoming
-// client certs against. We pin MinVersion to TLS 1.2 because the
-// scanner / manual-nodes clients all run modern Go and there
-// is no reason to accept anything older. ClientAuth is set to
-// RequireAndVerifyClientCert so a connection with no cert (or one
-// signed by something not in our bundle) is dropped at handshake
-// time and never reaches the HTTP layer.
+// buildTLSConfig loads the cert/key pair from disk. With a client CA, the
+// listener requires hybrid key exchange and verifies incoming client
+// certificates against the configured trust bundle.
 func buildTLSConfig(o tlsOptions) (*tls.Config, error) {
 	cert, err := tls.LoadX509KeyPair(o.CertPath, o.KeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("load cert/key: %w", err)
 	}
-	cfg := &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-	}
-	if o.ClientCAPath != "" {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.MutualAuth() {
 		caPEM, err := os.ReadFile(o.ClientCAPath)
 		if err != nil {
 			return nil, fmt.Errorf("read client CA: %w", err)
@@ -79,8 +73,10 @@ func buildTLSConfig(o tlsOptions) (*tls.Config, error) {
 		if !pool.AppendCertsFromPEM(caPEM) {
 			return nil, fmt.Errorf("client CA file %s contains no PEM certificates", o.ClientCAPath)
 		}
+		cfg = mtls.NewConfig()
 		cfg.ClientCAs = pool
 		cfg.ClientAuth = tls.RequireAndVerifyClientCert
 	}
+	cfg.Certificates = []tls.Certificate{cert}
 	return cfg, nil
 }

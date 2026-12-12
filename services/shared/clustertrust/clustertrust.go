@@ -31,6 +31,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"nvpair-shared/mtls"
 )
 
 // nodeURISANPrefix is the URI SAN scheme nvpair-cluster-manager embeds in every
@@ -218,11 +220,10 @@ func (t *Trust) Count() int {
 // failure. Takes the leaf directly so every holder of a cluster identity —
 // nvpair-cluster-manager included — shares this one builder.
 func ServerTLSConfig(leaf tls.Certificate) *tls.Config {
-	return &tls.Config{
-		Certificates: []tls.Certificate{leaf},
-		ClientAuth:   tls.RequireAnyClientCert,
-		MinVersion:   tls.VersionTLS12,
-	}
+	cfg := mtls.NewConfig()
+	cfg.Certificates = []tls.Certificate{leaf}
+	cfg.ClientAuth = tls.RequireAnyClientCert
+	return cfg
 }
 
 // VerifyClientPin reads the authenticated client cert from r, extracts its
@@ -249,17 +250,16 @@ func VerifyClientPin(r *http.Request, match func(uuid string, der []byte) bool) 
 // peer is not a trusted member and must not be contacted, so that lookup is the
 // cluster gate. Takes primitives so nvpair-cluster-manager shares this builder.
 func ClientTLSConfig(leaf tls.Certificate, pinnedPeerDER []byte) *tls.Config {
-	return &tls.Config{
-		Certificates:       []tls.Certificate{leaf},
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true, // CA chain is irrelevant; we pin the exact DER below
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 || !bytes.Equal(rawCerts[0], pinnedPeerDER) {
-				return fmt.Errorf("server cert not pinned")
-			}
-			return nil
-		},
+	cfg := mtls.NewConfig()
+	cfg.Certificates = []tls.Certificate{leaf}
+	cfg.InsecureSkipVerify = true // CA chain is irrelevant; we pin the exact DER below
+	cfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+		if len(rawCerts) == 0 || !bytes.Equal(rawCerts[0], pinnedPeerDER) {
+			return fmt.Errorf("server cert not pinned")
+		}
+		return nil
 	}
+	return cfg
 }
 
 // UUIDFromCert extracts the node UUID from a certificate's URI SAN

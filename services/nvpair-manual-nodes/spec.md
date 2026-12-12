@@ -93,7 +93,7 @@ durable entry list and replays it after a restart (§7.6, §9).
 - Never block the read loop on a probe: the initial probe after `node/add` runs on its own goroutine.
 - Guard all entry state with a single `sync.RWMutex`; hold no lock across an HTTP request.
 - Serialize JSON-RPC writes so frames never interleave (`nvpair-shared/jsonrpc` `Codec` holds a write mutex).
-- Require TLS 1.2 or better on every TLS probe.
+- Require TLS 1.3 with hybrid `X25519MLKEM768` on pinned node-info probes.
 - Exit cleanly on transport EOF, `SIGINT`/`SIGTERM`, or a `shutdown` request.
 
 ## 6. Inputs and Outputs

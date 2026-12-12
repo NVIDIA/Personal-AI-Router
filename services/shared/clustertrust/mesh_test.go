@@ -276,6 +276,9 @@ func TestMeshGate_RequiresMembershipAndPinnedIdentity(t *testing.T) {
 			return 0, err
 		}
 		defer resp.Body.Close()
+		require.NotNil(t, resp.TLS)
+		assert.Equal(t, uint16(tls.VersionTLS13), resp.TLS.Version)
+		assert.Equal(t, tls.X25519MLKEM768, resp.TLS.CurveID)
 		return resp.StatusCode, nil
 	}
 
@@ -307,6 +310,91 @@ func TestMeshGate_RequiresMembershipAndPinnedIdentity(t *testing.T) {
 	// self cannot even build a client to an unpinned stranger (client-side gate).
 	_, ok := selfMesh.ClientTLSConfig(strangerUUID)
 	require.False(t, ok, "must not build a client for an unpinned peer")
+}
+
+func TestClusterMTLS_RejectsIncompatiblePeers(t *testing.T) {
+	const serverUUID = "uuid-server"
+	const clientUUID = "uuid-client"
+
+	serverPEM, serverKey, serverDER := genLeaf(t, serverUUID)
+	clientPEM, clientKey, _ := genLeaf(t, clientUUID)
+	serverLeaf, err := tls.X509KeyPair(serverPEM, serverKey)
+	require.NoError(t, err)
+	clientLeaf, err := tls.X509KeyPair(clientPEM, clientKey)
+	require.NoError(t, err)
+	serverMesh := loadMeshDir(t, serverPEM, serverKey, map[string]string{clientUUID: string(clientPEM)})
+	clientMesh := loadMeshDir(t, clientPEM, clientKey, map[string]string{serverUUID: string(serverPEM)})
+	anyPeerClient, ok := clientMesh.ClientTLSConfigAny()
+	require.True(t, ok)
+
+	get := func(t *testing.T, serverConfig, clientConfig *tls.Config) (*http.Response, error) {
+		t.Helper()
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := serverMesh.VerifyClientPin(r); !ok {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		server.TLS = serverConfig
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		transport := &http.Transport{TLSClientConfig: clientConfig}
+		t.Cleanup(transport.CloseIdleConnections)
+		response, err := (&http.Client{Transport: transport}).Get(server.URL)
+		if response != nil {
+			t.Cleanup(func() { assert.NoError(t, response.Body.Close()) })
+		}
+		return response, err
+	}
+
+	directServer := ServerTLSConfig(serverLeaf)
+	exactPinClient := ClientTLSConfig(clientLeaf, serverDER)
+	t.Run("direct configs negotiate hybrid TLS", func(t *testing.T) {
+		response, err := get(t, directServer, exactPinClient)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusNoContent, response.StatusCode)
+		require.NotNil(t, response.TLS)
+		assert.Equal(t, uint16(tls.VersionTLS13), response.TLS.Version)
+		assert.Equal(t, tls.X25519MLKEM768, response.TLS.CurveID)
+	})
+
+	for _, peer := range []struct {
+		name    string
+		version uint16
+	}{
+		{name: "TLS 1.2", version: tls.VersionTLS12},
+		{name: "classical-only TLS 1.3", version: tls.VersionTLS13},
+	} {
+		t.Run(peer.name, func(t *testing.T) {
+			classicalClient := exactPinClient.Clone()
+			classicalClient.MinVersion = peer.version
+			classicalClient.MaxVersion = peer.version
+			classicalClient.CurvePreferences = []tls.CurveID{tls.X25519}
+
+			classicalServer := directServer.Clone()
+			classicalServer.MinVersion = peer.version
+			classicalServer.MaxVersion = peer.version
+			classicalServer.CurvePreferences = []tls.CurveID{tls.X25519}
+
+			t.Run("direct listener rejects client", func(t *testing.T) {
+				_, err := get(t, directServer, classicalClient)
+				require.Error(t, err)
+			})
+			t.Run("mesh listener rejects client", func(t *testing.T) {
+				_, err := get(t, serverMesh.ServerTLSConfig(), classicalClient)
+				require.Error(t, err)
+			})
+			t.Run("exact-pin client rejects server", func(t *testing.T) {
+				_, err := get(t, classicalServer, exactPinClient)
+				require.Error(t, err)
+			})
+			t.Run("UUID-less client rejects server", func(t *testing.T) {
+				_, err := get(t, classicalServer, anyPeerClient)
+				require.Error(t, err)
+			})
+		})
+	}
 }
 
 // TestMesh_ServerTLSConfig_FollowsMembershipOnOneListener is the server-side half
