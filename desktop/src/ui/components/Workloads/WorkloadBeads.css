@@ -1,0 +1,54 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Composited job-connection beads. One layer per running connection: the
+   element travels the connector path on the compositor (offset-distance) and
+   draws its glow as a gradient, so no SVG primitive is re-rasterized per
+   frame. Sizes here are tuned against the previous blurred SVG bead — the
+   opaque core is small because the old Gaussian made the halo faint rather
+   than large. */
+
+.workload-bead-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+    /* Mirrors the SVG connClip that used to contain the beads: clip at the
+       connector's vertical bounds so a scrolled node card cannot drag a bead
+       over the ContentBar, while lines still bridge left/right freely. */
+    clip-path: inset(0 -9999px);
+}
+
+.workload-bead {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--bead-size, 22px);
+    height: var(--bead-size, 22px);
+    offset-path: var(--bead-path);
+    offset-anchor: center;
+    offset-rotate: 0deg;
+    will-change: transform;
+    /* Stands in for the old three-circle stack under feGaussianBlur:
+       hot centre, solid core, faint wide halo. */
+    background: radial-gradient(circle,
+        rgb(255 255 255 / 0.85) 0 4%,
+        var(--bead-color) 4% 11%,
+        color-mix(in srgb, var(--bead-color) 40%, transparent) 11% 30%,
+        transparent 100%);
+    animation: workload-bead-travel var(--bead-dur, 1s) linear infinite;
+}
+
+.workload-bead--reverse {
+    animation-direction: reverse;
+}
+
+@keyframes workload-bead-travel {
+    from { offset-distance: 0%; }
+    to { offset-distance: 100%; }
+}
