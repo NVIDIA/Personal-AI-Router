@@ -15,6 +15,7 @@ import type {
     EngineCommandPayload
 } from '@/shared/types/engine-api'
 import type { EngineProgress, EngineType } from '@/shared/types/engines'
+import { EngineCapabilities } from '@/ui/constants/engine-capabilities'
 import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
 import { useEngineStatusStore } from '@/ui/stores/engine-status.store'
 import { useOverviewUiStore } from '@/ui/stores/overview-ui.store'
@@ -89,15 +90,20 @@ export interface IEngineApi {
 
 function fireCommand(transport: ServiceTransport, payload: EngineCommandPayload): void {
     // Remember the user's setup interaction across the backend's install/start
-    // reports. Only an awaiting-model report opens the picker; a saved model
-    // resuming normally needs no intervention. This covers onboarding and Retry
-    // as well as both engine switches.
+    // reports. Only an engine that can be enabled with no model chosen and then
+    // reports `awaiting-model` has a model to ask for, and only that report opens
+    // the picker; a saved model resuming normally needs no intervention. An engine
+    // that always starts on a model (Strata) has nothing to ask, so remembering the
+    // click would leave an intent no backend state can ever clear. This covers
+    // onboarding and Retry as well as both engine switches.
     if (
-        payload.engineType === 'vllm' &&
+        EngineCapabilities[payload.engineType]?.startsAwaitingModel &&
         (payload.command === 'install' ||
             (payload.command === 'toggle' &&
-                useEngineStatusStore.getState().statusByNode.get(payload.nodeId)?.get('vllm')
-                    ?.processStatus === 'stopped'))
+                useEngineStatusStore
+                    .getState()
+                    .statusByNode.get(payload.nodeId)
+                    ?.get(payload.engineType)?.processStatus === 'stopped'))
     ) {
         useOverviewUiStore.getState().requestModelSelection(payload.nodeId)
     }

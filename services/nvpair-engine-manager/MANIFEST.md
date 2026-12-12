@@ -43,11 +43,20 @@ An invalid existing override is left intact and the save fails.
 ## Top-level fields
 
 For editable launch settings, `runtime.editable_launch` declares optional
-`fixed_args`, command-mode `start_index` (default zero), and `controls` that
-bind an engine's syntax to PAIR's policy fields. The bundled manifests reference
+`fixed_args`, command-mode `start_index` (default zero), optional
+`reserved_flags`, and `controls` that bind an engine's syntax to PAIR's policy
+fields. The bundled manifests reference
 [manifest.schema.json](manifest.schema.json) for editor validation. Engine-manager
 also validates bindings at load, including cross-control constraints that JSON
 Schema does not express. Unknown properties inside `editable_launch` are errors.
+
+`fixed_args` are emitted before anything the user supplies, and most engines
+honour the last occurrence of a flag, so a value-bearing fixed flag can be
+undone by the same flag appearing later. `reserved_flags` names those flags: a
+user argument that repeats one is refused when settings are saved, in either
+`--name value` or `--name=value` spelling, including after a `--` separator. A
+reserved flag must also appear in `fixed_args` - the list protects a policy PAIR
+sets, it is not a way to restrict the user for no reason.
 
 ```json
 "editable_launch": {
@@ -73,6 +82,7 @@ PAIR has a small, fixed policy surface:
 | --- | --- |
 | `server.port` | Integer 1–65535, synchronized with the server-port field. |
 | `server.host` | Managed loopback host, keeping direct engine access behind the proxy. |
+| `network.access` | Strata's share kind: `local` (loopback) or `lan` (every interface address, no API key). Engines whose launch templates carry no `{host}` placeholder bind this instead of `server.host`. |
 | `cors.origins` | Comma-separated origin list, normalized and validated; changes are local-only. |
 | `cors.enabled` | Explicit boolean, normalized to `true` or `false`; changes are local-only. |
 
@@ -182,6 +192,12 @@ PAIR cannot replace for them. Two separate removals have to leave them alone:
    data directory. Nothing can exempt a subdirectory of it, so the only defense
    is for `models_dir` to resolve somewhere else entirely.
 
+An engine may also declare no `models_dir` at all when it places its library
+where the engine's own settings decide (Strata does). That is legal only while
+`uninstall.remove` is absent too: no declared deletion, no store to protect.
+Bundled manifests must never pin a personal library path the engine does not
+use; that only splits the library in two.
+
 That second one is why `models_dir` must be a literal path. By default,
 `{install_dir}` is inside the app data root, so any store derived from it is
 destroyed when a user uninstalls the app. A platform may declare an external
@@ -234,6 +250,11 @@ applies to the host the test runs on.
 | `ready` | probe | no | Readiness probe; `start` waits for it before reporting Running. |
 | `stop` | object | no | Process mode: `signal` (`"term"` default, or `"kill"`) + `grace_s` (seconds before force-kill). Command mode: `cmd` (argv) to bring the engine down. |
 | `health` | probe | no | Periodic liveness probe while Running; `interval_s` between checks. |
+| `adopt_ports` | int[] | no | Extra loopback ports (typically the engine's vendor stock port) probed to discover an instance the user started outside PAIR. Only valid when `ready` carries a `json_match`: the body must positively identify the listener as this engine, so a foreign service on a shared port is never adopted. A discovered instance reports Running+adopted; PAIR never starts or stops it. |
+| `adopt_port_files` | object | no | Port nomination from JSON state files the engine writes while it runs: `globs` (expanded with manifest path rules) match per-instance files, `port_field` (default `port`) names the integer port inside. A glob that names an environment variable the user has not set is skipped rather than expanded, so a manifest can list every place the engine might keep state (`~/.local/state/app/runtime/*.ready.json` and `$XDG_STATE_HOME/app/runtime/*.ready.json`) without reading the filesystem root on every probe. Nomination only - the same `json_match` identity probe decides every candidate, so a stale file costs one failed probe and a reused port stays foreign. Same `ready`+`json_match` requirement as `adopt_ports`. Optional `instance_info` (`config_dirs`, `strip_prefix`, `args_field` default `args`, `model_field`) links each adopted instance to the engine's own launch config by file name (ready-file base name minus `strip_prefix` minus a trailing hex token, plus `.json` in `config_dirs`, which are tried in order for the same reason `globs` may name more than one root); the settings page then shows that instance's real port, host, model and arguments read-only - display only, PAIR never applies them. The config enriches the row rather than qualifying it: an instance the engine's own app started has no launch config, and the ready file's own fields are shown. |
+| `block_start_files` | object | no | Refuses a start while a JSON state file the engine writes for a running instance still names a live process: the engine already serves under another owner (a desktop app, another launcher) and a second instance would collide. `globs` (expanded with manifest path rules, a glob naming an unset environment variable skipped; empty lists disable the block in a user override, as for `adopt_port_files`; at most 64 markers per glob are examined) match per-instance markers, `pid_field` (default `pid`) names the integer PID inside, `started_field` optionally names that PID's recorded creation time and is compared on Windows only (FILETIME ticks, so a number that was recycled does not count; on unix liveness is PID existence alone, and a stale marker whose number was recycled can block until the engine's own stop clears the file). Markers without a PID (an owner mid-launch) never block, dead, unreadable, or malformed markers are ignored, and PAIR never deletes one. A live foreign instance that has finished starting is usually adopted as Running through `adopt_port_files` anyway; the block mainly guards the window where it is not yet identifiable by its health probe. |
+| `loaded_model_files` | object | no | What a running instance serves, read from JSON the engine wrote for itself, used only when the engine's own model query fails. It exists for an engine that will not say: an instance the person started themselves keeps an API key, so `/health` answers and `GET /v1/models` is a 401, while the runtime record the engine keeps for its own launcher still names the model. `globs` (expanded with manifest path rules, a glob naming an unset environment variable skipped, empty lists disabling the fallback in a user override as for `adopt_port_files`) match per-instance files; `port_field` names the integer port that record's instance listens on and `field` the model name (a string or an array of strings, and a dot-separated key is followed). `port_field` is required, not optional: with one record per instance, a fallback that ignored the port would report another instance's model as this engine's. Unreadable, malformed and foreign-port records are skipped, and nothing here authenticates to the engine, so a name the engine answers by but never recorded is not reported. |
+| `cli_component` | object | no | The engine's control CLI inside a component the engine replaces wholesale, found through the pointer file the engine keeps for it. It exists because an engine may store its CLI under a folder named for its version, which its own updater replaces, so a fixed manifest path would name a version that no longer exists: Strata keeps `components/control/<version>/bin/strata` and writes `components/control/active.json` for it, and a person who installed only Strata's desktop app has a working CLI at no other path. `pointer_files` are tried in order (expanded with manifest path rules, a path naming an environment variable the user did not set skipped, an empty list disabling the resolution in a user override as for `adopt_port_files`); a pointer file's `folder_field` names the folder to enter, relative to the pointer itself, and `entry` the tool inside it, slash-separated (a platform block gives `bin/strata.cmd` on Windows). The folder name must be a plain name: one carrying a separator or a `..` hop is refused, since PAIR executes what the path resolves to. A match means the engine is installed, so the status probe runs for it; a pointer that cannot be read, names a folder that does not exist, or names one the engine has not finished writing resolves to nothing, which reports the engine as not installed rather than half-present. Detect paths are always tried first, so a CLI the person installed themselves stays the one PAIR runs. Requires `mode` `"command"` with a `cli`, since the resolved path is what `{cli}` becomes. |
 
 A **probe** is `{ "http": "<url>", "status": <int>, "timeout_s": <int>, "interval_s": <int> }`
 or `{ "tcp": "<host:port>", ... }`. `status` defaults to `200`. Prefer
@@ -286,8 +307,11 @@ Exactly one of `http`, `cmd`, `remove_path`, `hf_cache`, or `launch_model`:
   refusing when it cannot tell, and holds the engine's operation lock until the
   removal and any rollback of the launch settings are done.
 - **`launch_model`** — switch the model an engine serves, for an engine with no
-  load call because the model is a launch argument (vLLM). `launch_model.flag`
-  names the flag (`"--model"`). The action takes `{"model": "<id>"}` (a
+  load call because the model is a launch argument (vLLM, Strata). `launch_model.flag`
+  names the flag (`"--model"`); where the engine names its model with a pair of
+  launch flags, `launch_model.family_flag` names the second (Strata: `"--family"`)
+  and the id is split at its first `/`, so `family/quant` writes both. The
+  action takes `{"model": "<id>"}` (a
   Hugging Face id such as `org/name`; anything that could be read as a flag, a
   path or a shell fragment is refused), writes it into the saved launch
   settings exactly as the settings editor would, and restarts a running engine

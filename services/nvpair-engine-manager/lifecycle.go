@@ -223,6 +223,14 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	if !pathInstalled {
 		return fmt.Errorf("engine %q is not installed", engine)
 	}
+	// About to run an instance of PAIR's own, so give it the model the engine
+	// picks for this hardware if nobody chose one. Nothing above wrote to the
+	// engine's settings, and an adopted instance returned with its own model.
+	if err := e.seedStrataLaunchModel(ctx, st, engine); err != nil {
+		slog.Warn("could not ask the engine which model fits this computer; starting on the manifest's",
+			"engine", engine, "error", err)
+	}
+	rt = st.plat.Runtime
 	// An engine whose model is a launch argument cannot start without one. vLLM
 	// would serve, and first download, a default model of its own instead.
 	if flag := modelLaunchFlag(st.manifest); flag != "" {
@@ -243,8 +251,8 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	vars := st.pathVars()
 	vars["host"] = effectiveBind(rt.Bind, opts.Bind)
 	vars["port"] = strconv.Itoa(port)
-	if rt.CLI != "" {
-		vars["cli"] = expandPath(rt.CLI)
+	if cli := st.resolvedCLI(rt); cli != "" {
+		vars["cli"] = cli
 	}
 
 	// Report the start while it runs, which for vLLM can be minutes of
@@ -298,6 +306,17 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 }
 
 func (e *Executor) bringUp(ctx context.Context, st *engineState, engine string, rt Runtime, port int, vars map[string]string, allowLanBind bool) error {
+	// A live marker the engine wrote under another owner means a second
+	// instance here would collide with it; the marker's own stop belongs to
+	// that owner, so refuse rather than double-serve.
+	if bsf := rt.BlockStartFiles; bsf != nil && len(bsf.Globs) > 0 {
+		if marker := blockingStartMarker(bsf); marker != "" {
+			slog.Info("start blocked by a live engine marker", "engine", engine, "marker", marker)
+			err := fmt.Errorf("%s is already serving elsewhere (app or another launcher); stop it first", st.manifest.DisplayName)
+			e.reportStartFailedUnlessShuttingDown(ctx, engine, err)
+			return err
+		}
+	}
 	if rt.modeOrDefault() == "command" {
 		return e.bringUpCommand(ctx, st, engine, rt, port, vars, allowLanBind)
 	}
@@ -578,6 +597,16 @@ func (e *Executor) doStop(st *engineState, engine string) error {
 	port := st.port
 	adopted := st.adopted
 	binPath := st.binPath
+	// A command-mode engine adopted on a port PAIR does not own belongs to whoever
+	// started it, so PAIR's stop command must not run: it would end an instance PAIR
+	// never started, as with Strata the user launched themselves. An engine adopted
+	// without a recorded port is not evidence of that, so its stop command still
+	// runs; that is how PAIR stops an adopted LM Studio.
+	if mode == "command" && adopted && rt.Port != 0 && port != 0 && port != rt.Port {
+		st.mu.Unlock()
+		e.emitState(engine)
+		return fmt.Errorf("cannot stop engine %q: it is running under external management; stop it in its own application, then retry", engine)
+	}
 	if mode != "command" && proc == nil {
 		st.mu.Unlock()
 		if adopted {
@@ -655,8 +684,8 @@ func (e *Executor) runCommandStop(st *engineState, engine string, rt Runtime, po
 	}
 	vars := st.pathVars()
 	vars["port"] = strconv.Itoa(port)
-	if rt.CLI != "" {
-		vars["cli"] = expandPath(rt.CLI)
+	if cli := st.resolvedCLI(rt); cli != "" {
+		vars["cli"] = cli
 	}
 	argv, err := resolveArgs(sp.Cmd, vars)
 	if err != nil {

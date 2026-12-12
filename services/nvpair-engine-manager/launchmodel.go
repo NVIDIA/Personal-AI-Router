@@ -163,9 +163,25 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 		if !current.Editable {
 			return fmt.Errorf("the launch settings of engine %q cannot be changed: %s", engine, current.Reason)
 		}
-		text, changed, err := withLaunchFlag(current.LaunchText, spec.Flag, model)
+		modelValue, familyValue := model, ""
+		if spec.FamilyFlag != "" {
+			var err error
+			familyValue, modelValue, err = splitFamilyModel(model)
+			if err != nil {
+				return err
+			}
+		}
+		text, changed, err := withLaunchFlag(current.LaunchText, spec.Flag, modelValue)
 		if err != nil {
 			return err
+		}
+		if spec.FamilyFlag != "" && familyValue != "" {
+			var familyChanged bool
+			text, familyChanged, err = withLaunchFlag(text, spec.FamilyFlag, familyValue)
+			if err != nil {
+				return err
+			}
+			changed = changed || familyChanged
 		}
 		if !changed && current.Running {
 			return nil
@@ -224,6 +240,25 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 		Restarted bool   `json:"restarted"`
 		Stopped   bool   `json:"stopped,omitempty"`
 	}{model, restarted, stopped})
+}
+
+// splitFamilyModel names a model for the two flags an engine takes in place of
+// one model id: the family it belongs to and the quantization of it to load.
+// Strata reports its installed models as the slugs of the run configs written
+// for them, such as inkling-2-mini-gsq-rco-iq3_s, so an id taken from there and
+// cut at a "/" that is not in it yields the slug as family and an empty
+// quantization. PAIR has already committed the launch text by then, so the model
+// that was serving is stopped and the engine comes back refusing to start at
+// all, on a family it has never heard of, in a failure that never names the
+// model a person picked. A name that does not carry both parts is refused here,
+// before anything is written or stopped.
+func splitFamilyModel(model string) (family, value string, err error) {
+	family, value, found := strings.Cut(model, "/")
+	if !found || family == "" || value == "" {
+		return "", "", fmt.Errorf(
+			"%q does not name a model the way this engine needs it: a family and a model, as \"<family>/<model>\"", model)
+	}
+	return family, value, nil
 }
 
 // withLaunchFlag returns launch text with flag set to value. Every existing
@@ -292,12 +327,22 @@ func dropLaunchFlag(tokens []string, flag string) (rest []string, at int) {
 // modelLaunchFlag is the flag an engine's launch_model action writes, or "" for
 // an engine that does not choose its model by launch argument.
 func modelLaunchFlag(m *Manifest) string {
-	for _, act := range m.Actions {
-		if act.LaunchModel != nil {
-			return act.LaunchModel.Flag
-		}
+	if spec := modelLaunchSpec(m); spec != nil {
+		return spec.Flag
 	}
 	return ""
+}
+
+// modelLaunchSpec is the launch_model action's flags, or nil for an engine that
+// does not choose its model by launch argument. Strata names a family as well,
+// so a caller that writes the model needs both halves.
+func modelLaunchSpec(m *Manifest) *ActionLaunchModel {
+	for _, act := range m.Actions {
+		if act.LaunchModel != nil {
+			return act.LaunchModel
+		}
+	}
+	return nil
 }
 
 // ejectByStopping ejects the served model by stopping the engine, which is the

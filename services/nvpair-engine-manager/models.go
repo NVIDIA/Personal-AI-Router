@@ -185,6 +185,11 @@ func (e *Executor) modelsResult(ctx context.Context) (ModelsResult, error) {
 				// A successful query — even an empty result — records the key so a
 				// consumer can tell "running, nothing loaded" apart from "unknown".
 				r.loaded, r.loadedOK = e.queryModelList(ctx, name, "loaded_models", loadedSpec)
+				if !r.loadedOK {
+					// A refused query is not an unknown answer when the engine wrote
+					// the answer down for itself.
+					r.loaded, r.loadedOK = e.loadedModelsFromStateFiles(name, st.Port)
+				}
 			}
 			perEngine[i] = r
 		})
@@ -249,6 +254,13 @@ func (e *Executor) loadedOnlyEngineModels(ctx context.Context, name string, st E
 	raw, err := e.Action(ctx, name, "loaded_models", nil)
 	if err != nil {
 		slog.Debug("engine:models loaded_models failed", "engine", name, "err", err)
+		if models, ok := e.loadedModelsFromStateFiles(name, st.Port); ok {
+			// The engine's own record names one model per instance and no alias, so
+			// the names it answers to and the models in its inventory are the same
+			// answer read this way.
+			r.advertised, r.advertisedOK = models, true
+			r.loaded, r.loadedOK = models, true
+		}
 		return r
 	}
 	r.advertised, r.advertisedOK = extractStringsResult(raw, loadedSpec)

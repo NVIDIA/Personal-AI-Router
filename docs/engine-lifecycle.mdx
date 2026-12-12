@@ -9,9 +9,10 @@ SPDX-License-Identifier: Apache-2.0
 */}
 
 An **engine** is the local inference runtime NVIDIA PAIR uses to
-run models. Today that means Ollama, LM Studio, llama.cpp, or vLLM on a given machine.
-PAIR can install and run those engines for you or use an existing installation
-it recognizes. This page explains what you can
+run models. Today that means Ollama, LM Studio, llama.cpp, vLLM, or Strata on a given machine.
+PAIR installs and runs Ollama, LM Studio, llama.cpp, and vLLM for you; for
+Strata it runs the copy you installed. It can also work with a supported
+existing Ollama, LM Studio, or Strata installation. This page explains what you can
 expect when you install, start, stop, or remove an engine, and how to move one
 to a newer release.
 
@@ -80,7 +81,16 @@ When you install an engine, consider the following:
   normally do not need a separate start step right after install.
 - If Ollama or LM Studio is already running on the machine, PAIR can **adopt**
   that install instead of downloading another copy. Adoption helps when the
-  usual engine port is already in use.
+  usual engine port is already in use. PAIR also finds a **Strata** you
+  started yourself in a terminal, on whatever port it is listening on,
+  because its health endpoint identifies it. While a Strata you started
+  outside PAIR is running, its **Settings** page shows the port, model and
+  launch arguments from Strata's own state files, read-only - PAIR displays
+  what the instance actually runs with, and never changes it. Those files are
+  also how PAIR learns which model it serves: an instance you started keeps an
+  API key, so it answers no question about its own model, and without that
+  record PAIR would list Strata as running with nothing loaded and could not
+  route inference to it.
 - When PAIR installs llama.cpp, Windows and Linux download fixed
   checksum-pinned CUDA server/runtime archives. Apple silicon Macs download the
   standard Metal-enabled archive, and Intel Macs download the CPU-only build,
@@ -145,6 +155,54 @@ When you install an engine, consider the following:
   a saved selection leaves the enabled engine waiting for another model. vLLM
   does not unload automatically after inactivity. Use **Eject** to release its
   memory.
+
+- Strata is detected when a `strata` CLI is already installed at a known
+  location: `~/.local/bin/strata` on Linux and on an Apple Silicon Mac, where
+  Strata's terminal installer creates it, and on Windows the terminal install's
+  `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`, which the PowerShell
+  one-line installer creates. Installing only Strata's own desktop app counts
+  too: that app keeps its command-line tool in a component folder named for its
+  version and replaces it whenever it updates, so PAIR asks the app's own record
+  which version is live instead of naming a folder that the next update removes.
+  That record sits under Strata's data folder, so the app is found wherever the
+  person installed it. PAIR offers Strata on four systems: Linux on x64
+  and arm64, Windows on x64, and Apple Silicon macOS, because those are the
+  systems Strata itself ships for. Its Mac package is Apple Silicon only and its
+  Windows installer requires AMD64, so an Intel Mac or a Windows on ARM machine
+  is not offered Strata at all. Strata's desktop app comes only for Windows x64,
+  Linux x86-64, and Apple Silicon macOS, while its terminal also runs on Linux
+  arm64 - an NVIDIA DGX Spark, for example - so on those machines PAIR works
+  with the terminal install, which is the only one there is. PAIR does not
+  install or uninstall Strata: that engine updates itself, on the vendor's
+  schedule and into the place the person chose, and a copy PAIR kept would
+  disagree with it from the first update. A Strata kept in another place stays
+  reachable through a user manifest in the per-user `engines/` directory that
+  points the CLI at that copy. While Strata already serves under its desktop app
+  or another launcher, PAIR refuses **Start** until that owner stops it; PAIR
+  never deletes another launcher's state files. PAIR sends the saved launch text
+  as it stands, and Strata downloads any model that text names and the machine
+  does not already have, so set it to a model that is installed: `strata models
+  list` names them, and `strata launch --plan ...` reports what a launch would
+  do without starting a server or fetching anything. `strata launch` starts the
+  server detached, so PAIR drives it through its CLI and follows the server's
+  health endpoint instead of owning the process, and stop and **Eject** go
+  through `strata launch --stop --preset pair`, naming the launch PAIR started:
+  a bare `strata launch --stop` ends every Strata launch on the machine, which
+  would take down a model the user loaded themselves. Naming that launch also
+  saves it as a Strata preset called `pair`, which is how Strata's own app and
+  terminal list it, so a PAIR-managed instance appears among the presets there
+  rather than as an anonymous one. Strata serves one model per instance, named
+  by a family and quantization pair, such as `qwen/q2_0`. The pairs PAIR offers
+  come from that install's own CLI rather than a list PAIR keeps, because the
+  vendor adds families and quantizations faster than PAIR releases and a list PAIR
+  kept would name models the install refuses. No sizes are shown, because that
+  engine states a size only for an individual model and PAIR does not guess one.
+  **Load** switches models by restarting the engine, and downloads run while the
+  engine is stopped. On a machine where nobody has chosen a model yet, the first
+  start asks that Strata which of its models fits the computer it is on and
+  starts on that, rather than on a size PAIR guessed when it was built; the
+  answer is saved as the engine's launch settings, so it is visible and editable,
+  and any model you choose yourself is never replaced.
 
 PAIR-managed llama.cpp models sleep after five minutes without inference work.
 This releases model and KV-cache memory, and the next request wakes the model
@@ -236,6 +294,7 @@ the TUI's engine list.
 | LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation. If the daemon is still running after a PAIR reinstall, PAIR verifies that the running executable belongs to the retained installation before offering **Update**. |
 | llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. A CUDA build can move to a newer CUDA release with the same major version, such as 13.4 to 13.5, when both the server and CUDA runtime archives are published for it. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
 | vLLM | For a managed install, the newest stable release with compatible packages. Linux needs a wheel supported by the installed NVIDIA driver. Apple Silicon needs matching vLLM and vLLM-Metal wheels. For an external install, PAIR checks the upstream release for that platform. |
+| Strata | None. PAIR neither checks for nor applies Strata updates, so no update notice appears where Strata runs. Move Strata to a newer release with Strata's own installer; PAIR then starts the newer copy from the same location. |
 
 If you change the NVIDIA driver after PAIR offers a vLLM update, **Update**
 checks whether the driver can still run the offered wheel. If it can, the
@@ -283,6 +342,10 @@ controlled:
   the engine in its own application first if you want PAIR to manage it fully.
 - **LM Studio** publishes an official stop command, so PAIR can stop an adopted
   instance that way and restart it on the port you chose.
+- **Strata** that you launched yourself stays yours. PAIR lists it as running
+  on the port it found it on, but Stop is refused, because running Strata's
+  own stop command would end an instance PAIR never started. Stop it in your
+  terminal when you want it down.
 
 Refer to [Engines and Ports](architecture.mdx#engines-and-ports) in the
 architecture guide.

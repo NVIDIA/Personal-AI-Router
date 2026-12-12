@@ -159,13 +159,38 @@ var modelWires = map[string]modelWire{
 		"delete": modelOnly("delete_model"),
 		"pull":   modelOnly("pull_model"),
 	},
+	// Strata serves one model per instance and names it as a family and quant
+	// pair: a "family/quant" id is split into --family/--model by the
+	// manifest's launch_model (load) and by the pull runner (pull), so the
+	// operations carry the whole id here. It has no delete entry on purpose;
+	// see noModelOp.
+	engines.NameStrata: {
+		"load": modelOnly("load_model"),
+		// Stopping the instance is the only way to free Strata's model, and
+		// that is what this manifest's unload_model does.
+		"unload": modelOnly("unload_model"),
+		"pull":   nameAndModel("pull_model"),
+	},
+}
+
+// noModelOp says why an engine cannot perform one of the model operations at
+// all, in the words to show rather than sending it an action it does not
+// declare. Leaving an operation out of an engine's wire map would report a
+// broken key ("unknown model operation"), which points a person at a fault in
+// PAIR when the truth is about the engine.
+var noModelOp = map[string]map[string]string{
+	engines.NameStrata: {
+		"delete": "Strata keeps models in a model library you chose yourself, and PAIR does not delete files from it",
+	},
 }
 
 // pullsWhileStopped are the engines whose download does not go through their
-// server: vLLM downloads into the Hugging Face cache with its own tool. It
-// mirrors the desktop's modelOpsWhenStopped capability.
+// server: vLLM downloads into the Hugging Face cache with its own tool, and
+// Strata's install command fetches model and engine components with the
+// instance down. It mirrors the desktop's modelOpsWhenStopped capability.
 var pullsWhileStopped = map[string]bool{
-	engines.NameVLLM: true,
+	engines.NameVLLM:   true,
+	engines.NameStrata: true,
 }
 
 // downloadExamples show what a download name looks like for each engine. The
@@ -176,6 +201,7 @@ var downloadExamples = map[string]string{
 	engines.NameLMStudio: "lmstudio-community/Qwen3-8B-GGUF",
 	engines.NameLlamaCPP: "ggml-org/gemma-3-1b-it-GGUF:Q4_K_M",
 	engines.NameVLLM:     "Qwen/Qwen3.5-4B",
+	engines.NameStrata:   "qwen/q2_0",
 }
 
 // downloadPrompt is the placeholder for the download-by-name field, with an
@@ -212,6 +238,9 @@ func modelActionWire(engine, op, model string) (map[string]any, error) {
 	}
 	build, ok := wire[op]
 	if !ok {
+		if why, cannot := noModelOp[engine][op]; cannot {
+			return nil, fmt.Errorf("%s: %s", engine, why)
+		}
 		return nil, fmt.Errorf("unknown model operation %q", op)
 	}
 	action, params := build(model)

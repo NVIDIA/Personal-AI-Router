@@ -38,6 +38,18 @@ func setEnvironmentValue(env map[string]string, key, value string) {
 	env[key] = value
 }
 
+// reservedFlagToken returns the reserved flag a literal argument spells, in
+// either syntax an option parser accepts ("--name value" or "--name=value"), or
+// "" when the argument is free.
+func reservedFlagToken(reserved []string, token string) string {
+	for _, flag := range reserved {
+		if token == flag || strings.HasPrefix(token, flag+"=") {
+			return flag
+		}
+	}
+	return ""
+}
+
 // launchArguments applies saved arguments to a manifest command. Settings
 // validation checks the editable policy before a launch; readers can also use
 // this composition without detecting or starting an engine.
