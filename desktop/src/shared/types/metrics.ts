@@ -3,13 +3,17 @@
 
 export interface GpuMetricValue {
     id: string // GPU ID from topology
-    value: number // percentage
+    // Percentage, or absent when the node reported no reading for this GPU.
+    // Not measuring is a different claim from measuring and finding zero.
+    value?: number
 }
 
 export interface NodeItemMetricsEntry {
     timestamp: number // milliseconds since epoch
-    cpuUtilization: number // percentage
-    memoryUsage: number // percentage
+    // Percentage, or absent when the node reported no CPU measurement at all.
+    cpuUtilization?: number
+    // Percentage, or absent when the node reported no system memory measurement.
+    memoryUsage?: number
     gpuUtilization: GpuMetricValue[] // percentage per GPU
     gpuVramUsage: GpuMetricValue[] // percentage per GPU
 }

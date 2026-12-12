@@ -4,6 +4,7 @@
 import { memo } from 'react'
 import { Flex, Stack, Text } from '@nvidia/foundations-react-core'
 import type { CpuFallbackInfo, GpuInfo } from '@/ui/types/node-hardware'
+import { formatMetricPercent } from '@/ui/utils/metric-value'
 
 const dotSize = '10px'
 
@@ -38,7 +39,9 @@ function NodeChartLegend({
                         <Text kind="body/regular/sm" className="text-subtle-color">
                             CPU
                         </Text>
-                        <Text kind="body/semibold/sm">{cpuFallbackInfo.usage}%</Text>
+                        <Text kind="body/semibold/sm">
+                            {formatMetricPercent(cpuFallbackInfo.usage)}
+                        </Text>
                     </Flex>
                 </Flex>
                 <Flex align="center" gap="2">
@@ -66,7 +69,7 @@ function NodeChartLegend({
                             <Text kind="body/regular/sm" className="text-subtle-color">
                                 Usage
                             </Text>
-                            <Text kind="body/semibold/sm">{gpu.usage}%</Text>
+                            <Text kind="body/semibold/sm">{formatMetricPercent(gpu.usage)}</Text>
                         </Flex>
                     </Flex>
                     <Flex align="center" gap="2">

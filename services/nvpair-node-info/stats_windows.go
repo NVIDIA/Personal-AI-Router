@@ -109,7 +109,7 @@ var (
 	procPdhGetFormattedCounterArrayW = modPDH.NewProc("PdhGetFormattedCounterArrayW")
 	procPdhCloseQuery                = modPDH.NewProc("PdhCloseQuery")
 
-	modKernel32             = windows.NewLazySystemDLL("kernel32.dll")
+	modKernel32              = windows.NewLazySystemDLL("kernel32.dll")
 	procGlobalMemoryStatusEx = modKernel32.NewProc("GlobalMemoryStatusEx")
 
 	// Per-counter "unavailable" latches. Set once on first
@@ -178,6 +178,10 @@ func luidKey(low uint32, high int32) string {
 // non-nil and Snapshot() returns a zero-valued statsSnapshot, so
 // callers can use it unconditionally without nil-checks.
 type statsCollector struct {
+	// gpuSamplePublisher announces every published GPU sample so the inventory
+	// watcher runs off the samples themselves instead of polling for them.
+	gpuSamplePublisher
+
 	query         uintptr
 	vramCounter   uintptr
 	engineCounter uintptr
@@ -207,8 +211,9 @@ type statsCollector struct {
 // state, since it's a pure syscall).
 func startStatsCollector() *statsCollector {
 	c := &statsCollector{
-		stop: make(chan struct{}),
-		done: make(chan struct{}),
+		gpuSamplePublisher: newGPUSamplePublisher(),
+		stop:               make(chan struct{}),
+		done:               make(chan struct{}),
 	}
 	c.latest.Store(&statsSnapshot{})
 
@@ -304,7 +309,9 @@ func (c *statsCollector) run() {
 		case <-c.stop:
 			return
 		case <-ticker.C:
-			c.latest.Store(c.decodeSnapshot())
+			snap := c.decodeSnapshot()
+			c.latest.Store(snap)
+			c.publishGPUSample(gpuSample{stats: snap.GPU, inventory: snap.GPUInventory})
 		}
 	}
 }
@@ -312,7 +319,8 @@ func (c *statsCollector) run() {
 // decodeSnapshot runs one sampling pass across every data source and
 // returns the pointer-friendly snapshot for atomic publication. Called
 // under the single-writer ticker goroutine, so no mutex is needed —
-// the atomic pointer swap on c.latest is the only publishing step.
+// the atomic pointer swap on c.latest is the only publishing step, and
+// c.run announces the resulting GPU sample to the inventory watcher.
 //
 // A per-tick PDH collect is done here rather than in the caller so
 // failures (e.g. a PDH query in an error state) don't blank out the
@@ -341,13 +349,14 @@ func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 
 	if used, ok := readMemoryUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 
 	return snap
 }
 
 func (c *statsCollector) decodeGPU() (map[string]gpuStat, bool) {
-	out := make(map[string]gpuStat)
+	vram := make(map[string]uint64)
 	if c.hasVRAM {
 		for name, v := range readCounterLarge(c.vramCounter) {
 			if v < 0 {
@@ -360,22 +369,16 @@ func (c *statsCollector) decodeGPU() (map[string]gpuStat, bool) {
 			if !strings.HasPrefix(lname, "luid_") {
 				continue
 			}
-			s := out[lname]
-			s.VRAMUsed = uint64(v)
-			out[lname] = s
+			vram[lname] = uint64(v)
 		}
 	}
+	var utilization map[string]uint32
 	utilizationSamples := 0
 	if c.hasEngine {
-		util := aggregateUtilization(readCounterDouble(c.engineCounter))
-		utilizationSamples = len(util)
-		for luid, pct := range util {
-			s := out[luid]
-			s.UtilizationPct = pct
-			out[luid] = s
-		}
+		utilization = aggregateUtilization(readCounterDouble(c.engineCounter))
+		utilizationSamples = len(utilization)
 	}
-	return out, utilizationSamples > 0
+	return gpuStatsFromCounters(vram, utilization), utilizationSamples > 0
 }
 
 // decodeCPU reads the scalar \Processor(_Total)\% Processor Time

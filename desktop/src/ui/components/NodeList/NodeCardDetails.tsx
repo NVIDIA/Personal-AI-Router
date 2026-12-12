@@ -17,6 +17,7 @@ import NodeActive from '@/ui/components/NodeActive/NodeActive'
 import { hasFirstMetrics } from '@/ui/utils/has-first-metrics'
 import type { CpuFallbackInfo, GpuInfo } from '@/ui/types/node-hardware'
 import { formatBytes } from '@/ui/utils/formatters'
+import { formatBytesAtPercent, latestMetricValue } from '@/ui/utils/metric-value'
 import { CHART_COLORS } from '@/ui/constants/colors'
 import NodePerformance from './NodePerformance'
 import NodeChartLegend from './NodeChartLegend'
@@ -64,11 +65,6 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
 
     const metricsReady = hasFirstMetrics(node, nodeMetrics)
 
-    const getLatestValue = (data: { timestamp: number; value: number }[]) => {
-        if (data.length === 0) return 0
-        return data[data.length - 1].value ?? 0
-    }
-
     const gpuInfo: GpuInfo[] = useMemo(() => {
         if (!hasGpu) return []
 
@@ -77,8 +73,8 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
         // inference-ready so the legend mirrors the radial rings exactly.
         return node.topology.gpus.flatMap((gpu, index) => {
             if (!isGpuInferenceReady(gpu, node.topology.inferenceHardwareIds)) return []
-            const gpuUtilData = nodeMetrics?.gpuUtilization[index]
-            const gpuVramData = nodeMetrics?.gpuVramUsage[index]
+            const gpuUtil = latestMetricValue(nodeMetrics?.gpuUtilization[index]?.data ?? [])
+            const gpuVram = latestMetricValue(nodeMetrics?.gpuVramUsage[index]?.data ?? [])
 
             return [
                 {
@@ -86,13 +82,8 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
                     name: gpu.name,
                     vramTotal: gpu.vramTotal,
                     vramTotalFormatted: formatBytes(gpu.vramTotal, 1),
-                    vramUsageFormatted: formatBytes(
-                        (gpu.vramTotal * (gpuVramData ? getLatestValue(gpuVramData.data) : 0)) /
-                            100,
-                        1
-                    ),
-                    vramUsage: gpuVramData ? getLatestValue(gpuVramData.data) : 0,
-                    usage: gpuUtilData ? getLatestValue(gpuUtilData.data) : 0,
+                    vramUsageFormatted: formatBytesAtPercent(gpuVram, gpu.vramTotal),
+                    usage: gpuUtil,
                     usageColor: getGpuColor(index),
                     vramColor: getVramColor(index)
                 }
@@ -108,14 +99,13 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
     const cpuFallbackInfo: CpuFallbackInfo | null = useMemo(() => {
         if (hasGpu) return null
         const ramTotal = node.topology.ram
-        const cpuUsage = nodeMetrics ? getLatestValue(nodeMetrics.cpuUtilization) : 0
-        const memUsage = nodeMetrics ? getLatestValue(nodeMetrics.memoryUsage) : 0
+        const cpuUsage = latestMetricValue(nodeMetrics?.cpuUtilization ?? [])
+        const memUsage = latestMetricValue(nodeMetrics?.memoryUsage ?? [])
         return {
             model: node.topology.cpu.model,
-            usage: Math.round(cpuUsage),
+            usage: cpuUsage,
             usageColor: CHART_COLORS.CPU,
-            memoryUsage: memUsage,
-            memoryUsageFormatted: formatBytes((ramTotal * memUsage) / 100, 1),
+            memoryUsageFormatted: formatBytesAtPercent(memUsage, ramTotal),
             memoryTotalFormatted: formatBytes(ramTotal, 1),
             memoryColor: CHART_COLORS.MEMORY
         }

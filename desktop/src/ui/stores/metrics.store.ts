@@ -33,13 +33,18 @@ function pushMetric(arr: PerformanceMetric[], value: number | undefined, timesta
     if (arr.length >= MAX_DATA_POINTS) {
         arr.shift()
     }
-    arr.push({ timestamp, value: value ?? 0 })
+    // An absent reading is kept absent: it is the renderer's only signal that the
+    // node never measured this metric, and a zero here would claim an idle device.
+    arr.push({ timestamp, value })
 }
 
+// createPrefill opens a 60-point window the moment a node is first seen. The
+// slots nobody has observed carry no value: recording them as zero draws a
+// confident flat idle line for a full minute after every reconnect, right beside a
+// readout that correctly says the device was never measured.
 function createPrefill(baseTs: number): PerformanceMetric[] {
     return Array.from({ length: MAX_DATA_POINTS }, (_, i) => ({
-        timestamp: baseTs - (MAX_DATA_POINTS - i) * 1000,
-        value: 0
+        timestamp: baseTs - (MAX_DATA_POINTS - i) * 1000
     }))
 }
 

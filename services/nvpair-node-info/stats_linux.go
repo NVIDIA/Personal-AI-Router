@@ -63,6 +63,10 @@ type cpuTimes struct {
 // handler. Never nil; the initial snapshot includes system-memory usage so UMA
 // responses do not depend on waiting for the first tick.
 type statsCollector struct {
+	// gpuSamplePublisher announces every published GPU sample so the inventory
+	// watcher runs off the samples themselves instead of polling for them.
+	gpuSamplePublisher
+
 	// latest is swapped atomically by the ticker goroutine. Readers copy
 	// the pointer; they never see a torn update. The snapshot's GPU map is
 	// immutable post-publish — the ticker allocates a fresh map per tick.
@@ -88,8 +92,9 @@ type statsCollector struct {
 // three-second timeout. Never returns nil.
 func startStatsCollector() *statsCollector {
 	c := &statsCollector{
-		stop: make(chan struct{}),
-		done: make(chan struct{}),
+		gpuSamplePublisher: newGPUSamplePublisher(),
+		stop:               make(chan struct{}),
+		done:               make(chan struct{}),
 	}
 	c.latest.Store(initialMemorySnapshot(readMemoryUsed))
 	// Prime the CPU baseline so the first tick produces a real delta rather
@@ -107,6 +112,7 @@ func initialMemorySnapshot(readUsed func() (uint64, bool)) *statsSnapshot {
 	snap := &statsSnapshot{}
 	if used, ok := readUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 	return snap
 }
@@ -120,14 +126,17 @@ func (c *statsCollector) run() {
 		case <-c.stop:
 			return
 		case <-ticker.C:
-			c.latest.Store(c.decodeSnapshot())
+			snap := c.decodeSnapshot()
+			c.latest.Store(snap)
+			c.publishGPUSample(gpuSample{stats: snap.GPU, inventory: snap.GPUInventory})
 		}
 	}
 }
 
 // decodeSnapshot runs one sampling pass across every source. Called only from
 // the single-writer ticker goroutine, so the prevCPU update is race-free and
-// the atomic pointer swap on c.latest is the only publishing step.
+// the atomic pointer swap on c.latest is the only publishing step; c.run
+// announces the resulting GPU sample to the inventory watcher.
 func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 	previous := c.Snapshot()
 	snap := &statsSnapshot{}
@@ -140,6 +149,7 @@ func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 
 	if used, ok := readMemoryUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedKnown = true
 	}
 
 	gpu := make(map[string]gpuStat)
@@ -330,10 +340,12 @@ func parseNvidiaDynamic(out string) (map[string]gpuStat, int) {
 				pct = 100
 			}
 			stat.UtilizationPct = uint32(pct)
+			stat.UtilizationKnown = true
 			utilizationSamples++
 		}
 		if mib, err := strconv.ParseUint(fields[2], 10, 64); err == nil {
 			stat.VRAMUsed = mib * 1024 * 1024
+			stat.VRAMKnown = true
 		}
 		res[uuid] = stat
 	}

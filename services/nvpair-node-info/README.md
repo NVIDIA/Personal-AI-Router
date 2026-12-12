@@ -101,7 +101,9 @@ Returns the merged static identity (collected once at startup) and the latest dy
       "name": "NVIDIA GeForce RTX 3080",
       "vram_bytes": 10737418240,
       "vram_used_bytes": 2147483648,
-      "utilization_percent": 42
+      "vram_used_known": true,
+      "utilization_percent": 42,
+      "utilization_known": true
     }
   ],
   "telemetryValid": true,
@@ -123,12 +125,13 @@ Returns the merged static identity (collected once at startup) and the latest dy
 Field notes:
 
 - Dynamic fields (`vram_used_bytes`, `utilization_percent`, `cpu.utilization_percent`, `memory.used_bytes`) are populated by the Windows, Linux, and macOS per-tick stats collectors.
+- `vram_used_known` and `utilization_known` state whether the collector measured the paired GPU field on this tick. A reading is published only when its flag is set, so an absent flag means not measured, which is a different claim than a measured zero. Read the flag rather than whether the number is present: `omitempty` also drops a *measured* zero, so a flag can arrive with its value omitted, and that combination means measured idle. The two flags are deliberately separate: an adapter drawing on system memory can have a measured memory figure and no utilization counter, or the reverse.
 - `telemetryValid` and `msSince` describe the node-wide GPU utilization snapshot. `telemetryValid` is `true` after the collector has produced a usable GPU sample; `msSince` is that sample's age in milliseconds at response time. A failed collection retains the last usable sample and lets its age increase. Before the first usable sample, and on platforms without dynamic GPU telemetry, the response reports `telemetryValid:false` and `msSince:0`; consumers must ignore the age while validity is false.
 - `clusterUuid` has three wire states: **absent** means unknown, **present and empty** claims unclustered, and a nonempty value claims that node principal. Public preview collectors strip this field before forwarding display hardware.
 - With `--cluster-dir`, including under the broker, `clusterUuid` comes from live trust-store membership. Without a cluster directory, a parent may push it over stdin using `nodeinfo:set-cluster-identity`; the field stays absent until that first push. These are separate deployment modes.
 - `clusterUuid` is an identity claim. Public HTTP cannot establish membership or change a verified node's identity; service consumers require the protected response and a matching exact certificate pin.
-- Dynamic scalar fields and the `cpu` / `memory` objects use `omitempty`. An absent object means its measurements are unavailable. Scalar zero values are also omitted, so a consumer cannot distinguish zero usage from an unavailable scalar measurement. GPU utilization has separate validity and sample-age fields; these do not describe CPU or system-memory freshness.
-- `vram_bytes` is reported through DXGI on Windows, `nvidia-smi` on Linux, and IORegistry on macOS. On a unified-memory NVIDIA GPU such as DGX Spark, Linux uses total physical system memory for `vram_bytes` and the independently sampled system-memory usage for `vram_used_bytes`. On Apple Silicon, `vram_bytes` is total physical unified memory and `vram_used_bytes` comes from the GPU driver's `In use system memory` counter. A missing or zero counter omits usage; allocated memory is not substituted. This undocumented counter does not guarantee a measurement of physically resident GPU memory.
+- Dynamic scalar fields and the `cpu` / `memory` objects use `omitempty`. An absent object means its measurements are unavailable. Scalar zero values are also omitted, so only the GPU fields distinguish zero usage from an unavailable measurement, through `vram_used_known` and `utilization_known`; a CPU or system-memory scalar that is absent was simply not measured. GPU utilization has separate validity and sample-age fields; these do not describe CPU or system-memory freshness.
+- `vram_bytes` is reported through DXGI on Windows, `nvidia-smi` on Linux, and IORegistry on macOS. On a unified-memory NVIDIA GPU such as DGX Spark, Linux uses total physical system memory for `vram_bytes` and the independently sampled system-memory usage for `vram_used_bytes`. On Apple Silicon, `vram_bytes` is total physical unified memory and `vram_used_bytes` comes from the GPU driver's `In use system memory` counter. A missing or zero counter omits usage and drops `vram_used_known`; allocated memory is not substituted. This undocumented counter does not guarantee a measurement of physically resident GPU memory.
 
 ### Peer node inventory on the same port
 

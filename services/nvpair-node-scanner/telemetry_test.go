@@ -28,6 +28,7 @@ func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
 	f.info.Peer.Services[noderec.ServiceOllama] = 11435
 	f.info.CPU = &CPUInfo{Name: "updated CPU", Cores: 16}
 	f.info.GPUs[0].UtilizationPercent = 95
+	f.info.GPUs[0].UtilizationKnown = true
 	var reads atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
 	releaseRead := sync.OnceFunc(func() { close(release) })
@@ -84,6 +85,94 @@ func TestTelemetryDispatch_UpdatesInventoryAndSchedulingTogether(t *testing.T) {
 	assert.Equal(t, f.info.GPUs, snapshot.Info.GPUs)
 }
 
+// TestTelemetryDispatch_StatesWhetherTheNodeMeasuredItsGPU guards the boundary
+// where the incident was manufactured: the scanner reduces a node's adapters to
+// one number, and the frame it emits has to say whether that number came from a
+// measurement at all. Both reducing paths are covered — the local node's own
+// sample, and a pinned peer read over mTLS.
+func TestTelemetryDispatch_StatesWhetherTheNodeMeasuredItsGPU(t *testing.T) {
+	lastTelemetry := func(t *testing.T, output *bytes.Buffer) noderec.NodeTelemetry {
+		t.Helper()
+		var telemetry noderec.NodeTelemetry
+		var found bool
+		decoder := json.NewDecoder(output)
+		for decoder.More() {
+			var message Message
+			require.NoError(t, decoder.Decode(&message))
+			if message.Method != noderec.NotifyNodeTelemetry {
+				continue
+			}
+			require.NoError(t, json.Unmarshal(message.Params, &telemetry))
+			found = true
+		}
+		require.True(t, found, "no telemetry frame was emitted")
+		return telemetry
+	}
+	emitLocal := func(t *testing.T, gpus []GPUInfo) noderec.NodeTelemetry {
+		t.Helper()
+		d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+		var output bytes.Buffer
+		d.codec = NewCodec(&output)
+		d.acceptLocalNodeInfo(noderec.NodeInfo{HostUUID: "self-uuid", TelemetryValid: true, GPUs: gpus})
+		return lastTelemetry(t, &output)
+	}
+	emitPeer := func(t *testing.T, gpus []GPUInfo) noderec.NodeTelemetry {
+		t.Helper()
+		f := newDiscoveryPeerFixture(t, "peer-uuid")
+		f.info.GPUs = gpus
+		f.discover(t)
+		var output bytes.Buffer
+		f.daemon.codec = NewCodec(&output)
+		f.daemon.refreshTelemetryOnce(context.Background())
+		return lastTelemetry(t, &output)
+	}
+
+	for _, source := range []struct {
+		name string
+		emit func(*testing.T, []GPUInfo) noderec.NodeTelemetry
+	}{
+		{"local node", emitLocal},
+		{"pinned peer", emitPeer},
+	} {
+		for _, reading := range []struct {
+			name      string
+			gpus      []GPUInfo
+			wantPct   uint32
+			wantKnown bool
+		}{
+			{
+				name:      "reports no reading for any adapter",
+				gpus:      []GPUInfo{{Name: "unread GPU", UtilizationPercent: 0}},
+				wantPct:   0,
+				wantKnown: false,
+			},
+			{
+				name:      "reports a measured idle adapter",
+				gpus:      []GPUInfo{{Name: "idle GPU", UtilizationPercent: 0, UtilizationKnown: true}},
+				wantPct:   0,
+				wantKnown: true,
+			},
+			{
+				name: "reports only the adapter that measured",
+				gpus: []GPUInfo{
+					{Name: "unread GPU", UtilizationPercent: 0},
+					{Name: "busy GPU", UtilizationPercent: 82, UtilizationKnown: true},
+				},
+				wantPct:   82,
+				wantKnown: true,
+			},
+		} {
+			t.Run(source.name+" that "+reading.name, func(t *testing.T) {
+				telemetry := source.emit(t, reading.gpus)
+				assert.Equal(t, reading.wantKnown, telemetry.GPUUtilizationKnown,
+					"whether the node supplied any GPU reading")
+				assert.Equal(t, reading.wantPct, telemetry.GPUUtilizationPct,
+					"the node-wide figure, reduced from the adapters that measured")
+			})
+		}
+	}
+}
+
 func TestTelemetryDispatch_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "peer-uuid")
 	f.info.GPUs[0].VramBytes = 8192
@@ -96,7 +185,10 @@ func TestTelemetryDispatch_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t
 	node.LastSeen = 1
 	f.daemon.dir.upsert(node)
 
-	f.info.GPUs = []GPUInfo{{Name: "verified GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73}}
+	f.info.GPUs = []GPUInfo{{
+		Name: "verified GPU", VramBytes: 8192, VramUsedBytes: 4096,
+		UtilizationPercent: 73, UtilizationKnown: true,
+	}}
 	f.info.CPU = &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 25}
 	f.info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 8192}
 	var output bytes.Buffer
