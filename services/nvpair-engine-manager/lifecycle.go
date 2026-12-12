@@ -597,7 +597,12 @@ func (e *Executor) doStop(st *engineState, engine string) error {
 	port := st.port
 	adopted := st.adopted
 	binPath := st.binPath
-	if mode == "command" && adopted && rt.Port != 0 && port != rt.Port {
+	// A command-mode engine adopted on a port PAIR does not own belongs to whoever
+	// started it, so PAIR's stop command must not run: it would end an instance PAIR
+	// never started, as with Strata the user launched themselves. An engine adopted
+	// without a recorded port is not evidence of that, so its stop command still
+	// runs; that is how PAIR stops an adopted LM Studio.
+	if mode == "command" && adopted && rt.Port != 0 && port != 0 && port != rt.Port {
 		st.mu.Unlock()
 		e.emitState(engine)
 		return fmt.Errorf("cannot stop engine %q: it is running under external management; stop it in its own application, then retry", engine)
