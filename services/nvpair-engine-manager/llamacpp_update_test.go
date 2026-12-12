@@ -6,6 +6,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -19,10 +20,94 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// The version command waits for a child that inherits its output. The child
+// reaches this server before the test cancels the parent and stays until cleanup.
+func holdLlamaVersionOutput(t *testing.T) <-chan struct{} {
+	t.Helper()
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release
+	}))
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+	t.Setenv("PAIR_TEST_VERSION_GATE", server.URL)
+	return started
+}
+
+func TestLlamaBinaryBuild_CancellationReturnsWhileChildHoldsOutput(t *testing.T) {
+	started := holdLlamaVersionOutput(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := llamaBinaryBuild(ctx, fakeEngineBin)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("probe exited before the helper opened its output: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("probe did not start its helper")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(4 * time.Second):
+		t.Fatal("cancelled probe is still waiting for the child's output")
+	}
+}
+
+func TestLlamaBinaryBuild_IdentifiesAShorterCallerDeadline(t *testing.T) {
+	holdLlamaVersionOutput(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := llamaBinaryBuild(ctx, fakeEngineBin)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "llama-server --version")
+	assert.NotContains(t, err.Error(), "timed out after")
+}
+
+func TestLlamaBinaryBuild_TimesOutAfterFiveSecondsOnWindowsAndLinux(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS has a separate first-launch allowance")
+	}
+	holdLlamaVersionOutput(t)
+	start := time.Now()
+	_, err := llamaBinaryBuild(t.Context(), fakeEngineBin)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "llama-server --version timed out after 5s")
+	assert.GreaterOrEqual(t, time.Since(start), 5*time.Second)
+}
+
+func TestUpdateLlamaCpp_IdentifiesAnUnlaunchableDownloadAndKeepsServing(t *testing.T) {
+	e, installed := llamaManagedFixtureWithBinary(t, "100", []byte("invalid executable"))
+	t.Cleanup(e.StopAll)
+	require.NoError(t, e.Start(t.Context(), "llamacpp"))
+	before, err := e.Status("llamacpp")
+	require.NoError(t, err)
+
+	err = e.UpdateEngine(t.Context(), "llamacpp")
+	require.ErrorContains(t, err, "could not verify the downloaded llama.cpp build: run llama-server --version:")
+	assert.ErrorContains(t, err, "Your current installation is still available")
+	after, err := e.Status("llamacpp")
+	require.NoError(t, err)
+	assert.True(t, after.Healthy)
+	assert.Equal(t, before.Port, after.Port)
+	build, err := llamaBinaryBuild(t.Context(), installed)
+	require.NoError(t, err)
+	assert.Equal(t, llamaBuild(99), build)
+}
 
 func mockLlamaRelease(t *testing.T, e *Executor, tag string, assets []githubReleaseAsset, downloads map[string][]byte) {
 	t.Helper()
@@ -119,7 +204,182 @@ func TestLlamaUpdateRelease_RequiresEveryCompatibleCUDAArchive(t *testing.T) {
 	})
 }
 
+// llama.cpp names each CUDA archive after the CUDA toolkit that built it. The
+// arm64 builds moved from CUDA 13.4 to 13.5 without changing anything else in
+// the archive names, so an exact name lookup found no update.
+func TestLlamaUpdateRelease_OffersArm64BuildsMovedToANewerCUDAMinorVersion(t *testing.T) {
+	pinURL := llamaReleasesURL + "/download/b99/"
+	tests := []struct {
+		name          string
+		pinnedServer  string
+		pinnedRuntime string
+		newServer     string
+		newRuntime    string
+	}{
+		{
+			name:          "Windows arm64",
+			pinnedServer:  "llama-b99-bin-win-cuda-13.4-arm64.zip",
+			pinnedRuntime: "cudart-llama-bin-win-cuda-13.4-arm64.zip",
+			newServer:     "llama-b100-bin-win-cuda-13.5-arm64.zip",
+			newRuntime:    "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+		},
+		{
+			name:          "Linux arm64",
+			pinnedServer:  "llama-b99-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+			pinnedRuntime: "cudart-llama-b99-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+			newServer:     "llama-b100-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+			newRuntime:    "cudart-llama-b100-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pinned := &Install{
+				Artifacts: []InstallArtifact{
+					pinnedArtifact("server", pinURL+test.pinnedServer, nil),
+					pinnedArtifact("cudart", pinURL+test.pinnedRuntime, nil),
+				},
+				Run: []string{"unpack"},
+			}
+			server := llamaTestAsset("b100", test.newServer, []byte("server"))
+			cudart := llamaTestAsset("b100", test.newRuntime, []byte("cudart"))
+			e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+			mockLlamaRelease(t, e, "b100", []githubReleaseAsset{
+				llamaTestAsset("b100", "llama-b100-bin-win-cuda-12.4-x64.zip", []byte("x64 server")),
+				server,
+				llamaTestAsset("b100", "llama-b100-bin-win-vulkan-arm64.zip", []byte("vulkan server")),
+				cudart,
+			}, nil)
+
+			target, inst, err := e.llamaUpdateRelease(t.Context(), 98, pinned)
+
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(100), target)
+			require.Len(t, inst.Artifacts, 2)
+			assert.Equal(t, server.BrowserDownloadURL, inst.Artifacts[0].URL)
+			assert.Equal(t, strings.TrimPrefix(server.Digest, "sha256:"), inst.Artifacts[0].SHA256)
+			assert.Equal(t, cudart.BrowserDownloadURL, inst.Artifacts[1].URL)
+			assert.Equal(t, strings.TrimPrefix(cudart.Digest, "sha256:"), inst.Artifacts[1].SHA256)
+		})
+	}
+}
+
+// The bundled Windows arm64 recipe pins build b99, built with CUDA 13.4.
+func llamaWindowsArm64Pin() *Install {
+	pinURL := llamaReleasesURL + "/download/b99/"
+	return &Install{
+		Artifacts: []InstallArtifact{
+			pinnedArtifact("server", pinURL+"llama-b99-bin-win-cuda-13.4-arm64.zip", nil),
+			pinnedArtifact("cudart", pinURL+"cudart-llama-bin-win-cuda-13.4-arm64.zip", nil),
+		},
+		Run: []string{"unpack"},
+	}
+}
+
+// The server loads the CUDA runtime unpacked beside it, so both archives must
+// come from the same CUDA toolkit.
+func TestLlamaUpdateRelease_UsesTheNewestCUDAVersionPublishedForBothArchives(t *testing.T) {
+	tests := []struct {
+		name        string
+		assets      []string
+		wantServer  string
+		wantRuntime string
+	}{
+		{
+			name: "newest version with both archives",
+			assets: []string{
+				"llama-b100-bin-win-cuda-13.5-arm64.zip", "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+				"llama-b100-bin-win-cuda-13.6-arm64.zip", "cudart-llama-bin-win-cuda-13.6-arm64.zip",
+			},
+			wantServer:  "llama-b100-bin-win-cuda-13.6-arm64.zip",
+			wantRuntime: "cudart-llama-bin-win-cuda-13.6-arm64.zip",
+		},
+		{
+			name: "skips a newer server without its runtime",
+			assets: []string{
+				"llama-b100-bin-win-cuda-13.5-arm64.zip", "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+				"llama-b100-bin-win-cuda-13.6-arm64.zip",
+			},
+			wantServer:  "llama-b100-bin-win-cuda-13.5-arm64.zip",
+			wantRuntime: "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+		},
+		{
+			name: "keeps the pinned version while it is still published",
+			assets: []string{
+				"llama-b100-bin-win-cuda-13.4-arm64.zip", "cudart-llama-bin-win-cuda-13.4-arm64.zip",
+				"cudart-llama-bin-win-cuda-13.6-arm64.zip",
+			},
+			wantServer:  "llama-b100-bin-win-cuda-13.4-arm64.zip",
+			wantRuntime: "cudart-llama-bin-win-cuda-13.4-arm64.zip",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var assets []githubReleaseAsset
+			for _, name := range test.assets {
+				assets = append(assets, llamaTestAsset("b100", name, []byte(name)))
+			}
+			e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+			mockLlamaRelease(t, e, "b100", assets, nil)
+
+			target, inst, err := e.llamaUpdateRelease(t.Context(), 98, llamaWindowsArm64Pin())
+
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(100), target)
+			require.Len(t, inst.Artifacts, 2)
+			assert.Equal(t, llamaReleasesURL+"/download/b100/"+test.wantServer, inst.Artifacts[0].URL)
+			assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(test.wantServer))), inst.Artifacts[0].SHA256)
+			assert.Equal(t, llamaReleasesURL+"/download/b100/"+test.wantRuntime, inst.Artifacts[1].URL)
+			assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(test.wantRuntime))), inst.Artifacts[1].SHA256)
+		})
+	}
+}
+
+func TestLlamaUpdateRelease_KeepsTheBundledBuildWithoutACompatibleCUDAPair(t *testing.T) {
+	server := func(version string) githubReleaseAsset {
+		return llamaTestAsset("b100", "llama-b100-bin-win-cuda-"+version+"-arm64.zip", []byte("server"))
+	}
+	runtime := func(version string) githubReleaseAsset {
+		return llamaTestAsset("b100", "cudart-llama-bin-win-cuda-"+version+"-arm64.zip", []byte("cudart"))
+	}
+	unverifiedRuntime := runtime("13.5")
+	unverifiedRuntime.Digest = ""
+	tests := []struct {
+		name   string
+		assets []githubReleaseAsset
+	}{
+		// A new major CUDA version can require a newer GPU driver.
+		{name: "only a newer major CUDA version", assets: []githubReleaseAsset{server("14.0"), runtime("14.0")}},
+		{name: "only an older CUDA version", assets: []githubReleaseAsset{server("13.1"), runtime("13.1")}},
+		{name: "server and runtime from different CUDA versions", assets: []githubReleaseAsset{server("13.5"), runtime("13.6")}},
+		{name: "runtime without a checksum", assets: []githubReleaseAsset{server("13.5"), unverifiedRuntime}},
+		{name: "another architecture", assets: []githubReleaseAsset{
+			llamaTestAsset("b100", "llama-b100-bin-win-cuda-13.5-x64.zip", []byte("server")),
+			llamaTestAsset("b100", "cudart-llama-bin-win-cuda-13.5-x64.zip", []byte("cudart")),
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+			mockLlamaRelease(t, e, "b100", test.assets, nil)
+			pinned := llamaWindowsArm64Pin()
+
+			target, inst, err := e.llamaUpdateRelease(t.Context(), 98, pinned)
+
+			require.NoError(t, err)
+			assert.Equal(t, llamaBuild(99), target)
+			assert.Equal(t, pinned, inst)
+		})
+	}
+}
+
 func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string) {
+	t.Helper()
+	binary, err := os.ReadFile(fakeEngineBin)
+	require.NoError(t, err)
+	return llamaManagedFixtureWithBinary(t, stagedVersion, binary)
+}
+
+func llamaManagedFixtureWithBinary(t *testing.T, stagedVersion string, binary []byte) (*Executor, string) {
 	t.Helper()
 	name := "llama-server" + filepath.Ext(fakeEngineBin)
 	var archive bytes.Buffer
@@ -130,8 +390,6 @@ func llamaManagedFixture(t *testing.T, stagedVersion string) (*Executor, string)
 		_, err := writer.Write(data)
 		require.NoError(t, err)
 	}
-	binary, err := os.ReadFile(fakeEngineBin)
-	require.NoError(t, err)
 	add(name, binary)
 	add(name+".version-output", []byte("version: 1.0.0 (build "+stagedVersion+", commit 12abcd)\n"))
 	require.NoError(t, writer.Close())

@@ -242,7 +242,15 @@ func statusLocked(engine string, st *engineState, enabled bool) EngineStatus {
 		AwaitingModel: st.installed && awaitingModel && !st.running && !st.starting && !st.modelSwitching,
 		Healthy:       st.healthy,
 		Port:          st.port,
+		Update:        updateOffer(st),
 	}
+}
+
+func updateOffer(st *engineState) *EngineUpdateInfo {
+	if !st.installed {
+		return nil
+	}
+	return st.update
 }
 
 // refreshPassiveStatus stages filesystem and network observations without an
@@ -371,10 +379,14 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 		}
 	}
 	after := statusLocked(engine, st, enabled)
+	hostChanged := before.Running != after.Running || oldAdopted != st.adopted || oldBinPath != st.binPath
 	if before != after || oldBinPath != st.binPath || oldAdopted != st.adopted {
 		st.revision++
 	}
 	st.mu.Unlock()
+	if hostChanged && e.refreshLMStudioOffer(ctx, st) {
+		emit = true
+	}
 	if emit {
 		e.emitState(engine)
 	}
@@ -442,6 +454,7 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 			st.binPath = ""
 		}
 		st.mu.Unlock()
+		e.refreshLMStudioOffer(ctx, st)
 		if changed {
 			e.emitState(engine)
 		}
@@ -506,6 +519,9 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 		st.binPath = ""
 	}
 	st.mu.Unlock()
+	if !running || !adopted {
+		e.refreshLMStudioOffer(ctx, st)
+	}
 	if changed {
 		e.emitState(engine)
 	}

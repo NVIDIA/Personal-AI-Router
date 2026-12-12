@@ -4,10 +4,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,6 +30,8 @@ const llamaReleasesURL = "https://github.com/ggml-org/llama.cpp/releases"
 // that actually publishes the binaries, including the CUDA runtime archives.
 const latestLlamaBuildURL = llamaReleasesURL + "/latest/download/nightly-tag.txt"
 
+const macLlamaBuildTimeout = 30 * time.Second
+
 type llamaBuild int
 
 func (b llamaBuild) tag() string { return "b" + strconv.Itoa(int(b)) }
@@ -43,9 +47,16 @@ func parseLlamaBuild(tag string) (llamaBuild, error) {
 var llamaVersionLine = regexp.MustCompile(`(?m)^version: (?:[^\s]+ \(build ([0-9]+), commit [^()\s]+\)|([0-9]+) \([^()\s]+\))\r?$`)
 
 func llamaBinaryBuild(ctx context.Context, binPath string) (llamaBuild, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeout := 5 * time.Second
+	if runtime.GOOS == "darwin" {
+		// macOS can spend several seconds assessing a new executable and its libraries.
+		timeout = macLlamaBuildTimeout
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binPath, "--version")
+	cmd := exec.CommandContext(probeCtx, binPath, "--version")
+	// A subprocess inheriting stdout or stderr must not keep a timed-out probe waiting.
+	cmd.WaitDelay = time.Second
 	if runtime.GOOS == "linux" {
 		// The Linux release ships libllama and its CUDA libraries beside the
 		// executable. A staged probe must load that copy of the libraries.
@@ -58,7 +69,13 @@ func llamaBinaryBuild(ctx context.Context, binPath string) (llamaBuild, error) {
 	configureSysProcAttr(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return 0, fmt.Errorf("read installed llama.cpp build: %w", err)
+		if ctx.Err() != nil {
+			return 0, fmt.Errorf("run llama-server --version: %w", ctx.Err())
+		}
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return 0, fmt.Errorf("llama-server --version timed out after %s: %w", timeout, context.DeadlineExceeded)
+		}
+		return 0, fmt.Errorf("run llama-server --version: %w", err)
 	}
 	match := llamaVersionLine.FindSubmatch(out)
 	if match == nil {
@@ -169,9 +186,10 @@ func (e *Executor) CheckLlamaCppUpdate(ctx context.Context) (*EngineUpdateInfo, 
 	})
 }
 
-// A managed update uses exactly the OS, architecture, CUDA version and archive
-// format in the bundled recipe. When a vendor changes variants, the bundled
-// checksummed build remains available to older installations.
+// A managed update keeps the OS, architecture, engine variant and archive
+// format of the bundled recipe, and the major version of its CUDA toolkit.
+// When a build publishes no matching archives, the bundled checksummed build
+// remains available to older installations.
 func (e *Executor) llamaUpdateRelease(ctx context.Context, current llamaBuild, inst *Install) (llamaBuild, *Install, error) {
 	latest, err := e.latestLlamaBuild(ctx)
 	if err != nil || inst == nil {
@@ -185,29 +203,127 @@ func (e *Executor) llamaUpdateRelease(ctx context.Context, current llamaBuild, i
 	if err != nil {
 		return 0, nil, err
 	}
-	// Resolve all required assets before offering an update or downloading one.
-	archive := func(oldURL string) (*Fetch, error) {
-		name := strings.TrimPrefix(oldURL, llamaReleasesURL+"/download/"+pin.tag()+"/")
+	candidate, err := llamaReleaseInstall(release.Assets, pin, latest, inst)
+	if err != nil {
+		slog.Info("no llama.cpp update for this platform; keeping the bundled build",
+			"engine", engines.NameLlamaCPP, "bundled", pin.tag(), "latest", latest.tag(), "err", err)
+		return pin, inst, nil
+	}
+	return latest, candidate, nil
+}
+
+// llama.cpp names a CUDA archive after the toolkit that built it, as in
+// llama-b100-bin-win-cuda-13.5-arm64.zip. A platform can move to a newer
+// toolkit between builds while the rest of the archive name stays the same.
+var llamaCUDAToolkit = regexp.MustCompile(`-cuda-([0-9]+)\.([0-9]+)-`)
+
+type cudaToolkit struct{ major, minor int }
+
+func (v cudaToolkit) String() string { return strconv.Itoa(v.major) + "." + strconv.Itoa(v.minor) }
+
+// splitLlamaCUDAName splits an archive name around its CUDA toolkit version.
+// It reports false unless the name holds exactly one version in canonical form.
+func splitLlamaCUDAName(name string) (prefix string, version cudaToolkit, suffix string, ok bool) {
+	matches := llamaCUDAToolkit.FindAllStringSubmatchIndex(name, -1)
+	if len(matches) != 1 {
+		return "", cudaToolkit{}, "", false
+	}
+	m := matches[0]
+	major, majorErr := strconv.Atoi(name[m[2]:m[3]])
+	minor, minorErr := strconv.Atoi(name[m[4]:m[5]])
+	version = cudaToolkit{major, minor}
+	if majorErr != nil || minorErr != nil || version.String() != name[m[2]:m[5]] {
+		return "", cudaToolkit{}, "", false
+	}
+	return name[:m[2]], version, name[m[5]:], true
+}
+
+// llamaReleaseInstall resolves every archive of the bundled recipe in a newer
+// build, before an update is offered or downloaded. An archive without a CUDA
+// version must exist under its renamed build. CUDA archives move together to
+// the newest toolkit of the pinned major version, never older than the pin,
+// that the release publishes for all of them: the server loads the CUDA runtime
+// unpacked beside it, so both must come from the same toolkit.
+func llamaReleaseInstall(assets []githubReleaseAsset, pin, latest llamaBuild, inst *Install) (*Install, error) {
+	type archive struct {
+		name, prefix, suffix string
+		cuda                 bool
+	}
+	var archives []archive
+	var pinned cudaToolkit
+	usesCUDA := false
+	addArchive := func(url string) error {
+		name := strings.TrimPrefix(url, llamaReleasesURL+"/download/"+pin.tag()+"/")
 		name = strings.ReplaceAll(name, "-"+pin.tag()+"-", "-"+latest.tag()+"-")
-		url := llamaReleasesURL + "/download/" + latest.tag() + "/" + name
-		return githubReleaseAssetFetch(release.Assets, name, url)
+		prefix, version, suffix, ok := splitLlamaCUDAName(name)
+		if !ok {
+			archives = append(archives, archive{name: name})
+			return nil
+		}
+		if usesCUDA && version != pinned {
+			return fmt.Errorf("the bundled archives use CUDA %s and %s", pinned, version)
+		}
+		pinned, usesCUDA = version, true
+		archives = append(archives, archive{name: name, prefix: prefix, suffix: suffix, cuda: true})
+		return nil
 	}
-	candidate := *inst
 	if inst.Fetch != nil {
-		candidate.Fetch, err = archive(inst.Fetch.URL)
-		if err != nil {
-			return pin, inst, nil
+		if err := addArchive(inst.Fetch.URL); err != nil {
+			return nil, err
 		}
 	}
-	candidate.Artifacts = slices.Clone(inst.Artifacts)
-	for i, artifact := range inst.Artifacts {
-		fetch, err := archive(artifact.URL)
-		if err != nil {
-			return pin, inst, nil
+	for _, artifact := range inst.Artifacts {
+		if err := addArchive(artifact.URL); err != nil {
+			return nil, err
 		}
-		candidate.Artifacts[i].URL, candidate.Artifacts[i].SHA256 = fetch.URL, fetch.SHA256
 	}
-	return latest, &candidate, nil
+
+	toolkits := []cudaToolkit{pinned}
+	for _, asset := range assets {
+		prefix, version, suffix, ok := splitLlamaCUDAName(asset.Name)
+		if !ok || version.major != pinned.major || version.minor <= pinned.minor || slices.Contains(toolkits, version) {
+			continue
+		}
+		if slices.ContainsFunc(archives, func(a archive) bool { return a.cuda && a.prefix == prefix && a.suffix == suffix }) {
+			toolkits = append(toolkits, version)
+		}
+	}
+	slices.SortFunc(toolkits, func(a, b cudaToolkit) int { return cmp.Compare(b.minor, a.minor) })
+
+	resolve := func(toolkit cudaToolkit) (*Install, error) {
+		fetches := make([]*Fetch, len(archives))
+		for i, a := range archives {
+			name := a.name
+			if a.cuda {
+				name = a.prefix + toolkit.String() + a.suffix
+			}
+			fetch, err := githubReleaseAssetFetch(assets, name, llamaReleasesURL+"/download/"+latest.tag()+"/"+name)
+			if err != nil {
+				return nil, err
+			}
+			fetches[i] = fetch
+		}
+		candidate := *inst
+		if inst.Fetch != nil {
+			candidate.Fetch, fetches = fetches[0], fetches[1:]
+		}
+		candidate.Artifacts = slices.Clone(inst.Artifacts)
+		for i, fetch := range fetches {
+			candidate.Artifacts[i].URL, candidate.Artifacts[i].SHA256 = fetch.URL, fetch.SHA256
+		}
+		return &candidate, nil
+	}
+	var newestErr error
+	for _, toolkit := range toolkits {
+		candidate, err := resolve(toolkit)
+		if err == nil {
+			return candidate, nil
+		}
+		if newestErr == nil {
+			newestErr = err
+		}
+	}
+	return nil, newestErr
 }
 
 func bundledLlamaBuild(inst *Install) (llamaBuild, error) {
@@ -259,7 +375,7 @@ func (e *Executor) UpdateLlamaCpp(ctx context.Context) error {
 		}
 		version, err := llamaBinaryBuild(ctx, candidate)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("could not verify the downloaded llama.cpp build: %w. Your current installation is still available", err)
 		}
 		if version != target {
 			return false, fmt.Errorf("the downloaded llama.cpp reports build %s, expected %s", version.tag(), target.tag())

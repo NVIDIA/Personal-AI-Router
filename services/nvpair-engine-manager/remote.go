@@ -465,13 +465,7 @@ func (m *Manager) runRemote(ctx context.Context, msg *Message, order remoteOrder
 		m.respondOrErr(msg, res, err)
 
 	case "engine:remote-check-updates":
-		ctx, cancel := context.WithTimeout(ctx, remoteResponseHeaderTimeout)
-		defer cancel()
-		data, err := client.postJSON(ctx, controlCheckUpdatesPath, p.Engine, engineUpdateRequest{Engine: p.Engine})
-		var result engineUpdateResult
-		if err == nil {
-			err = json.Unmarshal(data, &result)
-		}
+		result, err := client.checkUpdates(ctx, p.Engine)
 		m.respondOrErr(msg, result, err)
 
 	case "engine:remote-install", "engine:remote-update":

@@ -367,6 +367,13 @@ func postPairingBlob(client *http.Client, target, inviteID, phase string, blob [
 	if err := json.Unmarshal(rb, &out); err != nil {
 		return nil, fmt.Errorf("decode pairing response: %w", err)
 	}
+	if phase == "completion" && out.Reason == reasonIncorrectPIN && out.AttemptsRemaining != nil {
+		remaining := *out.AttemptsRemaining
+		if remaining < 0 || remaining >= maxIncorrectPINs {
+			return nil, fmt.Errorf("invalid remaining PIN attempts")
+		}
+		return nil, &completionAuthError{remaining: remaining}
+	}
 	if out.Msg == "" {
 		return nil, nil
 	}

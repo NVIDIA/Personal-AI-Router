@@ -759,21 +759,19 @@ distinctly — `already-clustered` renders as "That node is already in a cluster
 and Personal AI Router pre-empts the invite entirely by disabling an already-`clustered`
 discovered node.
 
-A wrong PIN is a terminal, non-retryable failure: the invitation ends on both
-sides and the user must request a fresh one. The cluster-manager mirrors the
-failure — the joiner fails the completion with `reason: 'incorrect-pin'`, clears
-its `pending-inbound` member (`nodes:changed`), and best-effort notifies the
-inviter over the pairing channel (`phase: "fail"`), which flips its outbound
-invite to `failed` (same reason), tears down the EAP session (invalidating the
-PIN), and pushes `cluster:invite-failed`. Personal AI Router consumes this end to end: the
-inviter surfaces the "Incorrect PIN" error from the `cluster:invite-status` poll
-returning `failed` with `reason: 'incorrect-pin'` (rendered by
-`InvitePairingPanel`), and `cluster:invite-failed` is consumed
-(`modular-supervisor.ts`) to prune any matching inbound invite. The joiner's
-`pending-inbound` row clears via `nodes:changed`, and both surfaces normalize
-`-32001` / "invite session evicted" to friendly copy (`cluster-invite-error.ts`)
-as a backstop. Other `failed` causes (peer unreachable, malformed) carry an empty
-`reason`, so Personal AI Router falls back to generic "Pairing failed" copy.
+The joining node keeps the PIN dialog open after the first two incorrect entries
+and displays the remaining attempts reported by the cluster manager. The inviter
+continues showing the same PIN. On the third incorrect entry the service closes
+the invite with `reason: "pin-attempts-exhausted"`. Both devices explain that
+another pairing attempt requires a new invite. When either peer lacks retry
+support, the first incorrect PIN ends the invite with `reason: "incorrect-pin"`.
+Both devices show the wrong-PIN message for that terminal result.
+Other terminal failures show their own error so a connection failure is
+distinguishable from a mistyped PIN.
+
+Electron main also prunes any matching inbound invite on `cluster:invite-failed`.
+If a stale submission returns `-32001` or “invite session evicted”, the desktop
+explains that the session ended and a new invitation is needed.
 
 The PIN is a convenience pairing code and should not be described as a strong
 authenticator.

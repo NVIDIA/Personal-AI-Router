@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"nvpair-shared/engines"
@@ -66,19 +67,77 @@ func (e *Executor) updateVLLM(ctx context.Context, st *engineState) error {
 	}
 	defer guard.Close()
 	inst := st.bundledInstall
-	target, err := vllmRecipeVersion(inst)
-	if err != nil {
-		return err
-	}
 	metal := runtime.GOOS == "darwin"
 	installed, err := installedVLLMVersions(ctx, bin, metal)
 	if err != nil {
 		return err
 	}
+	st.mu.Lock()
+	offer := st.update
+	st.mu.Unlock()
+	var plan *vllmPlan
+	if offer != nil {
+		plan = offer.vllmPlan
+	}
+	if plan == nil {
+		var reason string
+		plan, reason, err = e.managedVLLMPlan(ctx, st, bin, installed)
+		if err != nil {
+			return err
+		}
+		if plan == nil {
+			if reason != "" {
+				return errors.New(reason)
+			}
+			return nil
+		}
+	} else {
+		python, err := vllmPython(bin)
+		if err != nil {
+			return err
+		}
+		host, err := vllmPlatformFor(ctx, python)
+		if host.cuda > 0 && host.cuda < plan.requiredCUDA {
+			retireUpdateOffer(st)
+			e.emitState(engines.NameVLLM)
+			return fmt.Errorf("this vLLM update requires CUDA %d.%d, but the driver supports %d.%d. Check for compatible updates again",
+				plan.requiredCUDA/10, plan.requiredCUDA%10, host.cuda/10, host.cuda%10)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	target := plan.version
 	old, err := installed.olderPackage(target, metal)
 	if err != nil || old == "" {
 		return err
 	}
+	dir, err := os.MkdirTemp("", "nvpair-vllm-requirements-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	recipe := *inst
+	if len(inst.Run) < 2 || inst.Run[len(inst.Run)-2] != "{install_dir}" {
+		return errors.New("unexpected managed vLLM installer")
+	}
+	lock := plan.requirements
+	if len(plan.metalWheels) != 0 {
+		python, err := vllmPython(bin)
+		if err != nil {
+			return err
+		}
+		lock, err = compileVLLMRequirements(ctx, filepath.Join(st.installDir, "uv", "uv"), python, target, plan.metalWheels, "--no-binary", "mlx-lm,mlx-vlm")
+		if err != nil {
+			return err
+		}
+	}
+	files, err := writeVLLMRequirements(dir, lock, metal)
+	if err != nil {
+		return err
+	}
+	recipe.Run = append(slices.Clone(inst.Run[:len(inst.Run)-1]), target)
+	recipe.Run = append(recipe.Run, files...)
 	// Fetch and verify the pinned bootstrap before interrupting inference.
 	archive, err := e.download(ctx, engines.NameVLLM, inst.Fetch)
 	if err != nil {
@@ -108,7 +167,7 @@ func (e *Executor) updateVLLM(ctx context.Context, st *engineState) error {
 	}
 	err = rebuildVLLMInstall(st.installDir, func() error {
 		e.emitInstallProgress(engines.NameVLLM, "installing", 0)
-		if err := e.runInstallCommand(ctx, inst, map[string]string{"install_dir": st.installDir, "download": archive}, guard); err != nil {
+		if err := e.runInstallCommand(ctx, &recipe, map[string]string{"install_dir": st.installDir, "download": archive}, guard); err != nil {
 			return err
 		}
 		versions, err := installedVLLMVersions(ctx, bin, metal)
@@ -129,6 +188,37 @@ func (e *Executor) updateVLLM(ctx context.Context, st *engineState) error {
 		}
 	}
 	return err
+}
+
+// uv enforces hashes for wheels. Metal also uses two source projects pinned by
+// full Git object ID. Install those exact commits separately without resolving
+// any additional dependencies, then check the complete environment.
+func writeVLLMRequirements(dir, lock string, metal bool) ([]string, error) {
+	var wheels, sources []string
+	for _, line := range strings.Split(lock, "\n") {
+		if metal && metalSourceRequirement.MatchString(line) {
+			sources = append(sources, line)
+		} else if strings.Contains(line, " --hash=sha256:") && !strings.HasPrefix(line, "-") {
+			wheels = append(wheels, line)
+		} else {
+			return nil, errors.New("vLLM dependencies include a package without a verified hash or supported source commit")
+		}
+	}
+	if len(wheels) == 0 {
+		return nil, errors.New("vLLM dependency resolution returned no verified wheels")
+	}
+	wheelFile := filepath.Join(dir, "wheels.txt")
+	if err := os.WriteFile(wheelFile, []byte(strings.Join(wheels, "\n")+"\n"), 0600); err != nil {
+		return nil, err
+	}
+	if len(sources) == 0 {
+		return []string{wheelFile}, nil
+	}
+	sourceFile := filepath.Join(dir, "metal-sources.txt")
+	if err := os.WriteFile(sourceFile, []byte(strings.Join(sources, "\n")+"\n"), 0600); err != nil {
+		return nil, err
+	}
+	return []string{wheelFile, sourceFile}, nil
 }
 
 const vllmPendingMarker = ".nvpair-vllm-update-in-progress"

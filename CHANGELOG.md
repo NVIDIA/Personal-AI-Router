@@ -11,6 +11,36 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.20 — Allow more time for llama.cpp updates on macOS (#266)
+
+- PAIR gives llama.cpp up to 30 seconds to report its build on macOS. If the downloaded build takes too long, the update dialog explains the timeout and the current installation stays available.
+
+## 1.1.19 — Corrected 1.1.8 note on how node lists show a node that shuts down (#253)
+
+- Correction to the 1.1.8 notes: a node that shuts down tells other mDNS caches on the network, such as Bonjour on macOS and Avahi on Linux, to forget it about a second later instead of up to two minutes later. PAIR's own node lists do not use that message, so they do not update immediately. An unpaired node that shuts down usually leaves them about a minute later. A paired node stays in the Overview and the terminal interface's Nodes tab and changes to Offline there, usually one to two minutes after it shuts down. The tray or menu bar window lists only online nodes, so the node leaves it at the same time.
+- Cluster Manager, Node Info and Workload Manager report new component versions. Since 1.1.8 their builds have included a warning for when the node identity cannot be saved, which their reported versions did not reflect until now.
+
+## 1.1.18 — Keep LM Studio updates available after reinstalling PAIR (#265)
+
+- PAIR recognizes a retained LM Studio installation when its daemon is still running. The Update button also reflects changes when the engine stops or starts.
+
+## 1.1.17 — Discover compatible upstream vLLM updates (#262)
+
+- PAIR can offer newer vLLM releases on Linux and Apple Silicon and explain when a platform or package constraint blocks a release.
+
+## 1.1.16 — Pairing invitations close after three incorrect PIN attempts (#258)
+
+- The desktop and terminal show how many PIN attempts remain. After three incorrect attempts, send a new invitation from the inviting device to try again.
+
+## 1.1.15 — llama.cpp updates on arm64 CUDA nodes (#254)
+
+- Windows on Arm and Linux arm64 nodes, such as DGX Spark, are offered managed llama.cpp updates again after llama.cpp moved its arm64 builds to a newer CUDA 13 release.
+- PAIR updates the llama.cpp server and its CUDA runtime together, using a newer CUDA release only within the same major version.
+
+## 1.1.14 — Engine update checks run on each machine's engine manager (#251)
+
+- Each machine now checks its own engines for updates shortly after startup and about every six hours, and the desktop app and terminal show what it finds, instead of each polling on its own.
+
 ## 1.1.13 — Hide the macOS Dock icon while PAIR runs in the background (#193)
 
 - Add an opt-in setting to hide the Dock icon while the main window is hidden or closed and restore it when reopened.

@@ -6,14 +6,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"nvpair-shared/engines"
 )
+
+const engineUpdateCheckTimeout = 20 * time.Second
 
 type engineUpdateSnapshot struct {
 	binPath     string
@@ -22,6 +28,8 @@ type engineUpdateSnapshot struct {
 	running     bool
 	adopted     bool
 }
+
+var errGitHubReleaseMissing = errors.New("GitHub release not found")
 
 type githubReleaseAsset struct {
 	Name               string `json:"name"`
@@ -60,7 +68,16 @@ func (e *Executor) checkInstalledEngineUpdate(
 	if _, ok := manifest.HostPlatform(); !ok {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	timeout := engineUpdateCheckTimeout
+	switch {
+	case engine == engines.NameVLLM:
+		// Resolving Python dependencies may need several metadata requests.
+		timeout = vllmCheckTimeout
+	case engine == engines.NameLlamaCPP && runtime.GOOS == "darwin":
+		// A stopped installation must report its build before release lookup starts.
+		timeout += macLlamaBuildTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	st, err := e.state(engine)
 	if err != nil {
@@ -74,8 +91,12 @@ func (e *Executor) checkInstalledEngineUpdate(
 		st.mu.Unlock()
 		return nil, fmt.Errorf("%s is changing state", engine)
 	}
+	// Presence reconciliation can adopt a retained daemon. Publish against
+	// the installation as observed, including any change in eligibility.
+	gen := st.installGen
 	if !st.installed {
 		st.mu.Unlock()
+		e.recordUpdate(engine, st, gen, nil)
 		return nil, nil
 	}
 	snapshot := engineUpdateSnapshot{binPath: st.binPath, port: st.port, running: st.running, adopted: st.adopted}
@@ -90,10 +111,12 @@ func (e *Executor) checkInstalledEngineUpdate(
 		return nil, err
 	}
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.revision != revision {
+	changed := st.revision != revision || st.installGen != gen
+	st.mu.Unlock()
+	if changed {
 		return nil, fmt.Errorf("%s changed during the update check", engine)
 	}
+	e.recordUpdate(engine, st, gen, result)
 	return result, nil
 }
 
@@ -179,6 +202,9 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 			}
 			e.mu.Unlock()
 			return nil, fmt.Errorf("check %s releases: HTTP %d: %w", repo, resp.StatusCode, githubRateLimitError(retryAt))
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%s %s: %w", repo, ref, errGitHubReleaseMissing)
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			return nil, fmt.Errorf("GitHub denied access to %s release metadata (HTTP 403). Check this node's access to api.github.com", repo)

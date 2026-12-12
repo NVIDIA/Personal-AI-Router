@@ -212,7 +212,7 @@ This is the easier path, because there is no address to type. Prefer it whenever
 PAIR has already discovered the machine you want.
 
 The PIN stays on screen until the pairing is answered, then tells you the outcome:
-joined, declined, or expired. A machine that is already a member, or that
+joined, declined, expired, or failed. A machine that is already a member, or that
 belongs to another cluster, cannot be invited. PAIR says so instead of sending an
 invite that would be refused.
 
@@ -228,8 +228,11 @@ network that filters multicast.
 3. Type the PIN displayed on the other machine and press `enter`.
 
 Press `d` instead to decline. After pairing, the peer's `CLUSTER` column reads
-`Member`. If the PIN was wrong, the status line says so, and you need a fresh
-invite because a PIN can only be used once.
+`Member`. After the first or second incorrect PIN, the prompt shows how many
+attempts remain. Read the same PIN from the inviting machine and enter it
+again. The third incorrect entry closes the invitation. If either machine
+runs an older version without retries, the first incorrect entry closes it.
+In either case, the inviting machine must send a new invitation once it closes.
 
 If more than one request arrives, they wait their turn and the prompt says how
 many are waiting. A machine can only be in one cluster, so after you accept one,
@@ -288,8 +291,8 @@ immediately. For an externally managed engine, follow the displayed vendor link
 on the machine where the engine is installed. A paired machine checks its own
 installation and runs its own update.
 
-The terminal checks installed engines when you open the node, after an engine
-starts or stops, and every six hours while the node stays open. Checks fail
+Each machine checks its own engines shortly after startup and about every six
+hours, and the terminal shows what it finds. Checks fail
 quietly when the release service is unreachable. Set `NVPAIR_NO_UPDATE_CHECK=1`
 to disable these background checks.
 

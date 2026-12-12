@@ -164,6 +164,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	// (load/unload, JIT auto-load, TTL eviction, pull, delete). Bound to ctx: stops
 	// when the read loop exits below.
 	go m.exec.watchLoaded(ctx)
+	go m.exec.watchUpdates(ctx)
 	go m.watchPeerSettings(ctx)
 
 	// The read blocks on stdin until the parent sends something or closes it, so

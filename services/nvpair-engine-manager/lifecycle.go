@@ -194,7 +194,7 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 		if opts.RequireOwned {
 			return refuse(fmt.Errorf("cannot apply launch settings: another process already owns the server port"))
 		}
-		slog.Info("adopting already-running external engine", "engine", engine, "port", port)
+		slog.Info("adopting already-running engine", "engine", engine, "port", port)
 		st.mu.Lock()
 		st.gen++
 		gen := st.gen
@@ -285,6 +285,7 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	e.reporter.clear(startFailedID(engine))
 	e.reporter.clear(exitedID(engine))
 	e.reporter.clear(unhealthyID(engine))
+	e.refreshLMStudioOffer(ctx, st)
 	e.emitState(engine)
 
 	st.mu.Lock()
@@ -775,6 +776,7 @@ func (e *Executor) markStopped(st *engineState, engine string) {
 	// A deliberately-stopped engine has no live unhealthy/crash condition.
 	e.reporter.clear(unhealthyID(engine))
 	e.reporter.clear(exitedID(engine))
+	e.refreshLMStudioOffer(context.Background(), st)
 	e.emitState(engine)
 }
 

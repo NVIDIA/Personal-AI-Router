@@ -248,9 +248,8 @@ first.
 
 ## Updating and Uninstalling an Engine
 
-The desktop app checks local engines at startup and paired engines when it
-first receives the peer's engine list. It checks again every six hours and
-when an engine starts or stops. If the release service is unreachable, the
+Each machine checks its own engines for updates shortly after startup and then
+about every six hours, and the desktop app shows what each one finds. If the release service is unreachable, the
 engine continues normally and PAIR keeps any previously reported offer for
 that installation.
 
@@ -266,12 +265,24 @@ available versions.
   user-installed copy or an installation whose ownership PAIR cannot confirm.
   Follow those instructions on the machine where the engine is installed.
 
+For LM Studio, PAIR refreshes the update button when it detects a different
+host or CLI path. If PAIR temporarily cannot read the host status, the last
+confirmed offer stays visible while PAIR schedules another check. Switching
+between the desktop app and the headless daemon requires a fresh release check.
+
 When PAIR replaces a managed engine from an archive, it keeps the previous
 installation until the replacement passes its readiness check. If the engine
 was stopped, installing the verified files completes the update. If PAIR
 exits before that point, it restores the previous installation and honors the
 saved ON or OFF setting. If a listener still occupies the replacement's port,
 PAIR keeps both copies until the port is free.
+
+On macOS, PAIR allows up to 30 seconds for llama.cpp to report its build
+while macOS checks the executable and its libraries on first launch. This
+applies both when PAIR checks a stopped engine for updates and when it verifies
+a downloaded build. A paired node allows time for the Mac to finish the build
+check and look up the release. If the downloaded build times out, the current
+installation stays available and you can retry the update.
 
 If GitHub rate-limits a release lookup, wait until the time in the error
 message, then select **Retry** in the desktop app or press **Shift+U** in
@@ -280,10 +291,16 @@ the TUI's engine list.
 | Engine | Release PAIR checks |
 | --- | --- |
 | Ollama | The latest stable Ollama release. PAIR updates a managed copy in its standard install folder when the official package is available for this platform. |
-| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation when it controls the daemon or the daemon is stopped. |
-| llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
-| vLLM | For a managed install, the version pinned by PAIR for Linux or the matching vLLM and vLLM-Metal versions for Apple Silicon. For an external install, the upstream release for that platform. |
+| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation. If the daemon is still running after a PAIR reinstall, PAIR verifies that the running executable belongs to the retained installation before offering **Update**. |
+| llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. A CUDA build can move to a newer CUDA release with the same major version, such as 13.4 to 13.5, when both the server and CUDA runtime archives are published for it. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
+| vLLM | For a managed install, the newest stable release with compatible packages. Linux needs a wheel supported by the installed NVIDIA driver. Apple Silicon needs matching vLLM and vLLM-Metal wheels. For an external install, PAIR checks the upstream release for that platform. |
 | Strata | None. PAIR neither checks for nor applies Strata updates, so no update notice appears where Strata runs. Move Strata to a newer release with Strata's own installer; PAIR then starts the newer copy from the same location. |
+
+If you change the NVIDIA driver after PAIR offers a vLLM update, **Update**
+checks whether the driver can still run the offered wheel. If it can, the
+update proceeds. If the driver reports insufficient CUDA support, PAIR
+withdraws the offer, keeps the installed engine, and checks again for a
+compatible release on its next update check.
 
 An update notice requires an identifiable installed version. For a portable
 LM Studio AppImage, open LM Studio if its version is only available while it

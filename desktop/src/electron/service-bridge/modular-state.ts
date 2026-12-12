@@ -77,6 +77,8 @@ interface EngineManagerFacts {
     awaitingModel: boolean
     healthy: boolean
     port: number
+    /** The engine manager's own offer, unvalidated until applied. */
+    update: JsonValue | undefined
 }
 
 function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
@@ -86,7 +88,8 @@ function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
         starting: booleanValue(obj.starting),
         awaitingModel: booleanValue(obj.awaiting_model),
         healthy: booleanValue(obj.healthy),
-        port: numberValue(obj.port)
+        port: numberValue(obj.port),
+        update: obj.update
     }
 }
 
@@ -975,7 +978,6 @@ class ModularBridgeState {
     }
     private selfId: string | null = null
     private engineUpdates = new Map<string, EngineUpdateAvailable>()
-    private refreshEngineUpdates?: (engineType?: EngineType, nodeId?: string) => void
     private clusterPeerIds: ReadonlySet<string> = new Set()
     /**
      * Authoritative local-engine facts from `nvpair-engine-manager`, keyed by
@@ -1109,6 +1111,24 @@ class ModularBridgeState {
         this.emitPendingInvites()
     }
 
+    /** Apply a response or polled status to a previously announced invitation. */
+    reconcilePendingInvite(invite: Invite): void {
+        if (invite.state !== 'pending') {
+            this.prunePendingInvite(invite.inviteId)
+            return
+        }
+        const current = this.pendingInvites.get(invite.inviteId)
+        // A delayed status read must not reopen an invite or restore an attempt.
+        if (
+            current &&
+            invite.attemptsRemaining !== undefined &&
+            (current.attemptsRemaining === undefined ||
+                invite.attemptsRemaining < current.attemptsRemaining)
+        ) {
+            this.addPendingInvite(invite)
+        }
+    }
+
     /** Drop a single invite by id (resolved, evicted, or expired). */
     prunePendingInvite(inviteId: string): void {
         if (this.pendingInvites.delete(inviteId)) this.emitPendingInvites()
@@ -1149,7 +1169,9 @@ class ModularBridgeState {
         this.clearEngineUpdates()
         this.selfId = trimmed
         emitBridgePush('state:request-refresh', undefined)
-        this.refreshEngineUpdates?.()
+        for (const [engineType, facts] of this.engineManagerFacts) {
+            this.applyEngineUpdate(trimmed, engineType, facts.update)
+        }
     }
 
     getClusterPeerIds(): ReadonlySet<string> {
@@ -1176,10 +1198,6 @@ class ModularBridgeState {
         )
     }
 
-    setEngineUpdateRefresher(refresh?: (engineType?: EngineType, nodeId?: string) => void): void {
-        this.refreshEngineUpdates = refresh
-    }
-
     clearEngineUpdates(): void {
         for (const update of this.engineUpdates.values()) {
             this.clearEngineUpdate(update.nodeId, update.engineType)
@@ -1195,17 +1213,19 @@ class ModularBridgeState {
         })
     }
 
-    applyEngineUpdateCheck(
+    /** Mirror the offer an engine manager reports in its `EngineStatus`. */
+    private applyEngineUpdate(
         nodeId: string,
         engineType: EngineType,
-        result: JsonValue | undefined
+        value: JsonValue | undefined
     ): void {
-        if (!this.canCheckEngineUpdate(nodeId, engineType)) return
-        const value = objectValue(result)?.updateAvailable
-        if (value === null) {
+        if (value === undefined || value === null) {
             this.clearEngineUpdate(nodeId, engineType)
             return
         }
+        // A status that was in flight when its peer left the cluster must not
+        // bring the peer's offer back.
+        if (nodeId !== this.selfId && !this.clusterPeerIds.has(nodeId)) return
         const info = objectValue(value)
         if (!info) return
         const currentVersion = stringValue(info.currentVersion)
@@ -1502,7 +1522,6 @@ class ModularBridgeState {
         const engineType = engineTypeFromManagerName(stringValue(obj.engine))
         if (!engineType) return
 
-        const previous = this.engineManagerFacts.get(engineType)
         const facts = engineManagerFacts(obj)
         this.engineManagerFacts.set(engineType, facts)
         // A fresh authoritative state is the resolution of whatever op was in
@@ -1511,24 +1530,7 @@ class ModularBridgeState {
         // already carries the resolved, fact-derived status.
         this.discardPendingOp(engineType)
         this.emitLocalEngineStatus(engineType)
-        this.refreshAfterEngineState(this.selfId, engineType, previous, facts)
-    }
-
-    private refreshAfterEngineState(
-        nodeId: string | null,
-        engineType: EngineType,
-        previous: EngineManagerFacts | undefined,
-        facts: EngineManagerFacts
-    ): void {
-        if (!nodeId) return
-        // Enabling vLLM can leave it awaiting a model without a serving process.
-        const lifecycleChanged =
-            !facts.starting &&
-            (facts.running !== previous?.running || facts.awaitingModel !== previous?.awaitingModel)
-        if (facts.installed !== previous?.installed || lifecycleChanged) {
-            if (!facts.installed) this.clearEngineUpdate(nodeId, engineType)
-            this.refreshEngineUpdates?.(engineType, nodeId)
-        }
+        if (this.selfId) this.applyEngineUpdate(this.selfId, engineType, facts.update)
     }
 
     /**
@@ -1964,16 +1966,9 @@ class ModularBridgeState {
     }
 
     private recordRemoteEngineStatus(nodeId: string, engine: EngineType, obj: JsonObject): void {
-        const key = this.remoteOpKey(nodeId, engine)
-        const previous = this.remoteEngineFacts.get(key)
         const facts = engineManagerFacts(obj)
-        this.remoteEngineFacts.set(key, facts)
-        this.refreshAfterEngineState(nodeId, engine, previous, facts)
-    }
-
-    finishRemoteEngineUpdate(nodeId: string, engine: EngineType): void {
-        this.clearEngineUpdate(nodeId, engine)
-        this.refreshEngineUpdates?.(engine, nodeId)
+        this.remoteEngineFacts.set(this.remoteOpKey(nodeId, engine), facts)
+        this.applyEngineUpdate(nodeId, engine, facts.update)
     }
 
     /** Forget a node's authoritative remote-engine facts (on eviction/leave). */
@@ -2310,7 +2305,6 @@ class ModularBridgeState {
         if (stage === 'done' || stage === 'already-installed' || stage === 'failed') {
             if (stage !== 'failed') {
                 if (stage === 'done') this.clearEngineUpdate(nodeId, engineType)
-                this.refreshEngineUpdates?.(engineType)
             }
             emitBridgePush('engines:progress-cleared', {
                 key: `${nodeId}:${engineType}:install`
