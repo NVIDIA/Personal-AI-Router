@@ -165,3 +165,40 @@ describe('manual node removal', () => {
         expect(result).toEqual({ nodeId, removed: true })
     })
 })
+
+describe('job cancellation', () => {
+    // The desktop names LM Studio `lm-studio`; the broker and proxy know it as
+    // `lmstudio`, so the request must be translated or it reaches no facade.
+    it('sends the job identity to the broker under the engine manager name', async () => {
+        mocks.supervisor.callProcess.mockClear()
+        mocks.supervisor.callProcess.mockResolvedValue({ cancelled: true })
+
+        const result = await handleServiceBridgeInvoke('workloads:cancel', {
+            originatedFrom: 'self',
+            engine: 'lm-studio',
+            runId: 'run-1',
+            id: '7'
+        })
+
+        expect(mocks.supervisor.callProcess).toHaveBeenCalledWith('broker', 'workloads:cancel', {
+            originatedFrom: 'self',
+            engine: 'lmstudio',
+            runId: 'run-1',
+            id: '7'
+        })
+        expect(result).toBeNull()
+    })
+
+    it('reports a cancel the broker refused', async () => {
+        mocks.supervisor.callProcess.mockRejectedValueOnce(new Error('no job in flight'))
+
+        await expect(
+            handleServiceBridgeInvoke('workloads:cancel', {
+                originatedFrom: 'self',
+                engine: 'ollama',
+                runId: 'run-1',
+                id: '7'
+            })
+        ).rejects.toThrow('no job in flight')
+    })
+})

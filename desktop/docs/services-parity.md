@@ -706,6 +706,15 @@ restarted app immediately shows cluster-wide in-flight jobs. The renderer store
 subscribes before fetching the baseline so a transition during init is never
 dropped.
 
+A job card offers "Cancel job" for a queued or running job this node received.
+The `workloads:cancel` handler sends the job's `(originatedFrom, engine, runId,
+id)` to the broker's `workloads:cancel`, translating the engine to its
+engine-manager name, and the broker relays it to the proxy facade holding the
+job. Personal AI Router never marks the card cancelled itself: it changes when the
+proxy's own `cancelled` record arrives on the workload stream. Jobs received by
+another node show no cancel, because only the receiving node's proxy holds the
+job's connection.
+
 ## Cluster identity and membership
 
 `nvpair-cluster-manager` owns:

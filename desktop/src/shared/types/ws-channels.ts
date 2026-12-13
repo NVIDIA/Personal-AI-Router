@@ -41,7 +41,7 @@ import type { AppInitialSnapshot, ClusterInitialSnapshot } from '@/shared/types/
 import type { ServiceError } from '@/shared/types/errors'
 import type { NodeItem } from '@/shared/types/nodes'
 import type { NodeItemMetrics } from '@/shared/types/metrics'
-import type { Workload } from '@/shared/types/workloads'
+import type { Workload, WorkloadCancelRequest } from '@/shared/types/workloads'
 import type {
     AvailableNode,
     ClusterIdentityPayload,
@@ -113,6 +113,7 @@ export interface WsInvokeChannelMap {
 
     // Workloads
     'workloads:get-initial': { request: void; response: Record<string, Workload> }
+    'workloads:cancel': { request: WorkloadCancelRequest; response: null }
 }
 
 export type WsInvokeChannel = keyof WsInvokeChannelMap

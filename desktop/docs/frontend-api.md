@@ -230,6 +230,7 @@ Errors originating on the peer are cleared by that peer.
 | `errors:get-initial`        | `void`                           | `ServiceError[]`          |
 | `errors:clear`              | error ID                         | `null`                    |
 | `workloads:get-initial`     | `void`                           | workload map              |
+| `workloads:cancel`          | `WorkloadCancelRequest`          | `null`                    |
 
 ## Logical push channels
 

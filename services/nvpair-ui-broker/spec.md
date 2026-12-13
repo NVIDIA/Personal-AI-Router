@@ -286,6 +286,7 @@ Requests the broker answers itself (client → broker):
 | `workloads:subscribe` | — | `SubscriptionResult{subscribed:true}` (no baseline — use `workloads:get-initial`) |
 | `workloads:unsubscribe` | — | `SubscriptionResult{subscribed:false}` |
 | `workloads:get-initial` | — | `{ workloads: [workloadInfo] }`, ordered by `createdAt`, from the persisted store |
+| `workloads:cancel` | `{ originatedFrom, engine, runId, id }` | `{ cancelled: true }` once the facade holding the job has cancelled it; the `cancelled` record follows on the workload stream. `-32012` for a job another node received, `-32011` (from the proxy) for a job no longer in flight |
 | `errors:get-initial` | passed through | the `nvpair-errors` snapshot, or `[]` when no datastore is supervised |
 | `errors:report` | `ServiceError` (`id` required) | `null` ack; the state change arrives later as `errors:update` |
 | `errors:clear` | `{ id }` | `null` ack; the broker stamps `clearedBy` |

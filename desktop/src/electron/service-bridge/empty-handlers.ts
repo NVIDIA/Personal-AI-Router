@@ -6,6 +6,7 @@ import type { ClusterInitialSnapshot } from '@/shared/types/bootstrap'
 import type { ClusterNode, ClusterNodeIdentity, Invite } from '@/shared/types/cluster'
 import type { EngineType } from '@/shared/types/engines'
 import type { ServiceError } from '@/shared/types/errors'
+import type { WorkloadCancelRequest } from '@/shared/types/workloads'
 import {
     MODEL_SWITCH_TIMEOUT_MS,
     MODULAR_CLUSTER_MANAGER_PORT,
@@ -639,6 +640,23 @@ async function handleWorkloadsGetInitial(): Promise<WsInvokeResponse<'workloads:
     return state.getWorkloads()
 }
 
+/**
+ * Ask the broker to cancel one job this node received. Resolves once the
+ * proxy holding the job has cancelled it; the card changes only when the job's
+ * own `cancelled` record arrives on the workload stream. Rejects with the
+ * broker's message when the job could not be cancelled, for example because it
+ * had already finished.
+ */
+async function handleWorkloadsCancel(request: WorkloadCancelRequest): Promise<null> {
+    await getModularSupervisor().callProcess('broker', 'workloads:cancel', {
+        originatedFrom: request.originatedFrom,
+        engine: engineManagerName(request.engine),
+        runId: request.runId,
+        id: request.id
+    })
+    return null
+}
+
 function handleErrorsClear(id: string): null {
     getModularSupervisor().clearError(id)
     return null
@@ -833,7 +851,11 @@ const EMPTY_SERVICE_BRIDGE_HANDLERS: BridgeHandlerMap = {
     'errors:get-initial': () => handleErrorsGetInitial(),
     'errors:clear': payload => (payload ? handleErrorsClear(payload) : null),
 
-    'workloads:get-initial': () => handleWorkloadsGetInitial()
+    'workloads:get-initial': () => handleWorkloadsGetInitial(),
+    'workloads:cancel': payload =>
+        payload
+            ? handleWorkloadsCancel(payload)
+            : Promise.reject(new Error('workloads:cancel needs the job to cancel'))
 }
 
 export function handleServiceBridgeInvoke<C extends WsInvokeChannel>(

@@ -229,6 +229,10 @@ with payload shapes — is in
 `npm --prefix desktop run service-contracts:write`. Read that rather than a
 hand-maintained copy, which is how the two per-engine READMEs drifted.
 
+`workload/cancel` cancels one in-flight job on a facade; the broker reaches it
+through `workloads:cancel`. Its semantics, including what the still-connected
+client receives, are in [spec §5.12](spec.md#512-cancelling-a-job).
+
 The proxy emits `ready` on startup carrying its bound port, which is the
 authoritative source of where it is listening — do not assume a port before it
 reports one.

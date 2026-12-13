@@ -10,6 +10,13 @@ export interface Workload {
     id: string
     model: string
     engine: EngineType
+    /**
+     * Nonce of the proxy process that received the job. `id` is a counter that
+     * restarts with that process, so `(originatedFrom, engine, runId, id)` is the
+     * job's full identity, and a cancel must carry all four. Empty when the
+     * record arrived without one.
+     */
+    runId: string
     state: WorkloadState
     /**
      * Owner/origin node of the workload — the node whose proxy received the
@@ -30,4 +37,12 @@ export interface Workload {
     completedAt: number | null
     error: string | null
     requesterId: string | null
+}
+
+/** Identifies one job to cancel: the job's full identity from its record. */
+export interface WorkloadCancelRequest {
+    originatedFrom: string
+    engine: EngineType
+    runId: string
+    id: string
 }
