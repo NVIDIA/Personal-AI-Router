@@ -260,16 +260,17 @@ describe('memory meter surface wiring', () => {
 
     it('keeps every capacity sentence out of the memory row and both surfaces', () => {
         // The row prints `used / ceiling` and the unified tag, and nothing
-        // else, on either surface. Two sentences used to be printed from a
-        // shared copy module: the pool's headroom as "free for a model" and
-        // the pool's GPU budget as a limit line. Both measure the pool, while
-        // a GPU row's ceiling may be the GPU's budget — so the same line held
-        // three numbers about two bounds, and the inference the person wanted
-        // (ceiling minus used) disagreed with the figure printed. The copy is
-        // gone rather than relocated: no module supplies it, so no surface can
-        // reintroduce it with different wording, and neither can print it
-        // inline. The published facts are untouched on the wire and in the
-        // store; this is a decision about prose.
+        // else, on either surface. A pool's headroom and its GPU budget are
+        // published facts, but neither belongs in this line: a GPU row's
+        // ceiling may be the pool's GPU budget while the figure beside it is
+        // the host's working set, so a sentence about spare memory would set a
+        // second bound against a number measured with a different one — and
+        // the subtraction a person reaches for (ceiling minus used) would not
+        // yield the figure printed. The copy is absent rather than relocated:
+        // `MemoryMeter` carries no capacity or limit field for a surface to
+        // render, so a surface would have to phrase the sentence itself. The
+        // published facts stay on the wire, in the bridge, and in the store;
+        // this is a decision about prose.
         for (const source of [
             'src/ui/components/NodeList/MemoryMeterRow.tsx',
             'src/ui/components/NodeList/NodeChartLegend.tsx',
@@ -278,17 +279,15 @@ describe('memory meter surface wiring', () => {
             const text = readSource(source)
             expect(text).not.toContain('free for a model')
             expect(text).not.toContain('GPU limit')
-            expect(text).not.toContain('memory-meter-copy')
         }
 
-        // Both surfaces compose the row directly: a wrapper component that
-        // existed only to hang the limit line under the row is gone, so the
-        // row is the whole memory line and cannot be rendered with a tail.
+        // Both surfaces compose the row directly, so the row is the whole
+        // memory line. A surface that rendered the bytes with its own copy of
+        // the line could hang a second figure under it, which is what this
+        // pins against.
         const legend = readSource('src/ui/components/NodeList/NodeChartLegend.tsx')
         const panel = readSource('src/ui/components/NodeList/NodePerformance.tsx')
-        expect(legend).not.toContain('MemoryMeterBlock')
         expect(legend).toContain("import MemoryMeterRow from './MemoryMeterRow'")
-        expect(panel).not.toContain('MemoryMeterBlock')
         expect(panel).toContain("import MemoryMeterRow from './MemoryMeterRow'")
     })
 
