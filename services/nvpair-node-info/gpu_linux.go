@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jaypipes/ghw"
+
+	"nvpair-shared/noderec"
 )
 
 // nvidiaSmiTimeout caps how long we wait for a single nvidia-smi invocation.
@@ -32,19 +34,11 @@ const nvidiaSmiTimeout = 3 * time.Second
 //
 // On unified-memory architectures (UMA, e.g. Grace-Blackwell / DGX Spark)
 // nvidia-smi reports [N/A] for memory.total because the GPU shares system
-// DRAM; in that case VramBytes is filled from detectMemoryTotal() instead.
+// DRAM. Those rows are marked unified and attach to the host pool with no
+// capacity of their own; system RAM is never copied into their VRAM figure.
 func detectGPUs() []GPUInfo {
 	if out, err := nvidiaSmiCSV("uuid,name,memory.total"); err == nil {
-		if gpus, uma := parseNvidiaStatic(out); len(gpus) > 0 {
-			if uma {
-				if total := detectMemoryTotal(); total > 0 {
-					for i := range gpus {
-						if gpus[i].usesSystemMemoryUsage {
-							gpus[i].VramBytes = total
-						}
-					}
-				}
-			}
+		if gpus := parseNvidiaStatic(out); len(gpus) > 0 {
 			return gpus
 		}
 	}
@@ -103,12 +97,12 @@ func isNvidiaSmiNA(s string) bool {
 // convert to bytes. Rows missing a uuid or name, or with an unparseable VRAM
 // figure, are skipped rather than emitted with placeholder values. Each
 // unified-memory row is marked so response assembly can source its used bytes
-// from system memory without depending on dynamic nvidia-smi collection. The
-// second return value reports whether any row was unified, allowing the caller
-// to fetch the shared system-memory total only when needed.
-func parseNvidiaStatic(out string) ([]GPUInfo, bool) {
+// from system memory without depending on dynamic nvidia-smi collection.
+// Unified rows attach to the host pool and carry no capacity of their own; a
+// row that is neither unified nor has a parsed nonzero VRAM total stays
+// unclassified and claims no pool.
+func parseNvidiaStatic(out string) []GPUInfo {
 	var gpus []GPUInfo
-	var unifiedMemory bool
 	for line := range strings.SplitSeq(out, "\n") {
 		fields := splitCSVRow(line)
 		if len(fields) < 3 {
@@ -119,20 +113,25 @@ func parseNvidiaStatic(out string) ([]GPUInfo, bool) {
 			continue
 		}
 		var vramBytes uint64
+		var poolKind noderec.MemoryPoolKind
 		usesUnifiedMemory := isNvidiaSmiNA(fields[2])
 		if usesUnifiedMemory {
-			unifiedMemory = true
+			poolKind = noderec.MemoryPoolUnified
 		} else if mib, err := strconv.ParseUint(fields[2], 10, 64); err == nil {
 			vramBytes = mib * 1024 * 1024
+			if vramBytes > 0 {
+				poolKind = noderec.MemoryPoolDevice
+			}
 		}
 		gpus = append(gpus, GPUInfo{
 			Name:                  name,
 			VramBytes:             vramBytes,
 			statsKey:              uuid,
 			usesSystemMemoryUsage: usesUnifiedMemory,
+			poolKind:              poolKind,
 		})
 	}
-	return gpus, unifiedMemory
+	return gpus
 }
 
 // splitCSVRow splits one nvidia-smi CSV row on commas and trims surrounding
