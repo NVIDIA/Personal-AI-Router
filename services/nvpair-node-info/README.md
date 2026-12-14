@@ -101,7 +101,8 @@ Returns the merged static identity (collected once at startup) and the latest dy
       "name": "NVIDIA GeForce RTX 3080",
       "vram_bytes": 10737418240,
       "vram_used_bytes": 2147483648,
-      "utilization_percent": 42
+      "utilization_percent": 42,
+      "pool_id": "device:0"
     }
   ],
   "telemetryValid": true,
@@ -113,12 +114,33 @@ Returns the merged static identity (collected once at startup) and the latest dy
   },
   "memory": {
     "total_bytes": 34359738368,
-    "used_bytes": 12884901888
+    "used_bytes": 12884901888,
+    "pools": [
+      {
+        "id": "device:0",
+        "kind": "device",
+        "total_bytes": 10737418240,
+        "used_bytes": 2147483648
+      },
+      {
+        "id": "host",
+        "kind": "host",
+        "total_bytes": 34359738368,
+        "used_bytes": 12884901888
+      }
+    ]
   },
   "hostUuid": "8661676a-0d1c-4bd3-ac5e-4d370e6f1a9c",
   "clusterUuid": ""
 }
 ```
+
+A pool is the thing whose total a workload cannot exceed. This discrete GPU owns
+`device:0` and does not draw on system RAM, so the host pool is `kind: host`. On a
+unified-memory host the GPU instead names `host` and that pool is `kind: unified`,
+carrying `gpu_budget_bytes` where the platform publishes one — and the two figures are
+**not** additive, because there the pool and system RAM are the same memory. Pool ids are
+response-local: unique within one response, never a join key across responses.
 
 Field notes:
 
@@ -127,8 +149,8 @@ Field notes:
 - `clusterUuid` has three wire states: **absent** means unknown, **present and empty** claims unclustered, and a nonempty value claims that node principal. Public preview collectors strip this field before forwarding display hardware.
 - With `--cluster-dir`, including under the broker, `clusterUuid` comes from live trust-store membership. Without a cluster directory, a parent may push it over stdin using `nodeinfo:set-cluster-identity`; the field stays absent until that first push. These are separate deployment modes.
 - `clusterUuid` is an identity claim. Public HTTP cannot establish membership or change a verified node's identity; service consumers require the protected response and a matching exact certificate pin.
-- Dynamic scalar fields and the `cpu` / `memory` objects use `omitempty`. An absent object means its measurements are unavailable. Scalar zero values are also omitted, so a consumer cannot distinguish zero usage from an unavailable scalar measurement. GPU utilization has separate validity and sample-age fields; these do not describe CPU or system-memory freshness.
-- `vram_bytes` is reported through DXGI on Windows, `nvidia-smi` on Linux, and IORegistry on macOS. On a unified-memory NVIDIA GPU such as DGX Spark, Linux uses total physical system memory for `vram_bytes` and the independently sampled system-memory usage for `vram_used_bytes`. On Apple Silicon, `vram_bytes` is total physical unified memory and `vram_used_bytes` comes from the GPU driver's `In use system memory` counter. A missing or zero counter omits usage; allocated memory is not substituted. This undocumented counter does not guarantee a measurement of physically resident GPU memory.
+- Dynamic scalar fields and the `cpu` / `memory` objects use `omitempty`. An absent `cpu` means its measurements are unavailable. `memory` is absent only when system RAM is unknown **and** no pool was derived; when RAM is unknown but a GPU pool exists, the object is published without `total_bytes`, so absence of that field means unknown rather than zero. Scalar zero values are also omitted, so a consumer cannot distinguish zero usage from an unavailable scalar measurement. GPU utilization has separate validity and sample-age fields; these do not describe CPU or system-memory freshness.
+- `vram_bytes` is reported through DXGI on Windows, `nvidia-smi` on Linux, and IORegistry on macOS. It is always that GPU's own ceiling, never a copy of system RAM. On a unified-memory NVIDIA GPU such as DGX Spark, `nvidia-smi` reports `[N/A]` and **no** `vram_bytes` is published — the GPU's capacity is the `unified` host pool's — while `vram_used_bytes` carries the independently sampled system-memory usage. On an **Apple-classified** adapter (`AGXAccelerator` class prefix or an `Apple ` name prefix) `vram_bytes` is the Metal working-set budget from `sysctl iogpu.wired_limit_mb`, which is what a workload can actually hold, not total unified memory; that sysctl is read once per process and cached, so the GPU capacity and the pool's `gpu_budget_bytes` are always the same figure or both absent. Usage there comes from `Alloc system memory`, the Metal allocation figure; `In use system memory` is not used because it counts wired pages and collapses toward zero on these machines. A non-Apple macOS adapter is different: `vram_bytes` comes from `VRAM,totalMB`, or `vramUsedBytes + vramFreeBytes` when the total is absent, and usage from `vramUsedBytes` or `inUseVidMemoryBytes`, falling back to `Alloc system memory` only when neither dedicated counter is present. A missing or zero counter omits usage, and a commitment above the budget is reported as measured — that budget is a purging threshold, not a hard cap, and the renderer clamps, not the producer.
 
 ### Peer node inventory on the same port
 

@@ -18,7 +18,9 @@ func luidKey(low uint32, high int32) string { return "" }
 // statsCollector on non-Windows is a pure no-op. Snapshot() returns
 // a zero-valued statsSnapshot so every dynamic field drops from JSON
 // via the per-field omitempty tags: missing means "unknown" rather
-// than a literal zero.
+// than a literal zero. The zero value keeps MemUsedSampled false,
+// so no memory figure is ever claimed (or used for headroom) on
+// unsupported platforms.
 type statsCollector struct{}
 
 func startStatsCollector() *statsCollector { return &statsCollector{} }

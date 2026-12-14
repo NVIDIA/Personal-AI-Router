@@ -33,6 +33,10 @@ type GPUInfo struct {
 	VramBytes          uint64 `json:"vram_bytes,omitempty"`
 	VramUsedBytes      uint64 `json:"vram_used_bytes,omitempty"`
 	UtilizationPercent uint32 `json:"utilization_percent,omitempty"`
+	// PoolID labels the pool in this same response that this GPU draws on. It is
+	// response-local: unique within one response only, never a join key across
+	// responses, never a metric-history key. Empty when the GPU claims no pool.
+	PoolID string `json:"pool_id,omitempty"`
 
 	// statsKey is the opaque per-adapter identifier used to join this
 	// static GPUInfo against statsCollector.Snapshot() results. Its
@@ -47,6 +51,24 @@ type GPUInfo struct {
 	// cannot report GPU memory usage. Response assembly then maps the
 	// independently collected system-memory usage onto VramUsedBytes.
 	usesSystemMemoryUsage bool `json:"-"`
+
+	// vramUsedSampled is set by buildResponseAt from the provenance of
+	// whichever figure filled VramUsedBytes: the per-adapter counter's own
+	// bit (gpuStat.VRAMUsedSampled) for a GPU whose usage is its own
+	// counter, or snap.MemUsedSampled when the usage is the host figure —
+	// one figure, one provenance. buildMemoryPools consumes it to gate
+	// available_bytes: a pool with a known ceiling and unsampled usage
+	// publishes no headroom rather than reporting the ceiling as free.
+	// Unexported + json:"-" so it never travels over the wire.
+	vramUsedSampled bool `json:"-"`
+
+	// poolKind is set by the platform GPU detectors to classify how this GPU's
+	// memory relates to system memory: MemoryPoolDevice when the GPU has its
+	// own VRAM, MemoryPoolUnified when it draws on the host pool, or empty when
+	// the platform could not classify it. buildMemoryPools consumes it to
+	// derive the response's memory pools. Unexported + json:"-" so it never
+	// travels over the wire.
+	poolKind noderec.MemoryPoolKind `json:"-"`
 }
 
 // CPUInfo is the node-level CPU readout. Name and Cores are filled once
@@ -218,26 +240,53 @@ func publishInfoUpdates(ctx context.Context, out *applog.Notifier, snapshot func
 // exception: their VRAM-used value is the independently sampled system-memory
 // usage, so it remains available even when dynamic nvidia-smi collection is not.
 //
-// cpuStatic is nil when static CPU introspection failed; memTotal is zero when
-// physical-memory introspection failed. Both conditions omit their respective
-// top-level object from the JSON entirely.
-func buildResponse(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, snap statsSnapshot, hostUUID string, clusterUUID *string) NodeInfoResponse {
-	return buildResponseAt(gpus, cpuStatic, memTotal, snap, hostUUID, clusterUUID, time.Now())
+// Memory pools are derived from the merged, dynamically filled inventory, so
+// they describe what the client actually sees, and each GPU is attached to its
+// pool through PoolID.
+//
+// gpuBudget is the platform GPU budget figure read once at startup — the same
+// kind of figure as memTotal — and is the only source of a unified pool's
+// gpu_budget_bytes; zero means the platform publishes none and the wire omits
+// the field.
+//
+// cpuStatic is nil when static CPU introspection failed, which omits the cpu
+// object entirely. The memory object is omitted only when host RAM could not
+// be introspected AND no pool was derived: a classified GPU's pool is real
+// information even on a host that cannot read its own RAM, and in that case
+// total_bytes stays absent from the object rather than becoming zero.
+func buildResponse(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, gpuBudget uint64, snap statsSnapshot, hostUUID string, clusterUUID *string) NodeInfoResponse {
+	return buildResponseAt(gpus, cpuStatic, memTotal, gpuBudget, snap, hostUUID, clusterUUID, time.Now())
 }
 
-func buildResponseAt(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, snap statsSnapshot, hostUUID string, clusterUUID *string, now time.Time) NodeInfoResponse {
+func buildResponseAt(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, gpuBudget uint64, snap statsSnapshot, hostUUID string, clusterUUID *string, now time.Time) NodeInfoResponse {
 	outGPUs := mergeGPUInventory(gpus, snap.GPUInventory)
 	for i := range outGPUs {
 		gpu := &outGPUs[i]
 		if gpu.usesSystemMemoryUsage {
 			gpu.VramUsedBytes = snap.MemUsedBytes
+			// One figure, one provenance: the usage is the host figure, so
+			// the host figure's sampled bit is the only truth about it —
+			// a snapshot row's per-adapter bit must not replace it.
+			gpu.vramUsedSampled = snap.MemUsedSampled
 		}
 		if s, ok := snap.GPU[gpu.statsKey]; ok {
 			if !gpu.usesSystemMemoryUsage {
 				gpu.VramUsedBytes = s.VRAMUsed
+				gpu.vramUsedSampled = s.VRAMUsedSampled
 			}
 			gpu.UtilizationPercent = s.UtilizationPct
 		}
+	}
+
+	// Pools describe the inventory the client actually sees, recovered entries
+	// included, so they are built after the merge and the dynamic fill. The id
+	// list is index-aligned with outGPUs; an empty id means the GPU claims no
+	// pool. Pool ids are response-local labels and never leave as join keys.
+	// The host pool's headroom is gated on the same snapshot's sampled bit:
+	// one figure, one provenance.
+	pools, poolIDs := buildMemoryPools(outGPUs, memTotal, snap.MemUsedBytes, snap.MemUsedSampled, gpuBudget)
+	for i, id := range poolIDs {
+		outGPUs[i].PoolID = id
 	}
 
 	telemetryValid, msSince := telemetryStatus(snap.GPUSampledAt, now)
@@ -253,10 +302,14 @@ func buildResponseAt(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, snap s
 		cpu.UtilizationPercent = snap.CPUUtilPct
 		resp.CPU = &cpu
 	}
-	if memTotal > 0 {
+	// memory is published when host RAM is known or a pool was derived.
+	// TotalBytes carries omitempty, so assigning an unknown memTotal directly
+	// omits total_bytes instead of emitting it as zero — no nested guard needed.
+	if memTotal > 0 || len(pools) > 0 {
 		resp.Memory = &MemoryInfo{
 			TotalBytes: memTotal,
 			UsedBytes:  snap.MemUsedBytes,
+			Pools:      pools,
 		}
 	}
 	return resp
@@ -290,6 +343,11 @@ func mergeGPUInventory(static, recovered []GPUInfo) []GPUInfo {
 			if merged[index].VramBytes == 0 {
 				merged[index].VramBytes = gpu.VramBytes
 			}
+			// PoolID is deliberately not merged here: pool ids are
+			// response-local, and buildResponseAt assigns every merged GPU's
+			// PoolID from the pools this response derives, by position, after
+			// the merge. Carrying an incoming id across would only be undone
+			// a few lines later.
 			continue
 		}
 		byStatsKey[gpu.statsKey] = len(merged)
@@ -444,6 +502,12 @@ func main() {
 		log.Print("memory total detection returned no info")
 	}
 
+	// gpuBudget is a startup hardware figure like memTotal, read once here and
+	// threaded into every response so both capacity figures in one response
+	// come from the same moment and cannot disagree. Not logged: detectGPUs
+	// already logs the capacity derived from it.
+	gpuBudget := gpuPoolBudgetBytes()
+
 	collector := startStatsCollector()
 	defer collector.Stop()
 
@@ -469,7 +533,7 @@ func main() {
 	}
 
 	snapshot := func() NodeInfoResponse {
-		return buildResponse(gpus, cpu, memTotal, collector.Snapshot(), hostUUID, clusterPrincipal())
+		return buildResponse(gpus, cpu, memTotal, gpuBudget, collector.Snapshot(), hostUUID, clusterPrincipal())
 	}
 	metadata := &peerMetadata{}
 	mux := http.NewServeMux()

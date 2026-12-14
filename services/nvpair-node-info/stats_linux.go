@@ -102,11 +102,13 @@ func startStatsCollector() *statsCollector {
 // initialMemorySnapshot builds the snapshot published before the ticker starts.
 // The reader is injected so success and failure remain unit-testable without
 // replacing /proc files. A failed read intentionally leaves memory at zero,
-// preserving the existing "unknown means omitted" wire behavior.
+// preserving the existing "unknown means omitted" wire behavior, and keeps
+// MemUsedSampled false so the zero can't be mistaken for a measured idle.
 func initialMemorySnapshot(readUsed func() (uint64, bool)) *statsSnapshot {
 	snap := &statsSnapshot{}
 	if used, ok := readUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedSampled = true
 	}
 	return snap
 }
@@ -140,6 +142,7 @@ func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 
 	if used, ok := readMemoryUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedSampled = true
 	}
 
 	gpu := make(map[string]gpuStat)
@@ -309,9 +312,10 @@ func parseMeminfoUsed(s string) (uint64, bool) {
 // clamped to 100. The returned sample count includes a parsed 0 % reading but
 // excludes [N/A] and malformed utilization, so callers do not mistake
 // memory-only rows for fresh utilization. Rows with a missing uuid are skipped.
-// A memory.used value of [N/A] remains zero here; buildResponse supplies
-// system-memory usage for GPUs that static detection identified as
-// unified-memory adapters.
+// A memory.used value of [N/A] remains zero here, and its entry carries
+// VRAMUsedSampled false: the row proves the adapter appeared in this sample,
+// not that its memory figure was read. buildResponse supplies system-memory
+// usage for GPUs that static detection identified as unified-memory adapters.
 func parseNvidiaDynamic(out string) (map[string]gpuStat, int) {
 	res := map[string]gpuStat{}
 	utilizationSamples := 0
@@ -334,6 +338,7 @@ func parseNvidiaDynamic(out string) (map[string]gpuStat, int) {
 		}
 		if mib, err := strconv.ParseUint(fields[2], 10, 64); err == nil {
 			stat.VRAMUsed = mib * 1024 * 1024
+			stat.VRAMUsedSampled = true
 		}
 		res[uuid] = stat
 	}
