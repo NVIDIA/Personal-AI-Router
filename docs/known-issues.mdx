@@ -12,28 +12,103 @@ This page lists significant limitations, with what to expect and what to do
 about them. This is not a bug tracker. Report anything not listed here as an
 [issue](https://github.com/NVIDIA/Personal-AI-Router/issues).
 
-## Unified-Memory Systems Report Misleading GPU Memory
+## GPU and System Memory on Unified-Memory Systems
 
-On a system where the GPU shares system memory rather than having its own VRAM,
-the memory figures PAIR shows for that GPU are wrong or missing. What you see
-depends on the platform:
+Where a GPU draws on system memory instead of having its own VRAM, PAIR publishes
+each memory pool separately and marks the GPUs that share one. On such a host the
+node card shows two memory rings with two rows beside them — the GPU's, and the
+system's — and the terminal labels that pool as shared. **Those two figures are
+two measures of one pool: they are never additive, and neither one sits inside the
+other.** Adding them counts the same RAM twice.
+
+The system figure is the operating system's own measure of machine-wide memory.
+The GPU figure is not a smaller slice of it. On an Apple silicon host it is the
+driver's ledger: memory it was given for GPU work and keeps, handing pages back
+only when memory pressure forces it. It is not what the GPU is using this second,
+and most of it is usually not pinned. On a Linux unified host the driver publishes
+no figure of the GPU's own, so the node publishes its used figure there too. The
+`unified` tag on either row opens a tooltip that says which of these you are
+reading and names the platform for every mechanism it mentions.
+
+Each figure has its own reference. The system ring is measured against the pool's
+capacity. The GPU ring's edge is the memory the platform lets a GPU draw from that
+pool. macOS publishes such a figure — a GPU working-set limit — and PAIR uses it
+as that ring's edge, which is the denominator the GPU row prints. Where a host
+publishes no cap at all, as a Linux unified host does, the ring's edge is the
+pool's capacity instead, so the two rings share an edge and read the same number.
+Where the platform does publish a cap, that cap is not a hard ceiling but the
+point where it begins handing pages back, so a GPU figure can sit above it; the
+arc then stops at full while the numbers beside it keep the true pair.
+
+A denominator is the bound a row is measured against, not spare capacity. The two
+rows are meant to be read against their own bounds and together: the system row
+says how much of the pool the machine has taken, the GPU row says what a GPU may
+still draw, and a GPU figure at its edge does not mean the machine is full.
+
+PAIR prints no figure for *how much room is left for a model*, and prints none on
+purpose. The node publishes one — a pool's capacity with its usage taken off — and
+an earlier revision of this card printed it on the memory rows. It came off because
+of the arithmetic it invited: a row reading `2.6 GB / 56 GB` beside "44.9 GB free"
+puts two bounds in one line, since 44.9 is what is left of the 64 GiB pool and 56
+is what a GPU may draw of it, and the number the line asks for is neither. The
+inference a person wants — the row's denominator minus its numerator — is the one
+these rows support. Two shapes are worth knowing before making it. Where the
+platform publishes no GPU cap, a GPU row's denominator is the pool's capacity, so
+subtracting from it says nothing a model could use. And a card with no
+inference-ready GPU shows a single memory row, the system row, which does not
+reveal that a GPU budget was published at all: that row's denominator is the pool
+total.
+The expanded performance panel prints the same two rows, and its GPU row carries
+no dot and is not clickable, because that panel draws no GPU-memory trend for a
+unified adapter and there is no series behind the row to single out.
+
+The two figures come from two different accountings, and they are sampled
+separately, so they can read in an order that looks wrong. A Mac that is otherwise
+idle but still holding a large model loaded can show more GPU memory than system
+memory — measured on a 64 GiB host: 49.4 GiB against the GPU's 56 GiB budget, with
+35.5 GiB counted as used system-wide and only 3.4 GiB of that pinned. That is not
+a fault to work around. Compare each figure against its own reference: the GPU
+figure against its published budget, the system figure against your OS's memory
+tool.
 
 | System | What PAIR Reports |
 | --- | --- |
-| Grace Blackwell, including DGX Spark | **Correct.** PAIR reports total and used system memory as the GPU's memory, which is what unified memory means on that hardware. |
-| Windows with an integrated or unified-memory GPU | **Understated.** PAIR counts only memory dedicated to the GPU, so a GPU that draws on system RAM can appear to have almost none. |
-| Linux without an NVIDIA driver (AMD or Intel graphics) | **Missing.** PAIR lists the GPU by name with no memory figure and no utilization. |
+| Apple silicon | **Correct.** A GPU's capacity is the operating system's GPU working-set limit, published as a budget. On a 64 GiB host that measures 87.5 % of physical RAM, and it is explicitly **not** a fixed fraction, so nothing may derive it from installed memory. The system figure is the measure macOS itself displays — App Memory plus Wired plus Compressed — so it should agree with Activity Monitor or Stats to within a few percent. |
+| Grace Blackwell, including DGX Spark | **Correct, and deliberately incomplete.** The driver publishes no ceiling for a GPU that draws on system memory, and the node publishes no capacity on that GPU's own row. The card then ceilings the GPU's ring by the pool's total — the host's installed memory — and fills it with the system's own used figure. Read that ring as the size of the pool, not as how much a GPU may draw: there is no `GPU limit` line, because no limit was published, and the row reads the same as the system row beside it. The GPU is still marked as sharing the host pool. |
+| Windows with an integrated or unified-memory GPU | **Understated.** PAIR counts only what the platform reports as memory dedicated to the GPU, so a GPU that draws on system RAM shows that carve-out as its whole capacity, and one that reserves none shows no memory figure at all. Windows publishes no figure for the share of RAM a GPU may draw, so PAIR declines to mark such a GPU as sharing the host pool rather than hand it all of system RAM as a ceiling. |
+| Linux without an NVIDIA driver (AMD or Intel graphics) | **Missing.** PAIR lists the GPU by name with no capacity and no usage figure, and the card prints that absent utilization as `0 %` while the terminal prints `--`. That `0 %` is a defect of its own, described at the end of this section. |
 
-PAIR handles the Grace Blackwell case deliberately. The driver reports no GPU
-memory total on that architecture, so PAIR substitutes system memory instead.
-The other two cases are the gap.
+Two labels on every card are worth knowing before you compare a figure with
+another tool:
 
-**The impact is display, not routing.** These numbers appear on a node's card
-and in the GPU chart. Routing does not consider VRAM at all (the scheduler
-weighs queued work and GPU utilization, never memory), so a wrong figure does
-not send work to the wrong place.
-It misleads *you* when you decide which node should hold a large model, so on
-those systems judge capacity from the machine's own tools rather than from PAIR.
+- **Sizes are binary but labelled in decimal units.** PAIR divides by 1024 and
+  writes `GB`, so a card reading `49.5 GB` means 49.5 **GiB** — 53.1 GB in the
+  sense a drive vendor or a spec sheet uses. The terminal interface prints `GiB`
+  for the same number. This is app-wide and predates memory pools, so it is
+  documented here rather than changed underneath existing screens.
+- **The system figure means what its own operating system means.** macOS reports
+  App plus Wired plus Compressed; Linux reports `MemTotal - MemAvailable`;
+  Windows reports `TotalPhys - AvailPhys`. Each matches its own platform's
+  monitor, and none of the three are the same measure as the others, so do not
+  expect a Linux and a macOS node to divide their memory the same way.
+
+A memory figure appears only when the node reported one. Where an adapter's usage
+counter is unavailable, the card reads "no data reported" and the terminal prints
+`--` rather than `0`, and a figure that stops being reported disappears instead of
+staying on screen as a stale value. The cost of that rule is that a device
+genuinely idle at zero reads the same way, because the wire cannot tell the two
+apart.
+
+**The impact is display, not routing.** These numbers appear on a node's card, in
+the GPU chart, and in the terminal. Routing does not consider memory at all — the
+scheduler weighs queued work and GPU utilization, never capacity — so a figure
+cannot send work to the wrong place today, but it does inform your decision about
+which node should hold a large model. See
+[Scheduling Sees Load, Not Capacity](#scheduling-sees-load-not-capacity).
+
+GPU utilization is the part of this that is not yet fixed: a disabled or failing
+utilization counter is published as an absent figure, which PAIR currently renders
+as `0 %` rather than as an absence.
 
 ## Scheduling Sees Load, Not Capacity
 
