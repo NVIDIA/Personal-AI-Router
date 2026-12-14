@@ -251,8 +251,9 @@ withdraws the offer, keeps the installed engine, and checks again for a
 compatible release on its next update check.
 
 In the desktop update notice, **Dismiss across cluster** acknowledges that
-engine and release on the node offering it. Other desktops close the notice
-when they next read that node’s status, including after reconnecting.
+engine and release on the node offering it. Connected desktops close the same
+notice when that node signals the dismissal. A desktop that was offline catches
+up when it reconnects.
 Use the **×** to close it on this device. **Open engine settings** also closes
 it locally. You can still update from engine settings, and a newer release
 gets its own notice. Standalone devices and offers from an older engine

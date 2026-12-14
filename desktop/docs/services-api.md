@@ -92,6 +92,7 @@
 | `engine:pull-progress` | notification (we consume) | ✅ yes |
 | `engine:ready` | notification (we consume) | ✅ yes |
 | `engine:remote-progress` | notification (we consume) | ✅ yes |
+| `engine:remote-update-notices-changed` | notification (we consume) | ✅ yes |
 | `engine:settings-changed` | notification (we consume) | ✅ yes |
 | `engine:settings-disconnected` | notification (we consume) | ✅ yes |
 | `engine:state-changed` | notification (we consume) | ✅ yes |

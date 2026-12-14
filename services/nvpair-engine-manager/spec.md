@@ -391,6 +391,13 @@ return a partial list. `GET /v1/models` instead returns 503 in those cases, so
 peers keep their previous model list. If only one engine's model-list action
 fails, the HTTP response still includes results from engines that succeeded.
 
+Pinned peers can subscribe to `GET /v1/engine-settings/events?include=update-notices`.
+In addition to the settings snapshots and heartbeats, the stream sends
+`{"updateNoticesChanged":true}` on connection and after a new dismissal is saved.
+The observer emits `engine:remote-update-notices-changed {nodeId}` using the
+authenticated stream's owner. Clients fetch that node's current engine status.
+Subscribers omitting the query continue to receive only settings snapshots and heartbeats.
+
 Notifications (service → caller): `ready{version}`, `engine:state-changed{EngineStatus}`, `engine:models-changed{engine, models}` (pushed when an engine's served, loaded-in-memory or downloaded model list changes; `models` is the full `engine:models` shape), `engine:install-progress{engine, stage, percent?, error?}` (`error` on the terminal `failed` frame), `engine:pull-progress{engine, model, op, stage, percent?, message, opIds?}` (live progress for a local model pull driven via `engine:action{action:"pull_model"}` — the local counterpart of `engine:remote-progress`; `opIds` names the requests the frame speaks for by the `opId` each was sent with, and is absent when none named one), `engine:remote-progress{opId, node, engine, model, op, stage, percent?, message, opIds?}` (live progress relayed from a remote install, update, or pull; `opId` is the one an `engine:remote-pull-model` was sent with, or else one minted for the operation, and `opIds`, on the frame a pull's download ends on, names the download's other pulls that ended here before that pull did; `model` is set for a pull and absent for an install or update), and `errors:report` / `errors:clear` (consumed by `nvpair-errors` via the Broker). `install` / `update` / `start` / `stop` / `restart` / `action` / `remote-*` each run in their own goroutine so the read loop never blocks; their responses arrive when the op completes.
 
 `percent` on all three progress notifications follows one rule: it is present only when the step is measurable (download bytes, byte-progress pulls) or terminal (`100` on install `done` / `already-installed`, `-1` on install `failed` and pull `error`). An indeterminate step omits it — the install `verified` and `installing` stages always do, because the install command is opaque — and a consumer renders the stage alone rather than a percentage.

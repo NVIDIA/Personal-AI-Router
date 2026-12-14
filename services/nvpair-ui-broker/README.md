@@ -647,7 +647,9 @@ Opt into / out of the `engine:<event>` stream (off by default). Acks `{ subscrib
 The desktop acknowledges an engine update notice through
 `engine:dismiss-update-notice` on the local node or
 `engine:remote-dismiss-update-notice` on its pinned owner. Both routes carry
-the engine name and exact offered version.
+the engine name and exact offered version. The broker relays
+`engine:remote-update-notices-changed {nodeId}` to subscribed clients when a
+pinned owner's stream signals a refresh.
 
 Any other `engine:*` request is forwarded to `nvpair-engine-manager` verbatim and its response relayed straight back. Local engines use `engine:check-updates` and `engine:update`. For a pinned peer the broker forwards `engine:remote-check-updates` and `engine:remote-update`, and relays `engine:remote-progress` during the update. See the [engine manager's JSON-RPC surface](../nvpair-engine-manager/README.md#json-rpc-surface) for all methods. Lifecycle ops run for minutes (reporting progress via the `engine:install-progress` / `engine:state-changed` push events), so the relay imposes **no broker-side timeout** — fire the request and watch the event stream for the outcome. Error `-32000 "engine-manager not available"` when no engine-manager is supervised.
 

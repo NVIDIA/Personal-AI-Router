@@ -75,7 +75,13 @@ func TestDismissUpdateNotice_KeepsTheNoticeWhenPersistenceFails(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, offer)
 	e.desired.path = t.TempDir() // A directory cannot hold the JSON file.
+	changes := e.nextUpdateNoticeChange()
 	require.Error(t, e.DismissUpdateNotice("ollama", offer.LatestVersion))
+	select {
+	case <-changes:
+		t.Fatal("a failed save signaled connected peers")
+	default:
+	}
 	status, err := e.Status("ollama")
 	require.NoError(t, err)
 	assert.False(t, status.UpdateNoticeDismissed)

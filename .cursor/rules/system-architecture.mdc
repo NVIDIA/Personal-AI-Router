@@ -218,7 +218,8 @@ operations.
   release, verifies ownership, and supplies vendor links for external copies.
 - An engine update notice is acknowledged on its owning engine manager for
   the exact offered version. Desktop clients consume that acknowledgment in
-  local or authenticated remote engine status.
+  local or authenticated remote engine status. A dismissal signal on the pinned
+  peer's settings stream triggers a fresh status read for that owner.
 - Remote lifecycle uses the engine manager's remote control methods where
   available.
 - `engine:prepare-shutdown` stops processes without clearing persisted desired

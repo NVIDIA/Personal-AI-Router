@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
         clearEngineUpdates: vi.fn(),
         setClusterPeerIds: vi.fn(),
         getSelfId: vi.fn(() => null),
+        applyRemoteEngineFacts: vi.fn(),
         getProxyPort: vi.fn(() => null)
     },
     emitBridgePush: vi.fn()
@@ -125,6 +126,34 @@ describe('modular supervisor readiness', () => {
         await expect(waiting).resolves.toBeUndefined()
         expect(supervisor.ready).toBe(true)
         expect(onReady).toHaveBeenCalledOnce()
+    })
+
+    it('refreshes the signaling owner immediately and ignores an older sweep reply', async () => {
+        supervisor.brokerReady = true
+        const current = getModularSupervisor()
+        const older = Promise.withResolvers<{ engines: { updateNoticeDismissed: boolean }[] }>()
+        const acknowledged = { engines: [{ updateNoticeDismissed: true }] }
+        const rpc = vi
+            .spyOn(current, 'callProcess')
+            .mockReturnValueOnce(older.promise)
+            .mockResolvedValueOnce(acknowledged)
+        try {
+            const sweep = current.refreshRemoteEngineStatus('owner')
+            notify('engine:remote-update-notices-changed', { nodeId: 'owner' })
+            await Promise.resolve()
+            expect(rpc.mock.calls).toEqual([
+                ['broker', 'engine:remote-get-installed', { node: 'owner' }],
+                ['broker', 'engine:remote-get-installed', { node: 'owner' }]
+            ])
+            older.resolve({ engines: [{ updateNoticeDismissed: false }] })
+            await sweep
+            expect(mocks.bridgeState.applyRemoteEngineFacts).toHaveBeenCalledExactlyOnceWith(
+                'owner',
+                acknowledged
+            )
+        } finally {
+            rpc.mockRestore()
+        }
     })
 
     it('keeps the service ready and refreshes capability state when the proxy arrives late', async () => {

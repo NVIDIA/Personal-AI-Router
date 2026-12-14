@@ -95,9 +95,26 @@ func (e *Executor) DismissUpdateNotice(engine, version string) error {
 	}
 	st.mu.Unlock()
 	if changed && err == nil {
+		e.mu.Lock()
+		if e.updateNoticesChanged != nil {
+			close(e.updateNoticesChanged)
+			e.updateNoticesChanged = nil
+		}
+		e.mu.Unlock()
 		e.emitState(engine)
 	}
 	return err
+}
+
+// All connected subscribers wake on the next persisted dismissal. Several
+// changes before a subscriber reads status need only one refresh.
+func (e *Executor) nextUpdateNoticeChange() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.updateNoticesChanged == nil {
+		e.updateNoticesChanged = make(chan struct{})
+	}
+	return e.updateNoticesChanged
 }
 
 // The vendor recipe determines the exact release URL and platform archive.

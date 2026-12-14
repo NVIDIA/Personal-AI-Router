@@ -786,6 +786,7 @@ Endpoints (all under `/v1`):
 | `POST /v1/engines/install` | NDJSON stream | remote install (+ optional start) with live progress |
 | `POST /v1/engines/check-updates` | JSON | accepts `{ engine }` and returns the target's `{ updateAvailable }` |
 | `POST /v1/engines/dismiss-update-notice` | JSON | accepts `{ engine, latestVersion }` from a pinned peer. Returns 204 once recorded, or 409 if the offer has changed. |
+| `GET /v1/engine-settings/events?include=update-notices` | NDJSON | includes a refresh signal on connection and after a persisted dismissal. The observer emits `engine:remote-update-notices-changed {nodeId}` so its desktop can read the owner's status. |
 | `POST /v1/engines/update` | NDJSON stream | accepts `{ engine, opId }`, applies a managed update on the target, and returns its final status |
 | `POST /v1/models/pull` | NDJSON stream | remote model pull with live progress |
 | `POST /v1/models/cancel-pull` | JSON | remote `engine:cancel-pull` |

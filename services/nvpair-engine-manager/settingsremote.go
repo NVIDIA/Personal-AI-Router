@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,10 @@ import (
 )
 
 const settingsPath = "/v1/engine-settings/"
+
+type updateNoticeStreamEvent struct {
+	UpdateNoticesChanged bool `json:"updateNoticesChanged"`
+}
 
 func (s *controlServer) settingsRoutes(mux *http.ServeMux) {
 	for _, method := range []string{"get", "preview", "apply"} {
@@ -94,11 +99,24 @@ func (s *controlServer) streamSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	controller := http.NewResponseController(w)
 	send := func(value any) bool {
+		s.mesh.Refresh()
+		if _, ok := s.mesh.VerifyClientPin(r); !ok {
+			return false
+		}
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if json.NewEncoder(w).Encode(value) != nil {
 			return false
 		}
 		return controller.Flush() == nil
+	}
+	var noticeChanges <-chan struct{}
+	noticeEvent := updateNoticeStreamEvent{UpdateNoticesChanged: true}
+	if r.URL.Query().Get("include") == "update-notices" {
+		noticeChanges = s.exec.nextUpdateNoticeChange()
+		// Read current status on connection too, covering dismissals while offline.
+		if !send(noticeEvent) {
+			return
+		}
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -107,18 +125,15 @@ func (s *controlServer) streamSettings(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case snapshot := <-ch:
-			s.mesh.Refresh()
-			if _, ok := s.mesh.VerifyClientPin(r); !ok {
-				return
-			}
 			if !send(snapshot) {
 				return
 			}
-		case <-ticker.C:
-			s.mesh.Refresh()
-			if _, ok := s.mesh.VerifyClientPin(r); !ok {
+		case <-noticeChanges:
+			noticeChanges = s.exec.nextUpdateNoticeChange()
+			if !send(noticeEvent) {
 				return
 			}
+		case <-ticker.C:
 			if !send(nil) {
 				return
 			}
@@ -221,7 +236,7 @@ func (m *Manager) consumeSettingsStream(parent context.Context, peer ecPeer) {
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.base+settingsPath+"events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.base+settingsPath+"events?include=update-notices", nil)
 	if err != nil {
 		return
 	}
@@ -240,8 +255,19 @@ func (m *Manager) consumeSettingsStream(parent context.Context, peer ecPeer) {
 	scanner.Buffer(make([]byte, 4096), 256*1024)
 	for scanner.Scan() {
 		watchdog.Reset(15 * time.Second)
+		frame := bytes.TrimSpace(scanner.Bytes())
+		if bytes.HasPrefix(frame, []byte("{")) {
+			var event updateNoticeStreamEvent
+			if json.Unmarshal(frame, &event) != nil {
+				return
+			}
+			if event.UpdateNoticesChanged {
+				m.exec.notify("engine:remote-update-notices-changed", map[string]string{"nodeId": peer.nodeID})
+			}
+			continue
+		}
 		var snapshots []settings.Snapshot
-		if json.Unmarshal(scanner.Bytes(), &snapshots) != nil {
+		if json.Unmarshal(frame, &snapshots) != nil {
 			return
 		}
 		m.notifyPeerSettings(peer.nodeID, snapshots)
