@@ -288,14 +288,36 @@ func methodIs(method string) func(Message) bool {
 func sampleInfo() NodeInfoResponse {
 	return NodeInfoResponse{
 		NodeInfo: noderec.NodeInfo{
-			GPUs: []GPUInfo{{
-				Name:               "RTX 6000",
-				VramBytes:          48 << 30,
-				VramUsedBytes:      12 << 30,
-				UtilizationPercent: 42,
-			}},
-			CPU:            &CPUInfo{Name: "Threadripper", Cores: 64, UtilizationPercent: 7},
-			Memory:         &MemoryInfo{TotalBytes: 128 << 30, UsedBytes: 32 << 30},
+			// A mixed inventory the producer can emit: the discrete GPU keeps
+			// its own device pool, and the unified GPU draws on the host pool,
+			// so the one host pool is unified and carries the budget. A
+			// response never holds a host-kind pool beside a separate unified
+			// pool, and gpu_budget_bytes belongs to the unified pool only.
+			GPUs: []GPUInfo{
+				{
+					Name:               "RTX 6000",
+					VramBytes:          48 << 30,
+					VramUsedBytes:      12 << 30,
+					UtilizationPercent: 42,
+					PoolID:             "device:0",
+				},
+				{
+					Name:               "NVIDIA GB10",
+					UtilizationPercent: 7,
+					PoolID:             "host",
+				},
+			},
+			CPU: &CPUInfo{Name: "Threadripper", Cores: 64, UtilizationPercent: 7},
+			Memory: &MemoryInfo{
+				TotalBytes: 128 << 30,
+				UsedBytes:  32 << 30,
+				// The device pool's used bytes equal the discrete GPU's
+				// vram_used_bytes; the host pool carries the memory totals.
+				Pools: []noderec.MemoryPool{
+					{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 48 << 30, UsedBytes: 12 << 30},
+					{ID: "host", Kind: noderec.MemoryPoolUnified, TotalBytes: 128 << 30, UsedBytes: 32 << 30, GPUBudgetBytes: 80 << 30},
+				},
+			},
 			TelemetryValid: true,
 			MSSince:        137,
 		},
@@ -734,6 +756,45 @@ func TestProbeNode_AcceptsMeasurementsFromPinnedPeer(t *testing.T) {
 	assert.Equal(t, f.info.GPUs, status[0].GPUs)
 	assert.True(t, status[0].TelemetryValid)
 	assert.GreaterOrEqual(t, status[0].MSSince, int64(137))
+}
+
+// The prober decodes the whole hardware snapshot and moves its GPU slice and
+// memory pointer into the manual status, so pools served by a pinned peer must
+// appear in the status untouched. This gates the hop between the peer's
+// /v1/node-info response and the worker's published status: a future
+// field-by-field rebuild of ManualNodeStatus would drop pools here.
+func TestProbeNode_PreservesMemoryPoolsAndPoolIDs(t *testing.T) {
+	f := newManualPeerFixture(t)
+
+	f.manager.probeNode(f.entry)
+
+	status := f.manager.listNodes()
+	require.Len(t, status, 1)
+	require.Equal(t, noderec.IdentityPinned, status[0].IdentityVerification)
+	require.NotNil(t, status[0].Memory, "pinned probe must carry the served memory snapshot")
+
+	// Pool ids are response-local: every comparison here is between the served
+	// fixture and this one probe's status, never across probes.
+	require.Len(t, status[0].Memory.Pools, 2)
+	assert.Equal(t, "device:0", status[0].Memory.Pools[0].ID)
+	assert.Equal(t, noderec.MemoryPoolDevice, status[0].Memory.Pools[0].Kind)
+	assert.Equal(t, uint64(48<<30), status[0].Memory.Pools[0].TotalBytes)
+	assert.Equal(t, uint64(12<<30), status[0].Memory.Pools[0].UsedBytes)
+	assert.Equal(t, uint64(0), status[0].Memory.Pools[0].GPUBudgetBytes,
+		"a device pool never carries a budget")
+	assert.Equal(t, "host", status[0].Memory.Pools[1].ID)
+	assert.Equal(t, noderec.MemoryPoolUnified, status[0].Memory.Pools[1].Kind)
+	assert.Equal(t, uint64(128<<30), status[0].Memory.Pools[1].TotalBytes)
+	assert.Equal(t, uint64(32<<30), status[0].Memory.Pools[1].UsedBytes)
+	assert.Equal(t, uint64(80<<30), status[0].Memory.Pools[1].GPUBudgetBytes)
+
+	require.Len(t, status[0].GPUs, 2)
+	assert.Equal(t, "device:0", status[0].GPUs[0].PoolID)
+	assert.Equal(t, status[0].GPUs[0].PoolID, status[0].Memory.Pools[0].ID,
+		"the discrete GPU names the device pool of the same response")
+	assert.Equal(t, "host", status[0].GPUs[1].PoolID)
+	assert.Equal(t, status[0].GPUs[1].PoolID, status[0].Memory.Pools[1].ID,
+		"the unified GPU names the host pool of the same response")
 }
 
 func TestProbeNode_DiscardsOldIdentityAfterHostnameReassignment(t *testing.T) {

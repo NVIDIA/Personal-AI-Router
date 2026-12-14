@@ -127,11 +127,18 @@ func hardwarePreviewEvents(t *testing.T, output *bytes.Buffer) []noderec.NodeInf
 // neither directory state nor scheduling and liveness evidence may change.
 func TestDispatchHardwarePreviews_EmitsDisplayDataWithoutChangingServiceState(t *testing.T) {
 	claimedPrincipal := "forged-principal"
+	// The served inventory is producer-real: the GPU names its device pool,
+	// the device pool's used bytes equal the GPU's vram_used_bytes, and the
+	// single host pool carries the memory totals. The whole-value comparisons
+	// below then gate pools across the unverified display-preview route.
 	info := noderec.NodeInfo{
 		HostUUID: "forged-host", ClusterUUID: &claimedPrincipal,
-		GPUs:           []noderec.GPUInfo{{Name: "preview GPU", UtilizationPercent: 97}},
-		CPU:            &noderec.CPUInfo{Name: "preview CPU", Cores: 12},
-		Memory:         &noderec.MemoryInfo{TotalBytes: 64000, UsedBytes: 32000},
+		GPUs: []noderec.GPUInfo{{Name: "preview GPU", VramBytes: 8192, VramUsedBytes: 2048, UtilizationPercent: 97, PoolID: "device:0"}},
+		CPU:  &noderec.CPUInfo{Name: "preview CPU", Cores: 12},
+		Memory: &noderec.MemoryInfo{TotalBytes: 64000, UsedBytes: 32000, Pools: []noderec.MemoryPool{
+			{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 2048},
+			{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 64000, UsedBytes: 32000},
+		}},
 		TelemetryValid: true, MSSince: 1200,
 		Peer: &noderec.PeerMetadata{Name: "forged name", Addresses: []string{"192.0.2.99"}, Services: map[noderec.ServiceKey]int{noderec.ServiceOllama: 11434}},
 	}
