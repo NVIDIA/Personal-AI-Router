@@ -171,9 +171,13 @@ exec /bin/rm "$@"
     def test_purge_stops_only_the_managed_daemon(self):
         external = self.home / "external daemon/llmster"
         external.parent.mkdir()
-        shutil.copy2("/bin/sleep", external)
-        shutil.copy2("/bin/sleep", self.daemon)
-        with subprocess.Popen([external, "60"]) as other, subprocess.Popen([self.daemon, "60"]) as managed:
+
+        def start_daemon(path):
+            shutil.copy2("/bin/sleep", path)
+            # Multicall coreutils selects sleep by argv[0]. The purge hook matches the executable path.
+            return subprocess.Popen(["sleep", "60"], executable=path)
+
+        with start_daemon(external) as other, start_daemon(self.daemon) as managed:
             try:
                 self.assertEqual(self.run_hook("purge"), "")
                 self.assertEqual(managed.wait(timeout=2), -15)
