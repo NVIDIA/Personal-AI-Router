@@ -21,7 +21,7 @@ import (
 // pin lands, and drop it again the moment the pin is removed, because it reads
 // the live pin set rather than a trust flag cached at discovery time.
 func TestResolveCandidates_FollowsLivePinSet(t *testing.T) {
-	const peerUUID = "principal-peer"
+	const peerUUID = "58991a8e-a87f-4701-8313-b6390bf3525c"
 	clusterDir := filepath.Join(t.TempDir(), "cluster")
 
 	disc := NewDiscovery()
@@ -39,7 +39,7 @@ func TestResolveCandidates_FollowsLivePinSet(t *testing.T) {
 
 	// The cluster-manager lands the join on disk while the proxy is running. No
 	// new discovery snapshot arrives — the peer's mDNS record has not changed.
-	clustertrusttest.Join(t, clusterDir, "cluster-xyz", "principal-self", peerUUID)
+	clustertrusttest.Join(t, clusterDir, "cluster-xyz", "d5fe8c42-8c6d-4e95-87a5-1fa04110a153", peerUUID)
 
 	cands := p.soleFacade().resolveCandidates("")
 	require.Len(t, cands, 1, "post-join candidates")
@@ -59,14 +59,14 @@ func TestResolveCandidates_FollowsLivePinSet(t *testing.T) {
 // a healthy cluster member. Two clusters on one LAN must not route to each other.
 func TestResolveCandidates_RejectsUnpinnedClusteredPeer(t *testing.T) {
 	clusterDir := filepath.Join(t.TempDir(), "cluster")
-	clustertrusttest.Join(t, clusterDir, "cluster-ours", "principal-self", "principal-ourpeer")
+	clustertrusttest.Join(t, clusterDir, "cluster-ours", "d5fe8c42-8c6d-4e95-87a5-1fa04110a153", "7419875f-c9cd-44be-8f6a-dff85c717ea6")
 
 	disc := NewDiscovery()
 	disc.SetSubscribed([]Node{{
-		ID: "stranger", Host: "stranger", Port: 11434,
+		ID: "7fbf8a8b-90bc-4b2b-8650-cc8b0714b739", Host: "7fbf8a8b-90bc-4b2b-8650-cc8b0714b739", Port: 11434,
 		Addresses:   []string{"192.0.2.30"},
 		IP:          "192.0.2.30",
-		ClusterUUID: "principal-stranger",
+		ClusterUUID: "639e701d-20f8-40a4-8e8f-1348de105e8f",
 	}})
 	p := testProxy(anyProfile(t), disc, 11435)
 	p.mesh = clustertrust.Open(clusterDir)

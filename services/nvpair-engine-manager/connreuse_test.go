@@ -29,12 +29,12 @@ import (
 func TestRemoteClient_ReusesPeerConnections(t *testing.T) {
 	selfDir := t.TempDir()
 	peerDir := t.TempDir()
-	clustertrusttest.WriteKeypair(t, selfDir, "uuid-self")
-	clustertrusttest.WriteKeypair(t, peerDir, "uuid-peer")
+	clustertrusttest.WriteKeypair(t, selfDir, "eecada3c-6537-4b68-8c80-aee75d11c54b")
+	clustertrusttest.WriteKeypair(t, peerDir, "5088aeab-21ea-4eec-8df5-75e2f4fa017b")
 	clustertrusttest.WriteAdmission(t, selfDir, "cluster-1", 1)
 	clustertrusttest.WriteAdmission(t, peerDir, "cluster-1", 1)
-	writePinFromCert(t, selfDir, "uuid-peer", filepath.Join(peerDir, "node.crt"))
-	writePinFromCert(t, peerDir, "uuid-self", filepath.Join(selfDir, "node.crt"))
+	writePinFromCert(t, selfDir, "5088aeab-21ea-4eec-8df5-75e2f4fa017b", filepath.Join(peerDir, "node.crt"))
+	writePinFromCert(t, peerDir, "eecada3c-6537-4b68-8c80-aee75d11c54b", filepath.Join(selfDir, "node.crt"))
 
 	selfMesh := clustertrust.Open(selfDir)
 	peerMesh := clustertrust.Open(peerDir)
@@ -77,7 +77,7 @@ func TestRemoteClient_ReusesPeerConnections(t *testing.T) {
 		nodeID:      "host-peer",
 		addresses:   []string{host},
 		port:        port,
-		clusterUUID: "uuid-peer",
+		clusterUUID: "5088aeab-21ea-4eec-8df5-75e2f4fa017b",
 	})
 	require.NoError(t, err)
 

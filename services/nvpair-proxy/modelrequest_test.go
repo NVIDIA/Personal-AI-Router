@@ -727,8 +727,8 @@ func TestAvailableModelList_EnabledEmptyCacheReturnsAnEmptyList(t *testing.T) {
 func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter) {
 	t.Helper()
 	callerDir, servingDir := t.TempDir(), t.TempDir()
-	clustertrusttest.Join(t, callerDir, "cluster", "caller")
-	clustertrusttest.Join(t, servingDir, "cluster", "serving")
+	clustertrusttest.Join(t, callerDir, "cluster", "e06b1ef9-9e59-43e7-8658-49a60a74e7f7")
+	clustertrusttest.Join(t, servingDir, "cluster", "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2")
 	pin := func(destination, source, id string) {
 		t.Helper()
 		certificate, err := os.ReadFile(filepath.Join(source, "node.crt"))
@@ -738,8 +738,8 @@ func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter
 		require.NoError(t, os.MkdirAll(filepath.Join(destination, "trusted"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(destination, "trusted", id+".json"), raw, 0o600))
 	}
-	pin(callerDir, servingDir, "serving")
-	pin(servingDir, callerDir, "caller")
+	pin(callerDir, servingDir, "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2")
+	pin(servingDir, callerDir, "e06b1ef9-9e59-43e7-8658-49a60a74e7f7")
 	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Model string `json:"model"`
@@ -760,8 +760,8 @@ func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter
 	caller := testProxy(serving.profile, NewDiscovery(), serving.profile.StandalonePort).soleFacade()
 	caller.host.mesh = clustertrust.Open(callerDir)
 	t.Cleanup(caller.host.closeIdleTransports)
-	node := nodeFor(t, "serving", ingress.URL)
-	node.ClusterUUID = "serving"
+	node := nodeFor(t, "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2", ingress.URL)
+	node.ClusterUUID = "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2"
 	node.Models = []string{"org/requested-model"}
 	caller.discovery.SetSubscribed([]Node{node})
 	return caller, ingress.URL, preparations
@@ -784,7 +784,7 @@ func TestClusterIngress_PreparesTheRequestedModelOnTheServingNode(t *testing.T) 
 
 func TestClusterIngress_RejectsOversizedRequestsBeforeModelPreparation(t *testing.T) {
 	caller, ingressURL, preparations := modelRequestCluster(t)
-	client := &http.Client{Transport: caller.host.candidateTransport(candidate{peerUUID: "serving"}), Timeout: 5 * time.Second}
+	client := &http.Client{Transport: caller.host.candidateTransport(candidate{peerUUID: "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2"}), Timeout: 5 * time.Second}
 	body := `{"model":"org/requested-model","messages":[]}` + strings.Repeat(" ", maxInferenceBodyBytes)
 
 	response, err := client.Post(ingressURL+"/v1/chat/completions", "application/json", strings.NewReader(body))
@@ -862,7 +862,7 @@ func TestAvailableModelList_DoesNotListAPeerModelBeforeItIsRoutable(t *testing.T
 	require.NoError(t, err)
 	port, err := strconv.Atoi(u.Port())
 	require.NoError(t, err)
-	peer := Node{ID: "peer", Host: u.Hostname(), Port: port, Addresses: []string{u.Hostname()}, Models: []string{"org/existing"}}
+	peer := Node{ID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", Host: u.Hostname(), Port: port, Addresses: []string{u.Hostname()}, Models: []string{"org/existing"}}
 	f.discovery.AddManual(peer)
 	list := func() []string {
 		t.Helper()

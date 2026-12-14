@@ -135,3 +135,40 @@ func (h *capturingHandler) recordAt(level slog.Level) *slog.Record {
 	}
 	return nil
 }
+
+func TestIsCanonicalUUID_RejectsNonCanonicalForms(t *testing.T) {
+	cases := []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{"lowercase v4", "11111111-1111-4111-8111-111111111111", true},
+		{"uppercase hex", "AAAAAAAA-1111-4111-8111-111111111111", false},
+		{"safe opaque name", "peer.name-1", false},
+		{"empty", "", false},
+		{"missing hyphens", "11111111111141118111111111111111", false},
+		{"braced", "{11111111-1111-4111-8111-111111111111}", false},
+		{"trailing newline", "11111111-1111-4111-8111-111111111111\n", false},
+		{"traversal", "../11111111-1111-4111-8111-1111111111", false},
+		{"non-hex digit", "g1111111-1111-4111-8111-111111111111", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsCanonicalUUID(tc.id))
+		})
+	}
+}
+
+// An earlier build accepted any node-id.json value. Resolve must replace a
+// non-canonical one, once, so every process that resolves the identity before
+// the cluster manager runs gets the value the cluster manager will adopt.
+func TestResolve_ReplacesNonCanonicalStoredID(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(base, "node-id.json"),
+		[]byte(`{"node_uuid":"peer.name-1"}`), 0o600), "write legacy node id")
+
+	first := Resolve(base)
+
+	assert.True(t, IsCanonicalUUID(first), "Resolve returned %q", first)
+	assert.Equal(t, first, Resolve(base), "replacement was not persisted")
+}

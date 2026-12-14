@@ -25,12 +25,12 @@ import (
 func TestModelsClient_ReusesPeerConnections(t *testing.T) {
 	selfDir := t.TempDir()
 	peerDir := t.TempDir()
-	clustertrusttest.WriteKeypair(t, selfDir, "uuid-self")
-	clustertrusttest.WriteKeypair(t, peerDir, "uuid-peer")
+	clustertrusttest.WriteKeypair(t, selfDir, "eecada3c-6537-4b68-8c80-aee75d11c54b")
+	clustertrusttest.WriteKeypair(t, peerDir, "5088aeab-21ea-4eec-8df5-75e2f4fa017b")
 	clustertrusttest.WriteAdmission(t, selfDir, "cluster-1", 1)
 	clustertrusttest.WriteAdmission(t, peerDir, "cluster-1", 1)
-	writePinFromCert(t, selfDir, "uuid-peer", filepath.Join(peerDir, "node.crt"))
-	writePinFromCert(t, peerDir, "uuid-self", filepath.Join(selfDir, "node.crt"))
+	writePinFromCert(t, selfDir, "5088aeab-21ea-4eec-8df5-75e2f4fa017b", filepath.Join(peerDir, "node.crt"))
+	writePinFromCert(t, peerDir, "eecada3c-6537-4b68-8c80-aee75d11c54b", filepath.Join(selfDir, "node.crt"))
 
 	selfMesh := clustertrust.Open(selfDir)
 	peerMesh := clustertrust.Open(peerDir)
@@ -71,7 +71,7 @@ func TestModelsClient_ReusesPeerConnections(t *testing.T) {
 	// pinned mTLS path instead of the plaintext self-fetch.
 	const rounds = 5
 	for i := range rounds {
-		inventory, ok := d.fetchModels("localhost", port, "uuid-peer")
+		inventory, ok := d.fetchModels("localhost", port, "5088aeab-21ea-4eec-8df5-75e2f4fa017b")
 		require.True(t, ok, "round %d", i)
 		assert.Equal(t, []string{"m"}, inventory.models, "round %d", i)
 	}

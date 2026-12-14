@@ -37,7 +37,9 @@ type idFile struct {
 // Resolve returns a stable per-host node UUID. baseDir overrides the base
 // config directory (empty selects the shared default, matching the other
 // subprocesses). It prefers the cluster-manager's identity.json UUID, then its
-// own persisted node-id.json, and otherwise mints and persists a new UUID.
+// own persisted node-id.json, and otherwise mints and persists a new UUID. A
+// node-id.json that holds a non-canonical identifier is replaced with a freshly
+// minted canonical one.
 func Resolve(baseDir string) string {
 	base := baseDir
 	if base == "" {
@@ -52,7 +54,16 @@ func Resolve(baseDir string) string {
 
 	idPath := filepath.Join(base, "node-id.json")
 	if u := readUUID(idPath); u != "" {
-		return u
+		if IsCanonicalUUID(u) {
+			return u
+		}
+		// An earlier build accepted any identifier here. Peers and the cluster
+		// manager only accept canonical UUIDs, and every process on this host
+		// must agree on one value, so replace it now, before any worker is
+		// handed it, rather than let the cluster manager mint a different one
+		// after the others have already started with this one.
+		slog.Warn("stored node id is not a canonical UUID; replacing it (peers paired under the previous id must pair again)",
+			"path", idPath)
 	}
 
 	u, err := newUUIDv4()
@@ -69,6 +80,28 @@ func Resolve(baseDir string) string {
 			"path", idPath, "err", err)
 	}
 	return u
+}
+
+// IsCanonicalUUID reports whether s is a lowercase 8-4-4-4-12 hexadecimal UUID,
+// the only form a node mints. Peer identifiers become filenames in the trust
+// store and map keys everywhere else, so anything else is rejected at the edge.
+func IsCanonicalUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch i {
+		case 8, 13, 18, 23:
+			if s[i] != '-' {
+				return false
+			}
+		default:
+			if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func readUUID(path string) string {

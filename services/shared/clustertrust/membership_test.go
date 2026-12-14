@@ -32,7 +32,7 @@ func writeAdmission(t *testing.T, dir, clusterID string, epoch uint64) {
 // deadlock: "clustered" must track live membership (admission / pins), never the
 // mere presence of a keypair that survives a leave or removal by design.
 func TestClustered_RequiresMembershipBeyondLocalKeypair(t *testing.T) {
-	certPEM, keyPEM, _ := genLeaf(t, "uuid-self")
+	certPEM, keyPEM, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 
 	// (a) A left/removed node: the durable keypair is still on disk, but there is
 	// no active admission and no pinned peer. It must read as NOT clustered so it
@@ -59,8 +59,8 @@ func TestClustered_RequiresMembershipBeyondLocalKeypair(t *testing.T) {
 	// admission.json (older builds predate it).
 	legacy := t.TempDir()
 	writeIdentity(t, legacy, certPEM, keyPEM)
-	peerPEM, _, _ := genLeaf(t, "uuid-peer")
-	writePin(t, legacy, "uuid-peer", string(peerPEM))
+	peerPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, legacy, "11111111-1111-4111-8111-111111111111", string(peerPEM))
 	assert.True(t, Open(legacy).Clustered(), "a node with a pinned peer must be clustered")
 
 	// (e) A dir with no keypair at all is never clustered, admission or not.
@@ -74,7 +74,7 @@ func TestClustered_RequiresMembershipBeyondLocalKeypair(t *testing.T) {
 	assert.False(t, nilMesh.Clustered(), "a nil mesh must read as permanently unclustered")
 	assert.False(t, nilMesh.hasIdentity(), "a nil mesh must read as permanently unclustered")
 	assert.Equal(t, "", nilMesh.NodeUUID(), "a nil mesh must read as permanently unclustered")
-	assert.False(t, nilMesh.HasPin("uuid-self"), "a nil mesh must read as permanently unclustered")
+	assert.False(t, nilMesh.HasPin("22222222-2222-4222-8222-222222222222"), "a nil mesh must read as permanently unclustered")
 }
 
 // TestMesh_ConvergesOnACluster_JoinedAfterOpen is the regression guard for the
@@ -91,23 +91,23 @@ func TestMesh_AdoptsMembershipJoinedAfterOpen(t *testing.T) {
 	m := Open(dir)
 	assert.False(t, m.Clustered(), "an empty cluster dir must read as unclustered")
 	assert.False(t, m.hasIdentity(), "an empty cluster dir must read as unclustered")
-	_, ok := m.ClientTLSConfig("uuid-peer")
+	_, ok := m.ClientTLSConfig("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "an unclustered mesh must not build a peer client")
 	_, ok = m.ClientTLSConfigAny()
 	require.False(t, ok, "an unclustered mesh must not build an any-pin client")
 
 	// The user creates/joins a cluster: the cluster-manager mints the keypair,
 	// activates the admission, and writes the peer's pin.
-	certPEM, keyPEM, _ := genLeaf(t, "uuid-self")
+	certPEM, keyPEM, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 	writeIdentity(t, dir, certPEM, keyPEM)
 	writeAdmission(t, dir, "cluster-abc", 1)
-	peerPEM, _, _ := genLeaf(t, "uuid-peer")
-	writePin(t, dir, "uuid-peer", string(peerPEM))
+	peerPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	writePin(t, dir, "11111111-1111-4111-8111-111111111111", string(peerPEM))
 
 	m.Refresh()
 	assert.True(t, m.Clustered(), "the mesh must be clustered once the dir is populated")
-	assert.Equal(t, "uuid-self", m.NodeUUID())
-	_, ok = m.ClientTLSConfig("uuid-peer")
+	assert.Equal(t, "22222222-2222-4222-8222-222222222222", m.NodeUUID())
+	_, ok = m.ClientTLSConfig("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "a pinned peer must be dialable after the transition")
 	_, ok = m.ClientTLSConfigAny()
 	require.True(t, ok, "the any-pin client must be available after the transition")
@@ -115,7 +115,7 @@ func TestMesh_AdoptsMembershipJoinedAfterOpen(t *testing.T) {
 	// a repeat read is not a teardown.
 	m.Refresh()
 	assert.True(t, m.Clustered(), "a no-op Refresh must not disturb a live membership")
-	assert.Equal(t, "uuid-self", m.NodeUUID(), "a no-op Refresh must not disturb a live membership")
+	assert.Equal(t, "22222222-2222-4222-8222-222222222222", m.NodeUUID(), "a no-op Refresh must not disturb a live membership")
 }
 
 // TestMesh_UnreadableKeypairDoesNotDemoteAMember: once an identity is loaded, a
@@ -126,7 +126,7 @@ func TestMesh_AdoptsMembershipJoinedAfterOpen(t *testing.T) {
 // same effect as leaving the cluster.
 func TestMesh_UnreadableKeypairDoesNotDemoteAMember(t *testing.T) {
 	dir := t.TempDir()
-	certPEM, keyPEM, _ := genLeaf(t, "uuid-self")
+	certPEM, keyPEM, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 	writeIdentity(t, dir, certPEM, keyPEM)
 	writeAdmission(t, dir, "cluster-abc", 1)
 
@@ -136,7 +136,7 @@ func TestMesh_UnreadableKeypairDoesNotDemoteAMember(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(dir, "node.key")))
 	m.Refresh()
 	assert.True(t, m.Clustered(), "a live member must keep serving after a failed keypair read")
-	assert.Equal(t, "uuid-self", m.NodeUUID(), "a live member must keep serving after a failed keypair read")
+	assert.Equal(t, "22222222-2222-4222-8222-222222222222", m.NodeUUID(), "a live member must keep serving after a failed keypair read")
 
 	// Teardown, on the other hand, is authoritative: clearing the admission
 	// drops membership even though the identity stays loaded in memory.
@@ -150,17 +150,17 @@ func TestMesh_UnreadableKeypairDoesNotDemoteAMember(t *testing.T) {
 // cached leaf.
 func TestMesh_ReloadsRotatedKeypair(t *testing.T) {
 	dir := t.TempDir()
-	firstCert, firstKey, _ := genLeaf(t, "uuid-first")
+	firstCert, firstKey, _ := genLeaf(t, "55555555-5555-4555-8555-555555555555")
 	writeIdentity(t, dir, firstCert, firstKey)
 	writeAdmission(t, dir, "cluster-abc", 1)
 
 	m := Open(dir)
-	assert.Equal(t, "uuid-first", m.NodeUUID())
+	assert.Equal(t, "55555555-5555-4555-8555-555555555555", m.NodeUUID())
 
-	secondCert, secondKey, _ := genLeaf(t, "uuid-second")
+	secondCert, secondKey, _ := genLeaf(t, "44444444-4444-4444-8444-444444444444")
 	writeIdentity(t, dir, secondCert, secondKey)
 	m.Refresh()
-	assert.Equal(t, "uuid-second", m.NodeUUID())
-	assert.True(t, m.HasPin("uuid-second"), "self-trust must follow the rotated principal")
-	assert.False(t, m.HasPin("uuid-first"), "the retired principal must no longer be self-trusted")
+	assert.Equal(t, "44444444-4444-4444-8444-444444444444", m.NodeUUID())
+	assert.True(t, m.HasPin("44444444-4444-4444-8444-444444444444"), "self-trust must follow the rotated principal")
+	assert.False(t, m.HasPin("55555555-5555-4555-8555-555555555555"), "the retired principal must no longer be self-trusted")
 }
