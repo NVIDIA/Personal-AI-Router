@@ -180,9 +180,10 @@ your data. Decline and it stays; accept and it is removed.
 **Linux.** `sudo apt remove nvpair` uninstalls the application and keeps your
 data. Use `sudo apt purge nvpair` to remove the data as well. Run
 `dpkg -l | grep -i pair` first if you need to confirm the installed package name.
-A purge removes the engines PAIR installed under its own data directory, but not
-one a vendor installer placed in your home, as LM Studio does — uninstall that
-engine from PAIR before removing the package, or use its own uninstaller.
+Purging also removes a PAIR-installed LM Studio daemon, even after an earlier
+`apt remove`. Downloaded models and independently installed copies of LM Studio
+stay on disk. If PAIR recognizes its ownership record but cannot safely remove
+the runtime, it prints a warning and keeps the record for a future reinstall.
 
 **macOS.** Run the uninstaller that ships inside the app bundle. It stops PAIR,
 removes its firewall rules, unregisters its privileged helper, and then removes
