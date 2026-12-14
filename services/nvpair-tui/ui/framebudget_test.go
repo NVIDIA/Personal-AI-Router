@@ -292,39 +292,131 @@ func TestServiceConfirmation_SurvivesEveryHeight(t *testing.T) {
 // eight-GPU box produced ten unshrinkable lines that pushed the engine table,
 // the models list, and the status line off the frame — leaving a hardware
 // readout and no sign anything was missing.
+//
+// Both shapes run at every GPU count: the pool-less shape is what a pre-pool
+// producer sends, and the unified shape runs the same rows through the marker
+// path. What that pair proves is the row budget, and only that — hardwareSummary
+// emits one line per GPU plus at most two whatever kind those GPUs report, so
+// the marker changes no count, and re-pointing this fixture's pool at `host`
+// kind rather than `unified` leaves the whole suite green. The marker's cost is
+// width, and TestNodeDetailHardware_MarksTheUnifiedGPUWithinTheFrame measures
+// that.
 func TestDetail_SurvivesAManyGpuHost(t *testing.T) {
-	for _, gpuCount := range []int{1, 2, 4, 8, 16} {
-		gpus := make([]noderec.GPUInfo, gpuCount)
-		for i := range gpus {
-			gpus[i] = noderec.GPUInfo{Name: "NVIDIA GPU", VramBytes: 1 << 30}
-		}
-		for h := minTerminalHeight; h <= 30; h++ {
-			budget := contentBudget(t, 80, h)
-			if budget <= 0 {
-				continue
-			}
-			d := newNodeDetail(nil, nodeRow{key: "self", name: "host", self: true})
-			d.engines = []engineStatus{
-				{Engine: "ollama", Installed: true, Running: true},
-				{Engine: "lmstudio", Installed: true},
-			}
-			d.node.infoReceivedAt = time.Now()
-			d.node.info = &noderec.NodeInfo{
-				TelemetryValid: true, GPUs: gpus,
-				CPU:    &noderec.CPUInfo{Name: "CPU", Cores: 8},
-				Memory: &noderec.MemoryInfo{TotalBytes: 1 << 34, UsedBytes: 1 << 33},
-			}
-			d.SetSize(80, budget)
-			d.refreshEngines()
-			d.status.error("start lmstudio failed: port in use")
+	shapes := []struct {
+		name string
+		info func(gpuCount int) *noderec.NodeInfo
+	}{
+		{
+			name: "pool-less",
+			info: func(gpuCount int) *noderec.NodeInfo {
+				gpus := make([]noderec.GPUInfo, gpuCount)
+				for i := range gpus {
+					gpus[i] = noderec.GPUInfo{Name: "NVIDIA GPU", VramBytes: 1 << 30}
+				}
+				return &noderec.NodeInfo{
+					TelemetryValid: true, GPUs: gpus,
+					CPU:    &noderec.CPUInfo{Name: "CPU", Cores: 8},
+					Memory: &noderec.MemoryInfo{TotalBytes: 1 << 34, UsedBytes: 1 << 33},
+				}
+			},
+		},
+		{
+			name: "unified pool",
+			info: func(gpuCount int) *noderec.NodeInfo {
+				gpus := make([]noderec.GPUInfo, gpuCount)
+				for i := range gpus {
+					gpus[i] = noderec.GPUInfo{Name: "NVIDIA GPU", VramBytes: 1 << 30, PoolID: "host"}
+				}
+				return &noderec.NodeInfo{
+					TelemetryValid: true, GPUs: gpus,
+					CPU: &noderec.CPUInfo{Name: "CPU", Cores: 8},
+					Memory: &noderec.MemoryInfo{
+						TotalBytes: 1 << 34, UsedBytes: 1 << 33,
+						Pools: []noderec.MemoryPool{{
+							ID: "host", Kind: noderec.MemoryPoolUnified,
+							TotalBytes: 1 << 34, UsedBytes: 1 << 33,
+							GPUBudgetBytes: 1 << 31,
+						}},
+					},
+				}
+			},
+		},
+	}
+	for _, shape := range shapes {
+		for _, gpuCount := range []int{1, 2, 4, 8, 16} {
+			info := shape.info(gpuCount)
+			for h := minTerminalHeight; h <= 30; h++ {
+				budget := contentBudget(t, 80, h)
+				if budget <= 0 {
+					continue
+				}
+				d := newNodeDetail(nil, nodeRow{key: "self", name: "host", self: true})
+				d.engines = []engineStatus{
+					{Engine: "ollama", Installed: true, Running: true},
+					{Engine: "lmstudio", Installed: true},
+				}
+				d.node.infoReceivedAt = time.Now()
+				d.node.info = info
+				d.SetSize(80, budget)
+				d.refreshEngines()
+				d.status.error("start lmstudio failed: port in use")
 
-			out := d.View()
-			assert.LessOrEqual(t, renderedRows(out), budget, "%d GPUs at 80x%d", gpuCount, h)
-			// The status line is what the operator just caused; it must not be
-			// the thing a long device list displaces.
-			assert.Contains(t, fitLines(out, budget), "start lmstudio failed", "%d GPUs at 80x%d: the status line must stay on the frame", gpuCount, h)
+				out := d.View()
+				assert.LessOrEqual(t, renderedRows(out), budget, "%s: %d GPUs at 80x%d", shape.name, gpuCount, h)
+				// The status line is what the operator just caused; it must not be
+				// the thing a long device list displaces.
+				assert.Contains(t, fitLines(out, budget), "start lmstudio failed", "%s: %d GPUs at 80x%d: the status line must stay on the frame", shape.name, gpuCount, h)
+			}
 		}
 	}
+}
+
+// TestNodeDetailHardware_MarksTheUnifiedGPUWithinTheFrame is the width gate for
+// the hardware block. The frame assertions elsewhere measure the composed frame,
+// which the shell has already truncated with MaxWidth, so they cannot see a line
+// that is too wide; and the frame test that walks the detail screen gives it no
+// snapshot, so it renders no hardware line at all. This measures the block
+// itself, before that clamp, at the reference 80 columns — so a marker that
+// grows, a truncate that is lost, or a name column that widens costs the
+// operator the end of the line, and this test is what says so.
+func TestNodeDetailHardware_MarksTheUnifiedGPUWithinTheFrame(t *testing.T) {
+	const width = 80
+	d := newNodeDetail(nil, nodeRow{key: "self", name: "this-host", self: true, presence: presenceOnline})
+	d.node.infoReceivedAt = time.Now()
+	d.node.info = &noderec.NodeInfo{
+		// The name is longer than the 28-column field so that truncation is what
+		// keeps the marked row inside the frame; a short name would fit with or
+		// without it, and this test would prove nothing about the cut.
+		GPUs: []noderec.GPUInfo{{
+			Name: "NVIDIA GB10 Grace Blackwell Superchip", PoolID: "host",
+			VramBytes: 56 * (1 << 30), VramUsedBytes: 12 * (1 << 30),
+		}},
+		CPU: &noderec.CPUInfo{Name: "CPU", UtilizationPercent: 7},
+		Memory: &noderec.MemoryInfo{
+			TotalBytes: 64 * (1 << 30), UsedBytes: 20 * (1 << 30),
+			Pools: []noderec.MemoryPool{{
+				ID: "host", Kind: noderec.MemoryPoolUnified,
+				TotalBytes: 64 * (1 << 30), UsedBytes: 20 * (1 << 30), GPUBudgetBytes: 56 * (1 << 30),
+				// The headroom clause goes through this gate too, so the
+				// fixture publishes one: the RAM line is then the widest
+				// line in the block, not the truncated GPU name.
+				AvailableBytes: 44 * (1 << 30),
+			}},
+		},
+		TelemetryValid: true, MSSince: 600000,
+	}
+	d.SetSize(width, 40)
+
+	block := d.hardwareBlock()
+
+	assert.Contains(t, block, "unified", "the fixture must be the marked shape")
+	assert.Contains(t, block, "limit 56.0 GiB", "the unified row carries the published limit")
+	assert.NotContains(t, block, "12.0 GiB / 56.0 GiB",
+		"the unified row no longer carries the adapter's own byte pair")
+	assert.Contains(t, block, "44.0 GiB free for a model",
+		"the RAM row's headroom clause must pass through the width gate")
+	assert.LessOrEqual(t, lipgloss.Width(block), width,
+		"the widest hardware line must fit the frame it is rendered into")
 }
 
 // TestArmedActionsOwnTheKeyboardEverywhere enumerates the confirmation gates.
