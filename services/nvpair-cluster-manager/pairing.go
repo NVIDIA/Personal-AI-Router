@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"eapnoob"
-	"nvpair-shared/clustertrust"
+	"nvpair-shared/nodeid"
 )
 
 // pairingInfoVersion is the schema version of the PairingInfo object embedded in
@@ -74,7 +74,7 @@ func parsePairingInfo(raw []byte) (*eapnoob.PairingInfo, *x509.Certificate, erro
 	if pi.NodeUUID == "" {
 		return nil, nil, fmt.Errorf("PairingInfo missing nodeUuid")
 	}
-	if !clustertrust.IsCanonicalUUID(pi.NodeUUID) {
+	if !nodeid.IsCanonicalUUID(pi.NodeUUID) {
 		return nil, nil, errNonCanonicalNodeUUID
 	}
 	block, _ := pem.Decode([]byte(pi.Cert))

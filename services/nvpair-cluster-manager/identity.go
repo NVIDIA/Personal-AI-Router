@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"log"
 	"math/big"
 	"net/url"
 	"os"
@@ -65,7 +64,7 @@ func loadOrMintIdentity(clusterDir string) (*NodeIdentity, error) {
 	idData, idErr := os.ReadFile(idPath)
 	if idErr == nil {
 		var idf identityFile
-		if err := json.Unmarshal(idData, &idf); err != nil || !clustertrust.IsCanonicalUUID(idf.NodeUUID) {
+		if err := json.Unmarshal(idData, &idf); err != nil || !nodeid.IsCanonicalUUID(idf.NodeUUID) {
 			return nil, fmt.Errorf("identity.json is present but unreadable (%v); refusing to mint a new UUID — restore the file or remove the cluster dir to re-pair", err)
 		}
 		certPEM, keyPEM, kerr := readKeypair(crtPath, keyPath)
@@ -88,19 +87,6 @@ func loadOrMintIdentity(clusterDir string) (*NodeIdentity, error) {
 	uuid := nodeid.Resolve(filepath.Dir(clusterDir))
 	if uuid == "" {
 		return nil, fmt.Errorf("mint node uuid: system CSPRNG unavailable")
-	}
-	// identity.json is validated as canonical on every later start, so adopting
-	// an identifier it would reject (an opaque node-id.json value written by an
-	// earlier build) would write a file this process cannot reload. Mint a
-	// canonical identifier instead; once identity.json exists nodeid.Resolve
-	// returns it, so every process converges on the new value.
-	if !clustertrust.IsCanonicalUUID(uuid) {
-		minted, err := newUUIDv4()
-		if err != nil {
-			return nil, fmt.Errorf("mint node uuid: %w", err)
-		}
-		log.Printf("identity: existing node id is not a canonical UUID; minting a new one (previous cluster pins for this host will not match)")
-		uuid = minted
 	}
 	certPEM, keyPEM, err := generateLeaf(uuid, hostname)
 	if err != nil {

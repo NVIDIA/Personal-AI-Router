@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"nvpair-shared/clustertrust"
+	"nvpair-shared/nodeid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,7 +88,7 @@ func TestLoadOrMintIdentity_ReplacesNonCanonicalAdoptedID(t *testing.T) {
 
 	first, err := loadOrMintIdentity(clusterDir)
 	require.NoError(t, err, "first start")
-	require.True(t, clustertrust.IsCanonicalUUID(first.NodeUUID), "first start adopted %q", first.NodeUUID)
+	require.True(t, nodeid.IsCanonicalUUID(first.NodeUUID), "first start adopted %q", first.NodeUUID)
 
 	second, err := loadOrMintIdentity(clusterDir)
 	require.NoError(t, err, "second start must accept the identity the first start wrote")

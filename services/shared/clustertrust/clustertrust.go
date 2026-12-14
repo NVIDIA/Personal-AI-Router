@@ -27,6 +27,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
+	"nvpair-shared/nodeid"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,28 +263,6 @@ func ClientTLSConfig(leaf tls.Certificate, pinnedPeerDER []byte) *tls.Config {
 	}
 }
 
-// IsCanonicalUUID reports whether s is a lowercase 8-4-4-4-12 hexadecimal UUID,
-// the only form a node mints. Peer identifiers become filenames in the trust
-// store and map keys everywhere else, so anything else is rejected at the edge.
-func IsCanonicalUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		switch i {
-		case 8, 13, 18, 23:
-			if s[i] != '-' {
-				return false
-			}
-		default:
-			if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // UUIDFromCert extracts the node UUID from a certificate's URI SAN
 // (urn:nvpair:node:<uuid>, preferred) or its subject CN. Returns "" if the
 // principal is not a canonical UUID, so a certificate with a malformed principal
@@ -295,13 +274,13 @@ func UUIDFromCert(cert *x509.Certificate) string {
 			continue
 		}
 		if s := u.String(); strings.HasPrefix(s, nodeURISANPrefix) {
-			if id := s[len(nodeURISANPrefix):]; IsCanonicalUUID(id) {
+			if id := s[len(nodeURISANPrefix):]; nodeid.IsCanonicalUUID(id) {
 				return id
 			}
 			return ""
 		}
 	}
-	if cn := cert.Subject.CommonName; IsCanonicalUUID(cn) {
+	if cn := cert.Subject.CommonName; nodeid.IsCanonicalUUID(cn) {
 		return cn
 	}
 	return ""

@@ -191,11 +191,16 @@ func TestNewDaemon_AdvertisesASyntheticHostLabelNotTheMachineName(t *testing.T) 
 // advertised label follows the machine's hostname and will move with it, so
 // the log must say so rather than let an operator assume the name is stable.
 func TestNewDaemon_WarnsWhenTheHostLabelIsHostnameDerived(t *testing.T) {
+	// nodeid.Resolve now only returns canonical UUIDs, so an unusable one can no
+	// longer arrive through node-id.json. Hand HostLabel one directly: "self-uuid"
+	// is neither empty nor a usable UUID — fewer than twelve hex digits once
+	// sanitized — so it falls back to hashing the hostname.
+	realHostLabelOf := hostLabelOf
+	t.Cleanup(func() { hostLabelOf = realHostLabelOf })
+	hostLabelOf = func(_, instance string) (string, error) {
+		return noderec.HostLabel("self-uuid", instance)
+	}
 	dir := t.TempDir()
-	// "self-uuid" is neither empty nor a usable UUID — fewer than twelve hex
-	// digits once sanitized — so HostLabel falls back to hashing the hostname.
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "node-id.json"),
-		[]byte(`{"node_uuid":"self-uuid"}`), 0o600))
 	logs := captureLogs(t)
 
 	d := newDaemon(nil, clustertrust.Open(dir), filepath.Join(dir, "cluster"))
