@@ -11,6 +11,12 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.22 — Reject malformed peer identifiers when pairing or joining a cluster (#260)
+
+- Cluster peers are now identified only by canonical lowercase UUIDs. A peer whose certificate or pairing details carry any other identifier, including a path-like one, is refused instead of being trusted.
+- Every service that reads the trusted-peer store now applies the same rule, so a pin the cluster manager rejects is no longer trusted by any other service.
+- Existing trusted peers whose identifier is not a canonical UUID will no longer load and must be paired again.
+
 ## 1.1.21 — Keep engine updates discoverable during GitHub quota limits (#272)
 
 - PAIR can discover verified engine updates when a shared network exhausts
