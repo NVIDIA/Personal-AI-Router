@@ -30,6 +30,14 @@ type EngineUpdateInfo struct {
 	InstallType    string `json:"installType"`
 }
 
+// Timestamps are Unix milliseconds on the owning node. LastSuccessAt refers to
+// this installation during the current engine-manager session.
+type EngineUpdateCheckFailure struct {
+	Reason        string `json:"reason"`
+	LastSuccessAt int64  `json:"lastSuccessAt,omitempty"`
+	NextRetryAt   int64  `json:"nextRetryAt,omitempty"`
+}
+
 type engineUpdateResult struct {
 	UpdateAvailable *EngineUpdateInfo `json:"updateAvailable"`
 }

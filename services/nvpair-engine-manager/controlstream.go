@@ -230,10 +230,14 @@ func (s *controlServer) streamOp(w http.ResponseWriter, r *http.Request, opID, e
 			if res.err != nil {
 				frame = streamFrame{Type: "error", OpID: opID, Engine: engine, Op: op, Message: res.err.Error()}
 				if op == "install" || op == "update" {
-					s.exec.reporter.report(serviceError{
+					failure := serviceError{
 						ID: "engine-manager:" + op + "-failed:" + engine, Message: res.err.Error(),
 						Severity: "error", Action: "retry", EngineType: engine, Operation: op,
-					})
+					}
+					if op == "update" {
+						failure.RetryAt = githubUpdateRetryAt(res.err)
+					}
+					s.exec.reporter.report(failure)
 					frame.Reported = true
 				}
 			}

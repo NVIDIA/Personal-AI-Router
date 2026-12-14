@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -161,6 +162,26 @@ func TestLMStudioRefresh_DiscardsReleaseCheckStartedForPreviousHost(t *testing.T
 	status, err := ex.Status("lmstudio")
 	require.NoError(t, err)
 	assert.Nil(t, status.Update)
+}
+
+func TestLMStudioRefresh_DiscardsFailureMeasuredForPreviousHost(t *testing.T) {
+	ex, st, _ := lmStudioUpdateFixture(t, "LM Studio is not running")
+	confirmedLMStudioOffer(t, ex, st, "managed")
+	st.mu.Lock()
+	checkGen, installGen := st.updateCheckGen, st.installGen
+	st.mu.Unlock()
+
+	// The host changes after the release lookup finishes but before its result is published.
+	t.Setenv("PAIR_TEST_LMS_HOST", "LM Studio v0.0.17+4 is running (PID: 1234)")
+	require.True(t, ex.refreshLMStudioOffer(t.Context(), st))
+	ex.recordUpdate("lmstudio", st, checkGen, installGen, nil, errors.New("vendor unavailable"))
+
+	status, err := ex.Status("lmstudio")
+	require.NoError(t, err)
+	assert.Nil(t, status.Update)
+	assert.Nil(t, status.UpdateCheckFailure)
+	_, due := cachedOffer(t, ex, "lmstudio")
+	assert.False(t, due.After(time.Now()), "the new host is checked on the next sweep")
 }
 
 func TestLMStudioCheck_RemovingAndRestoringCLIDoesNotReviveOldOffer(t *testing.T) {

@@ -173,10 +173,17 @@ progress, or error pushes.
 Local engine operations include install, start, stop, uninstall, port changes,
 and model actions. Each engine manager checks its own engines for updates and reports
 the result as `update` in the `EngineStatus` the desktop already receives, for the
-local node and for each paired peer. The desktop does not schedule checks. The bridge
+local node and for each paired peer. When the engine reports
+`updateCheckFailure`, the desktop row shows **Couldn’t check for updates**,
+the reason, the last successful check if known, and the next retry when
+scheduled. Times use the viewing device's local zone. A failure can appear
+alongside a previous offer and clears on the next successful check.
+The desktop does not schedule checks. The bridge
 projects `update` into `updateAvailable` for the renderer. Selecting **Update**
 sends `engine:update` locally or `engine:remote-update` to the peer. The
-selected node determines ownership and runs its own updater.
+selected node determines ownership and runs its own updater. If GitHub rate-limits
+the operation, the error dialog displays the retry deadline in the viewing device’s
+local time zone and enables **Retry** at the deadline.
 
 ### Cancelling a download
 

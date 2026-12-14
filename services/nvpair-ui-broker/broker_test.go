@@ -764,6 +764,30 @@ func TestRelayToEngine_PreservesPeerTerminalUpdateFailure(t *testing.T) {
 	assert.Equal(t, "update rejected", reply.Error.Message)
 }
 
+func TestRelayToEngine_PreservesLocalUpdateRetryDeadline(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	t.Cleanup(func() { assert.NoError(t, server.Close()) })
+	require.NoError(t, client.SetReadDeadline(time.Now().Add(5*time.Second)))
+	b := &Broker{codec: NewCodec(server)}
+	worker, manager := newTestRPCWorkerPipe(t)
+	b.setEngineMgr(worker)
+
+	id := json.RawMessage("1")
+	b.relayToEngine(&Message{ID: &id, Method: "engine:update", Params: json.RawMessage(`{"engine":"ollama"}`)})
+	request, err := manager.Read()
+	require.NoError(t, err)
+	require.Equal(t, "engine:update", request.Method)
+	require.NoError(t, manager.RespondErrorData(request.ID, -32000, "rate limited", map[string]int64{"retryAt": 1893456000000}))
+
+	reply, err := NewCodec(client).Read()
+	require.NoError(t, err)
+	require.NotNil(t, reply.Error)
+	assert.Equal(t, &id, reply.ID)
+	assert.Equal(t, -32000, reply.Error.Code)
+	assert.JSONEq(t, `{"retryAt":1893456000000}`, string(reply.Error.Data))
+}
+
 // Engine requests are otherwise each relayed from a goroutine of their own,
 // which can reach the engine manager in any order. A cancel that overtakes the
 // pull it names finds nothing to stop, and the download then runs to
