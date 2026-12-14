@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.24 — Dismiss an engine update notice across the cluster (#274)
+
+- Dismiss an engine update notice once on all connected desktops, or use × to close it on this device. The update stays available in engine settings. A newer release gets its own notice.
+
 ## 1.1.23 — Debian purge removes the LM Studio daemon installed by PAIR (#273)
 
 - Running `apt purge nvpair` cleans up the LM Studio daemon installed by PAIR and preserves downloaded models. A plain `apt remove nvpair` keeps the daemon and its ownership record for reinstall.
