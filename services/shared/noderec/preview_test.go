@@ -29,8 +29,23 @@ func TestReadHardwarePreview_PreservesHardwareWithoutIdentityClaims(t *testing.T
 		assert.NoError(t, json.NewEncoder(w).Encode(NodeInfo{
 			HostUUID: "claimed-host", ClusterUUID: &principal,
 			Peer: &PeerMetadata{Name: "claimed-name"},
-			GPUs: []GPUInfo{{Name: "preview GPU", UtilizationPercent: 61}},
-			CPU:  &CPUInfo{Name: "preview CPU"}, Memory: &MemoryInfo{TotalBytes: 16384},
+			GPUs: []GPUInfo{
+				{Name: "preview GPU", UtilizationPercent: 61, VramBytes: 8192, VramUsedBytes: 2048, PoolID: "device:0"},
+				{Name: "preview unified GPU", PoolID: "host"},
+			},
+			CPU: &CPUInfo{Name: "preview CPU"},
+			// The mixed inventory a producer actually emits: one device pool per
+			// discrete GPU plus the single host pool, whose kind is unified
+			// because a GPU draws on it and which alone carries the budget. The
+			// responder's OS is unknown here, which is exactly why a preview must
+			// carry every kind rather than assume the local one.
+			Memory: &MemoryInfo{
+				TotalBytes: 16384, UsedBytes: 4096,
+				Pools: []MemoryPool{
+					{ID: "device:0", Kind: MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 2048},
+					{ID: "host", Kind: MemoryPoolUnified, TotalBytes: 16384, UsedBytes: 4096, GPUBudgetBytes: 12288},
+				},
+			},
 			TelemetryValid: true, MSSince: 137,
 		}))
 	}))
@@ -44,9 +59,27 @@ func TestReadHardwarePreview_PreservesHardwareWithoutIdentityClaims(t *testing.T
 	assert.Nil(t, info.ClusterUUID)
 	assert.Nil(t, info.Peer)
 
-	assert.Equal(t, []GPUInfo{{Name: "preview GPU", UtilizationPercent: 61}}, info.GPUs)
+	assert.Equal(t, []GPUInfo{
+		{Name: "preview GPU", UtilizationPercent: 61, VramBytes: 8192, VramUsedBytes: 2048, PoolID: "device:0"},
+		{Name: "preview unified GPU", PoolID: "host"},
+	}, info.GPUs)
 	assert.Equal(t, &CPUInfo{Name: "preview CPU"}, info.CPU)
-	assert.Equal(t, &MemoryInfo{TotalBytes: 16384}, info.Memory)
+	require.NotNil(t, info.Memory, "a preview must keep the memory snapshot")
+	// Pools and pool ids are hardware, not identity: the identity blanking above
+	// may not reach them, and an unpaired node's card is built from this frame.
+	// The comparison is serve-then-read-back within one response, which is all a
+	// response-local pool id may ever be compared against.
+	assert.Equal(t, &MemoryInfo{
+		TotalBytes: 16384, UsedBytes: 4096,
+		Pools: []MemoryPool{
+			{ID: "device:0", Kind: MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 2048},
+			{ID: "host", Kind: MemoryPoolUnified, TotalBytes: 16384, UsedBytes: 4096, GPUBudgetBytes: 12288},
+		},
+	}, info.Memory)
+	require.Len(t, info.Memory.Pools, 2, "a preview must not drop a memory pool")
+	assert.Equal(t, MemoryPoolUnified, info.Memory.Pools[1].Kind)
+	assert.Equal(t, uint64(12288), info.Memory.Pools[1].GPUBudgetBytes)
+	assert.Equal(t, "host", info.GPUs[1].PoolID)
 
 	// Request time may make the sample older, but reading it must never reset
 	// the age reported by the hardware collector.
