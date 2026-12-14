@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.23 — Debian purge removes the LM Studio daemon installed by PAIR (#273)
+
+- Running `apt purge nvpair` cleans up the LM Studio daemon installed by PAIR and preserves downloaded models. A plain `apt remove nvpair` keeps the daemon and its ownership record for reinstall.
+
 ## 1.1.22 — Reject malformed peer identifiers when pairing or joining a cluster (#260)
 
 - Cluster peers are now identified only by canonical lowercase UUIDs. A peer whose certificate or pairing details carry any other identifier, including a path-like one, is refused instead of being trusted.

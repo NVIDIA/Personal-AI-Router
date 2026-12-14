@@ -1,6 +1,6 @@
 {
   "$comment": "Single source of truth for all version numbers. See VERSIONING.md for bump rules.",
-  "services": "2.24.1",
+  "services": "2.24.2",
   "components": {
     "nvpair-proxy": "1.6.3",
     "nvpair-node-info": "0.14.4",
