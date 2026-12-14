@@ -405,11 +405,18 @@ func TestLocalNodeInfo_SerializesHardwarePublicationWithModelUpdates(t *testing.
 
 func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *testing.T) {
 	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
+	// Both frames carry the pools the producer would emit for this inventory:
+	// the device pool's used bytes track the GPU's vram_used_bytes, and the
+	// single host pool carries the memory totals. The whole-value comparisons
+	// below then gate pools across the local publication route.
 	info := noderec.NodeInfo{
 		HostUUID: "bc3b42fd-0371-4038-89ff-34eff3ef7305", TelemetryValid: true,
-		GPUs:   []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 1024, UtilizationPercent: 10}},
-		CPU:    &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 10},
-		Memory: &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048},
+		GPUs: []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 1024, UtilizationPercent: 10, PoolID: "device:0"}},
+		CPU:  &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 10},
+		Memory: &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048, Pools: []noderec.MemoryPool{
+			{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 1024},
+			{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 16384, UsedBytes: 2048},
+		}},
 	}
 	d.acceptLocalNodeInfo(info)
 	node, present := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
@@ -417,9 +424,12 @@ func TestLocalNodeInfo_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t *te
 	node.LastSeen = 1
 	d.dir.upsert(node)
 
-	info.GPUs = []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73}}
+	info.GPUs = []GPUInfo{{Name: "GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73, PoolID: "device:0"}}
 	info.CPU = &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 25}
-	info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 8192}
+	info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 8192, Pools: []noderec.MemoryPool{
+		{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 4096},
+		{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 16384, UsedBytes: 8192},
+	}}
 	var output bytes.Buffer
 	d.codec = NewCodec(&output)
 	d.acceptLocalNodeInfo(info)
@@ -615,9 +625,18 @@ func newDiscoveryPeerFixture(t *testing.T, uuid string) *discoveryPeerFixture {
 	writePinFromCert(t, peerDir, "bc3b42fd-0371-4038-89ff-34eff3ef7305", filepath.Join(selfDir, "node.crt"))
 	mesh, peerMesh := clustertrust.Open(selfDir), clustertrust.Open(peerDir)
 	f := &discoveryPeerFixture{selfDir: selfDir, peerDir: peerDir}
+	// A producer-real inventory: the discrete GPU names its own device pool,
+	// system RAM stays the single plain host pool, and the device pool's used
+	// bytes equal the GPU's published vram_used_bytes, because
+	// nvpair-node-info derives both from the same figures. Pool ids are
+	// response-local labels, never compared across responses.
 	f.info = NodeInfoResponse{
 		HostUUID: uuid, ClusterUUID: &uuid, TelemetryValid: true, MSSince: fakePeerSampleAgeMillis,
-		GPUs: []GPUInfo{{Name: "verified GPU", UtilizationPercent: fakePeerGPUUtilization}},
+		GPUs: []GPUInfo{{Name: "verified GPU", VramBytes: 8192, VramUsedBytes: 1024, UtilizationPercent: fakePeerGPUUtilization, PoolID: "device:0"}},
+		Memory: &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048, Pools: []noderec.MemoryPool{
+			{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 1024},
+			{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 16384, UsedBytes: 2048},
+		}},
 		Peer: &noderec.PeerMetadata{Name: "owned peer", Addresses: []string{"127.0.0.1"}},
 	}
 	f.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

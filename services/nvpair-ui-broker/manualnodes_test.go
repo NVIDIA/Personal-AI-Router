@@ -252,6 +252,70 @@ func TestManualToEnriched_ExcludesUnverifiedHardwareFromServiceRecords(t *testin
 	assert.Equal(t, []string{modelName}, node.Models)
 }
 
+// The pinned branch of manualToEnriched copies the status's GPU slice and
+// memory pointer into the discovery record. A future rewrite that rebuilds
+// Memory field-by-field instead would silently drop pools, so pin every pool
+// field and the GPU's pool reference across the projection. Only a pinned
+// status reaches that literal, so a status with unset identity proves nothing
+// here: its Info comes from the preview branch or stays nil.
+func TestManualToEnriched_PreservesMemoryPoolsAndPoolIDs(t *testing.T) {
+	status := manualNodeStatus{
+		ID:                   "configured",
+		HostUUID:             "peer",
+		DiscoveryRecordID:    "pin:peer",
+		IdentityVerification: noderec.IdentityPinned,
+		Address:              "192.0.2.30",
+		// A mixed inventory the producer can emit: the discrete GPU keeps its
+		// own device pool (its used bytes equal the GPU's vram_used_bytes),
+		// and the unified GPU names the one host pool, which is unified and
+		// carries the only gpu_budget_bytes. A response never holds a
+		// host-kind pool beside a separate unified pool.
+		GPUs: []GPUInfo{
+			{Name: "RTX 6000", VramBytes: 48 << 30, VramUsedBytes: 12 << 30, PoolID: "device:0"},
+			{Name: "NVIDIA GB10", PoolID: "host"},
+		},
+		Memory: &MemoryInfo{
+			TotalBytes: 128 << 30,
+			UsedBytes:  32 << 30,
+			Pools: []noderec.MemoryPool{
+				{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 48 << 30, UsedBytes: 12 << 30},
+				{ID: "host", Kind: noderec.MemoryPoolUnified, TotalBytes: 128 << 30, UsedBytes: 32 << 30, GPUBudgetBytes: 80 << 30},
+			},
+		},
+		TelemetryValid: true,
+		MSSince:        137,
+	}
+
+	node := manualToEnriched(status, time.Now())
+
+	require.NotNil(t, node.Info, "a pinned status projects its hardware into Info")
+	assert.Equal(t, "peer", node.Info.HostUUID, "the pinned literal's identity fields show this branch ran")
+	require.NotNil(t, node.Info.Memory)
+
+	// Pool ids are response-local: every comparison here is between this one
+	// status and its projection, never across projections.
+	require.Len(t, node.Info.Memory.Pools, 2)
+	assert.Equal(t, "device:0", node.Info.Memory.Pools[0].ID)
+	assert.Equal(t, noderec.MemoryPoolDevice, node.Info.Memory.Pools[0].Kind)
+	assert.Equal(t, uint64(48<<30), node.Info.Memory.Pools[0].TotalBytes)
+	assert.Equal(t, uint64(12<<30), node.Info.Memory.Pools[0].UsedBytes)
+	assert.Equal(t, uint64(0), node.Info.Memory.Pools[0].GPUBudgetBytes,
+		"a device pool never carries a budget")
+	assert.Equal(t, "host", node.Info.Memory.Pools[1].ID)
+	assert.Equal(t, noderec.MemoryPoolUnified, node.Info.Memory.Pools[1].Kind)
+	assert.Equal(t, uint64(128<<30), node.Info.Memory.Pools[1].TotalBytes)
+	assert.Equal(t, uint64(32<<30), node.Info.Memory.Pools[1].UsedBytes)
+	assert.Equal(t, uint64(80<<30), node.Info.Memory.Pools[1].GPUBudgetBytes)
+
+	require.Len(t, node.Info.GPUs, 2)
+	assert.Equal(t, "device:0", node.Info.GPUs[0].PoolID)
+	assert.Equal(t, node.Info.GPUs[0].PoolID, node.Info.Memory.Pools[0].ID,
+		"the discrete GPU names the device pool of the same response")
+	assert.Equal(t, "host", node.Info.GPUs[1].PoolID)
+	assert.Equal(t, node.Info.GPUs[1].PoolID, node.Info.Memory.Pools[1].ID,
+		"the unified GPU names the host pool of the same response")
+}
+
 // The initial probe can publish the same hardware in both node/updated and
 // node/discovered. Engine changes can also republish a cached public preview.
 // Those deliveries must not create chart samples, but a fresh equal read must.
