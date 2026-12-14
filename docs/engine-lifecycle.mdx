@@ -270,6 +270,11 @@ uninstalling PAIR leaves that engine in place and finishes. To reclaim that
 space, use **Delete** on individual models, or remove the engine's storage
 directory yourself.
 
+On Debian, `apt remove nvpair` keeps the engines and their ownership records.
+`apt purge nvpair` removes the recognized LM Studio runtime files and leaves
+model folders elsewhere in the LM Studio home intact.
+
+For in-app engine removal, data reset, and the macOS and Windows uninstallers,
 PAIR keeps the model folder at the engine's default location. If you moved LM
 Studio's models folder somewhere else inside `~/.lmstudio`, removing an LM
 Studio that PAIR installed (by uninstalling it, or by removing PAIR's data)
