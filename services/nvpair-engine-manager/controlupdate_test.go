@@ -59,7 +59,23 @@ func TestRemoteUpdate_ChecksAndUpdatesOnlyTheSelectedPeer(t *testing.T) {
 	require.Nil(t, check.Error)
 	assert.JSONEq(t, `{"updateAvailable":{"currentVersion":"1.0.0","latestVersion":"1.1.0","installType":"managed","releaseUrl":"https://github.com/ollama/ollama/releases/tag/v1.1.0"}}`, string(check.Result))
 
+	request.Method = "engine:remote-dismiss-update-notice"
+	request.Params = json.RawMessage(`{"node":"target-host","engine":"ollama","latestVersion":"1.1.0"}`)
+	manager.runRemote(t.Context(), request, remoteOrder{})
+	var dismissal Message
+	require.NoError(t, json.NewDecoder(&output).Decode(&dismissal))
+	require.Nil(t, dismissal.Error)
+	targetStatus, err := target.Status("ollama")
+	require.NoError(t, err)
+	assert.True(t, targetStatus.UpdateNoticeDismissed)
+	require.NotNil(t, targetStatus.Update)
+	assert.Equal(t, "1.1.0", targetStatus.Update.LatestVersion)
+	controllerStatus, err := controller.Status("ollama")
+	require.NoError(t, err)
+	assert.False(t, controllerStatus.UpdateNoticeDismissed)
+
 	request.Method = "engine:remote-update"
+	request.Params = json.RawMessage(`{"node":"target-host","engine":"ollama"}`)
 	manager.runRemote(t.Context(), request, remoteOrder{})
 	var progress []remoteProgress
 	var updated struct {
@@ -176,7 +192,7 @@ func TestRemoteUpdate_RelaysOnlyProgressFromItsOwnOperation(t *testing.T) {
 
 func TestControlUpdateRoutes_RejectUnpinnedRequests(t *testing.T) {
 	mux := (&controlServer{mesh: clustertrust.Open(t.TempDir())}).mux()
-	for _, path := range []string{controlCheckUpdatesPath, controlUpdatePath} {
+	for _, path := range []string{controlCheckUpdatesPath, controlDismissUpdateNoticePath, controlUpdatePath} {
 		t.Run(path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"engine":"ollama"}`)))

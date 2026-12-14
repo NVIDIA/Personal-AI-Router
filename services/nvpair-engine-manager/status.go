@@ -228,6 +228,7 @@ func statusLocked(engine string, st *engineState, enabled bool) EngineStatus {
 	}
 	if st.installed {
 		status.Update = st.update
+		status.UpdateNoticeDismissed = st.update != nil && st.dismissedUpdateVersion == st.update.LatestVersion
 		status.UpdateCheckFailure = st.updateCheckFailure
 	}
 	return status

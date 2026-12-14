@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from 'react'
 import {
     Button,
     Flex,
@@ -12,6 +13,8 @@ import {
 } from '@nvidia/foundations-react-core'
 import { DialogHeader } from './DialogHeader'
 import { useOverviewUiStore } from '@/ui/stores/overview-ui.store'
+import { useClusterInvitationsStore } from '@/ui/stores/cluster-invitations.store'
+import { useConnectionStore } from '@/ui/stores/connection.store'
 import type { OverviewMessage } from '@/shared/types/overview'
 
 /**
@@ -28,6 +31,31 @@ export function AppMessageModal({
 }) {
     const openSettings = useOverviewUiStore(s => s.openSettings)
     const focusNodeEngineSettings = useOverviewUiStore(s => s.focusNodeEngineSettings)
+    const selfId = useConnectionStore(s => s.selfId)
+    const hasPeers = useClusterInvitationsStore(
+        s => selfId !== null && s.members.some(m => m.state === 'member' && m.nodeUuid !== selfId)
+    )
+    const target = hasPeers ? message.dismissUpdate : undefined
+    const [pending, setPending] = useState(false)
+    const [failure, setFailure] = useState('')
+    const dismiss = async (): Promise<void> => {
+        if (!target) {
+            onClose()
+            return
+        }
+        setPending(true)
+        setFailure('')
+        try {
+            await window.pairApi.engines.dismissUpdateNotice(target)
+            onClose()
+        } catch {
+            setFailure(
+                'Couldn’t dismiss this notice across the cluster. Try again or close it on this device.'
+            )
+        } finally {
+            setPending(false)
+        }
+    }
 
     const handleAction = (): void => {
         if (message.action === 'open-update' || message.action === 'open-service') {
@@ -48,7 +76,10 @@ export function AppMessageModal({
         >
             <ModalDialog>
                 <ModalContent className="no-drag-elements max-w-md">
-                    <DialogHeader onClose={onClose}>
+                    <DialogHeader
+                        onClose={onClose}
+                        closeLabel={target ? 'Close on this device' : 'Close'}
+                    >
                         <Text kind="title/sm" className="pr-6">
                             {message.title}
                         </Text>
@@ -57,9 +88,10 @@ export function AppMessageModal({
                         <Text kind="body/regular/sm" className="text-subtle-color">
                             {message.body}
                         </Text>
+                        {failure && <div role="alert">{failure}</div>}
                         <Flex justify="end" gap="2">
-                            <Button kind="secondary" onClick={onClose}>
-                                Dismiss
+                            <Button kind="secondary" onClick={dismiss} disabled={pending}>
+                                {target ? 'Dismiss across cluster' : 'Dismiss'}
                             </Button>
                             {message.actionLabel && (
                                 <Button kind="primary" color="brand" onClick={handleAction}>

@@ -24,6 +24,64 @@ func restartUpdateFixture(t *testing.T, seed *Executor) *Executor {
 	return restarted
 }
 
+func TestDismissUpdateNotice_AcknowledgesOnlyTheCurrentReleaseAcrossRestarts(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	offer, err := e.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	require.NoError(t, e.desired.set("ollama", true))
+	var changes []EngineStatus
+	e.emit = func(method string, data any) {
+		if method == "engine:state-changed" {
+			changes = append(changes, data.(EngineStatus))
+		}
+	}
+	require.ErrorIs(t, e.DismissUpdateNotice("ollama", "0.9.0"), errUpdateOfferChanged)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- e.DismissUpdateNotice("ollama", offer.LatestVersion) }()
+	}
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+	require.Len(t, changes, 1)
+	assert.True(t, changes[0].UpdateNoticeDismissed)
+	assert.True(t, changes[0].Enabled)
+	assert.Equal(t, offer, changes[0].Update)
+
+	restarted := restartUpdateFixture(t, e)
+	restarted.client = e.client
+	_, err = restarted.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+	status, err := restarted.Status("ollama")
+	require.NoError(t, err)
+	assert.True(t, status.UpdateNoticeDismissed)
+	require.Equal(t, offer, status.Update)
+
+	st, err := restarted.state("ollama")
+	require.NoError(t, err)
+	newer := *offer
+	newer.LatestVersion = "1.2.0"
+	restarted.recordUpdate("ollama", st, st.updateCheckGen, st.installGen, &newer, nil)
+	require.ErrorIs(t, restarted.DismissUpdateNotice("ollama", offer.LatestVersion), errUpdateOfferChanged)
+	status, err = restarted.Status("ollama")
+	require.NoError(t, err)
+	assert.Equal(t, &newer, status.Update)
+	assert.False(t, status.UpdateNoticeDismissed)
+}
+
+func TestDismissUpdateNotice_KeepsTheNoticeWhenPersistenceFails(t *testing.T) {
+	e, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	offer, err := e.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	e.desired.path = t.TempDir() // A directory cannot hold the JSON file.
+	require.Error(t, e.DismissUpdateNotice("ollama", offer.LatestVersion))
+	status, err := e.Status("ollama")
+	require.NoError(t, err)
+	assert.False(t, status.UpdateNoticeDismissed)
+	assert.Equal(t, offer, status.Update)
+}
+
 // Leave the previous installation at the backup path and a newer owned
 // candidate at the canonical path, as they appear after promotion.
 func promotedOllamaFixture(t *testing.T) (*Executor, string) {

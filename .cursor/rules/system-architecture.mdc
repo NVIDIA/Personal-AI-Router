@@ -216,6 +216,9 @@ operations.
   On a paired node, `engine:remote-check-updates` and `engine:remote-update`
   delegate both operations to the target engine manager. It selects the
   release, verifies ownership, and supplies vendor links for external copies.
+- An engine update notice is acknowledged on its owning engine manager for
+  the exact offered version. Desktop clients consume that acknowledgment in
+  local or authenticated remote engine status.
 - Remote lifecycle uses the engine manager's remote control methods where
   available.
 - `engine:prepare-shutdown` stops processes without clearing persisted desired

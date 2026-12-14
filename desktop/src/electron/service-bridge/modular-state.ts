@@ -80,6 +80,7 @@ interface EngineManagerFacts {
     port: number
     /** The engine manager's own offer, unvalidated until applied. */
     update: JsonValue | undefined
+    noticeDismissed?: boolean
     updateCheckFailure?: EngineUpdateCheckFailure
 }
 
@@ -113,7 +114,9 @@ function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
         port: numberValue(obj.port),
         updateCheckFailure:
             obj.installed === true ? updateCheckFailure(obj.updateCheckFailure) : undefined,
-        update: obj.update
+        update: obj.update,
+        noticeDismissed:
+            typeof obj.updateNoticeDismissed === 'boolean' ? obj.updateNoticeDismissed : undefined
     }
 }
 
@@ -1193,7 +1196,7 @@ class ModularBridgeState {
         this.selfId = trimmed
         emitBridgePush('state:request-refresh', undefined)
         for (const [engineType, facts] of this.engineManagerFacts) {
-            this.applyEngineUpdate(trimmed, engineType, facts.update)
+            this.applyEngineUpdate(trimmed, engineType, facts)
         }
     }
 
@@ -1240,7 +1243,7 @@ class ModularBridgeState {
     private applyEngineUpdate(
         nodeId: string,
         engineType: EngineType,
-        value: JsonValue | undefined
+        { update: value, noticeDismissed }: EngineManagerFacts
     ): void {
         if (value === undefined || value === null) {
             this.clearEngineUpdate(nodeId, engineType)
@@ -1258,7 +1261,14 @@ class ModularBridgeState {
         const installType = info.installType
         if (!currentVersion || !latestVersion || !releaseUrl) return
         if (info.downloadUrl !== undefined && !downloadUrl) return
-        const release = { nodeId, engineType, currentVersion, latestVersion, releaseUrl }
+        const release = {
+            nodeId,
+            engineType,
+            currentVersion,
+            latestVersion,
+            releaseUrl,
+            ...(noticeDismissed !== undefined && { noticeDismissed })
+        }
         let update: EngineUpdateAvailable
         if (installType === 'external' && downloadUrl) {
             update = { ...release, installType, downloadUrl }
@@ -1272,6 +1282,7 @@ class ModularBridgeState {
             previous.latestVersion === latestVersion &&
             previous.releaseUrl === releaseUrl &&
             previous.downloadUrl === downloadUrl &&
+            previous.noticeDismissed === noticeDismissed &&
             previous.installType === installType
         )
             return
@@ -1553,7 +1564,7 @@ class ModularBridgeState {
         // already carries the resolved, fact-derived status.
         this.discardPendingOp(engineType)
         this.emitLocalEngineStatus(engineType)
-        if (this.selfId) this.applyEngineUpdate(this.selfId, engineType, facts.update)
+        if (this.selfId) this.applyEngineUpdate(this.selfId, engineType, facts)
     }
 
     /**
@@ -1992,7 +2003,7 @@ class ModularBridgeState {
     private recordRemoteEngineStatus(nodeId: string, engine: EngineType, obj: JsonObject): void {
         const facts = engineManagerFacts(obj)
         this.remoteEngineFacts.set(this.remoteOpKey(nodeId, engine), facts)
-        this.applyEngineUpdate(nodeId, engine, facts.update)
+        this.applyEngineUpdate(nodeId, engine, facts)
     }
 
     /** Forget a node's authoritative remote-engine facts (on eviction/leave). */

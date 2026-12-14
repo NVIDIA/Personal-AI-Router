@@ -73,6 +73,33 @@ func (e *Executor) UpdateEngine(ctx context.Context, engine string) error {
 	return provider.update(e, ctx)
 }
 
+var errUpdateOfferChanged = errors.New("this update offer has changed; open engine settings to see the current version")
+
+// DismissUpdateNotice acknowledges only the offer the user actually saw.
+func (e *Executor) DismissUpdateNotice(engine, version string) error {
+	st, err := e.state(engine)
+	if err != nil {
+		return err
+	}
+	st.mu.Lock()
+	if version == "" || !st.installed || st.update == nil || st.update.LatestVersion != version {
+		st.mu.Unlock()
+		return errUpdateOfferChanged
+	}
+	changed := st.dismissedUpdateVersion != version
+	if changed {
+		err = e.desired.dismissUpdate(engine, version)
+		if err == nil {
+			st.dismissedUpdateVersion = version
+		}
+	}
+	st.mu.Unlock()
+	if changed && err == nil {
+		e.emitState(engine)
+	}
+	return err
+}
+
 // The vendor recipe determines the exact release URL and platform archive.
 // Accept the published digest only for that same asset.
 func githubReleaseAssetFetch(assets []githubReleaseAsset, name, url string) (*Fetch, error) {

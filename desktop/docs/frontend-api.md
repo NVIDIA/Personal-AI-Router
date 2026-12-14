@@ -222,6 +222,7 @@ Errors originating on the peer are cleared by that peer.
 | `cluster:cancel-invite`     | `{ inviteId }`                   | `Invite`                  |
 | `cluster:abandon-if-solo`   | `void`                           | `null`                    |
 | `engines:get-initial`       | `void`                           | `EngineInitialState`      |
+| `engines:dismiss-update-notice` | `{ nodeId, engineType, latestVersion }` | `null` after the owning node acknowledges the notice |
 | `engines:get-settings`      | `EngineSettingsTarget`           | `EngineSettingsSnapshot`  |
 | `engines:preview-settings`  | `EngineSettingsRequest`          | `EngineSettingsPreview`   |
 | `engines:apply-settings`    | `EngineSettingsRequest`          | `EngineSettingsReceipt`   |

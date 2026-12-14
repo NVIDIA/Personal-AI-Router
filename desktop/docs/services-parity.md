@@ -279,6 +279,10 @@ genuinely foreign listener (with an actionable error). Personal AI Router treats
 desired state as authoritative and surfaces a stop error as guidance, not as a
 sign the OFF choice was discarded.
 
+Desktop engine update dialogs support cluster-wide dismissal for one source,
+engine and release. The terminal engine detail and desktop settings continue
+to show the available update after its desktop notice is dismissed.
+
 Every local install sends `engine:install` with `start: true`, so a successful install
 starts the engine. A local managed engine update uses `engine:update` and preserves
 the engine's running or stopped state. On the first app open Personal AI Router

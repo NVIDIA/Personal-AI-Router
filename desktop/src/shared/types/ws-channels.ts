@@ -29,7 +29,7 @@ import type {
     EngineInitialState,
     EngineStatePatch
 } from '@/shared/types/engine-api'
-import type { EngineProgress, EngineType } from '@/shared/types/engines'
+import type { EngineProgress, EngineType, EngineUpdateNoticeTarget } from '@/shared/types/engines'
 import type {
     EngineSettingsTarget,
     EngineSettingsRequest,
@@ -98,6 +98,7 @@ export interface WsInvokeChannelMap {
 
     // Engines
     'engines:get-initial': { request: void; response: EngineInitialState }
+    'engines:dismiss-update-notice': { request: EngineUpdateNoticeTarget; response: null }
     'engines:get-settings': { request: EngineSettingsTarget; response: EngineSettingsSnapshot }
     'engines:preview-settings': { request: EngineSettingsRequest; response: EngineSettingsPreview }
     'engines:apply-settings': { request: EngineSettingsRequest; response: EngineSettingsReceipt }
