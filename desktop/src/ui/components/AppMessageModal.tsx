@@ -75,7 +75,9 @@ export function AppMessageModal({
             hideCloseButton
         >
             <ModalDialog>
-                <ModalContent className="no-drag-elements max-w-md">
+                <ModalContent
+                    className={`no-drag-elements ${target ? 'cluster-update-notice' : 'max-w-md'}`}
+                >
                     <DialogHeader
                         onClose={onClose}
                         closeLabel={target ? 'Close on this device' : 'Close'}
@@ -89,7 +91,7 @@ export function AppMessageModal({
                             {message.body}
                         </Text>
                         {failure && <div role="alert">{failure}</div>}
-                        <Flex justify="end" gap="2">
+                        <Flex className="app-message-actions" justify="end" gap="2" wrap="wrap">
                             <Button kind="secondary" onClick={dismiss} disabled={pending}>
                                 {target ? 'Dismiss across cluster' : 'Dismiss'}
                             </Button>
