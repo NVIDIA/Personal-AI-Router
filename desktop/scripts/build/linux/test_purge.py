@@ -9,6 +9,7 @@ from pathlib import Path
 import pwd
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -173,9 +174,12 @@ exec /bin/rm "$@"
         external.parent.mkdir()
 
         def start_daemon(path):
-            shutil.copy2("/bin/sleep", path)
-            # Multicall coreutils selects sleep by argv[0]. The purge hook matches the executable path.
-            return subprocess.Popen(["sleep", "60"], executable=path)
+            # Give each process its own executable inode, as two installations would have.
+            shutil.copy2(sys.executable, path)
+            return subprocess.Popen(
+                [str(path), "-S", "-c", "import time; time.sleep(60)"],
+                env={**os.environ, "PYTHONHOME": sys.base_prefix},
+            )
 
         with start_daemon(external) as other, start_daemon(self.daemon) as managed:
             try:
