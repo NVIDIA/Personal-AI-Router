@@ -11,6 +11,14 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.21 — Keep engine updates discoverable during GitHub quota limits (#272)
+
+- PAIR can discover verified engine updates when a shared network exhausts
+- its GitHub API quota. If an update check still fails, the engine row
+- shows its status and retry information. If GitHub rate-limits an update
+- already offered, PAIR shows the retry time in your local time zone and
+- enables Retry when the cooldown ends.
+
 ## 1.1.20 — Allow more time for llama.cpp updates on macOS (#266)
 
 - PAIR gives llama.cpp up to 30 seconds to report its build on macOS. If the downloaded build takes too long, the update dialog explains the timeout and the current installation stays available.
