@@ -619,7 +619,7 @@ class ModularSupervisor {
         name: ModularProcessName,
         method: string,
         params?: JsonValue,
-        onFailure?: (error: string, responseRejected: boolean) => void,
+        onFailure?: (error: string, responseRejected: boolean, data?: JsonValue) => void,
         observeResponse = false
     ): void {
         const child = this.processes.get(name)
@@ -638,7 +638,11 @@ class ModularSupervisor {
                 sublevel: name,
                 message: `failed to send ${method}: ${error}`
             })
-            onFailure?.(error, err instanceof JsonRpcResponseError)
+            onFailure?.(
+                error,
+                err instanceof JsonRpcResponseError,
+                err instanceof JsonRpcResponseError ? err.data : undefined
+            )
         })
     }
 
@@ -665,7 +669,7 @@ class ModularSupervisor {
         context?: Partial<
             Pick<
                 ServiceError,
-                'id' | 'nodeId' | 'engineType' | 'operation' | 'action' | 'modelName'
+                'id' | 'nodeId' | 'engineType' | 'operation' | 'action' | 'modelName' | 'retryAt'
             >
         >
     ): void {
@@ -682,6 +686,7 @@ class ModularSupervisor {
             if (context?.operation) params.operation = context.operation
             if (context?.action) params.action = context.action
             if (context?.modelName) params.modelName = context.modelName
+            if (context?.retryAt) params.retryAt = context.retryAt
             void broker.notify('errors:report', params)
             return
         }
@@ -690,6 +695,7 @@ class ModularSupervisor {
         if (context?.operation) error.operation = context.operation
         if (context?.action) error.action = context.action
         if (context?.modelName) error.modelName = context.modelName
+        if (context?.retryAt) error.retryAt = context.retryAt
         getModularBridgeState().upsertError(error)
     }
 

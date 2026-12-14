@@ -49,7 +49,8 @@ type EngineStatus struct {
 	Port          int  `json:"port,omitempty"`
 	// Update is the newer release the update watcher last found for an
 	// installed engine. Clients render it; they never schedule the check.
-	Update *EngineUpdateInfo `json:"update,omitempty"`
+	Update             *EngineUpdateInfo         `json:"update,omitempty"`
+	UpdateCheckFailure *EngineUpdateCheckFailure `json:"updateCheckFailure,omitempty"`
 }
 
 // engineState is the per-engine runtime state.
@@ -66,8 +67,12 @@ type engineState struct {
 	retryUpdateRecovery bool
 	// update is the last offer from the update watcher or an explicit check.
 	// updateDue is when the watcher next asks the vendor; zero means unscheduled.
-	update    *EngineUpdateInfo
-	updateDue time.Time
+	update             *EngineUpdateInfo
+	updateDue          time.Time
+	updateCheckFailure *EngineUpdateCheckFailure
+	lastUpdateSuccess  int64
+	// A newer check or replacement installation supersedes in-flight results.
+	updateCheckGen uint64
 	// installGen invalidates checks in flight when the installation changes
 	// or LM Studio switches the host its update offer describes.
 	installGen uint64
@@ -212,7 +217,7 @@ type Executor struct {
 	failedStops    []string
 	mu             sync.Mutex
 	githubReleases map[string]*cachedGitHubRelease
-	githubRetryAt  time.Time
+	githubLimit    githubRateLimit
 	engines        map[string]*engineState
 	modelScope     *http.Server
 	modelScopeURL  string

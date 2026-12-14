@@ -115,7 +115,9 @@ in the engine's status, so the TUI does not schedule checks. A newer release app
 **Installed** column. Select the engine to see its installed and available
 versions. For a PAIR-managed engine, press uppercase `U` in **Engines** to
 install the update on the selected node. For an external installation, the
-detail screen shows the vendor's update URL. Checks fail quietly offline.
+detail screen shows the vendor's update URL. A `!` in the **Installed** column
+marks an engine with an `updateCheckFailure`. Selecting that engine shows the
+reason and the available retry and last-success times in the terminal's local zone.
 `NVPAIR_NO_UPDATE_CHECK` disables automatic checks.
 
 `p` opens a catalog browser over the engine's downloadable models, served by the

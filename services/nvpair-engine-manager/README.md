@@ -340,7 +340,7 @@ Requests (caller → service):
 | `engine:describe` | `{ engine }` | the engine's manifest |
 | `engine:status` | `{ engine, port? }` | `EngineStatus`; an error for an engine this host cannot run |
 | `engine:install` | `{ engine, start?, port?, bind? }` | `EngineStatus` (after install; also starts it if `start:true`) |
-| `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` or `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }` for the local engine. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include the vendor's `downloadUrl`. Failed lookups return an RPC error. The result also refreshes the `update` field of `EngineStatus`, which the engine manager's own watcher keeps current about every six hours. |
+| `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` or `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }` for the local engine. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include the vendor's `downloadUrl`. Failed release lookups return an RPC error and publish `updateCheckFailure` while retaining the last confirmed offer. A successful check clears the failure and refreshes the `update` field of `EngineStatus`, which the engine manager's own watcher keeps current about every six hours. |
 | `engine:update` | `{ engine }` | `EngineStatus` after updating the PAIR-managed installation. Preserves the prior running or stopped state. |
 | `engine:uninstall` | `{ engine }` | `EngineStatus` (after removal) |
 | `engine:uninstall-managed` | — | `{ engines: [{ engine, removed, error? }] }` — removes every engine this service installed, selected by its install marker, each through the `engine:uninstall` path. Backs "reset all data" in both clients; downloaded models are kept. Neither `removed` nor `error` means the engine was left alone as not ours |
@@ -371,7 +371,8 @@ expires or a status check cannot complete, allowing other devices to keep their
 previous model lists. Individual model-list fetch failures can still produce a
 successful response containing results from other engines.
 
-`EngineStatus` = `{ engine, display_name, installed, running, starting?, healthy, port }`.
+`EngineStatus` = `{ engine, display_name, installed, running, starting?, healthy, port, update?, updateCheckFailure? }`.
+A failed update check keeps the last confirmed offer. `updateCheckFailure` includes a reason (`github-rate-limit` or `check-failed`), the last successful check time for this installation in this session when known, and the scheduled retry time when enabled. See [the status contract](spec.md#6-inputs-and-outputs) for field names and units.
 `starting` is true while a start launches the engine and waits for it to be
 ready, whoever began it (a Start, install-then-start, a settings restart, a
 Load, or the restore at launch); `engine:state-changed` is pushed when it

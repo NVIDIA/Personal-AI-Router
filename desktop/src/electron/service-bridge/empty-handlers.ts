@@ -241,7 +241,8 @@ function routeEngineManagerCommand(payload: WsInvokeRequest<'engine:command'>): 
     // the operation failure, nvpair-errors upserts this fallback instead of showing
     // a duplicate; admission/transport failures still get a visible error.
     const failPendingOp = (operation: 'install' | 'uninstall' | 'update') => {
-        return (error: string): void => {
+        return (error: string, _responseRejected: boolean, data?: JsonValue): void => {
+            const retryAt = objectValue(data)?.retryAt
             state.clearPendingEngineOp(payload.engineType)
             supervisor.reportError(
                 `Failed to ${operation} ${engine}: ${error}`,
@@ -252,7 +253,8 @@ function routeEngineManagerCommand(payload: WsInvokeRequest<'engine:command'>): 
                     nodeId: payload.nodeId,
                     engineType: payload.engineType,
                     operation,
-                    action: 'retry'
+                    action: 'retry',
+                    ...(operation === 'update' && typeof retryAt === 'number' ? { retryAt } : {})
                 }
             )
         }

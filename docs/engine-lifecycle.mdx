@@ -226,9 +226,16 @@ a downloaded build. A paired node allows time for the Mac to finish the build
 check and look up the release. If the downloaded build times out, the current
 installation stays available and you can retry the update.
 
-If GitHub rate-limits a release lookup, wait until the time in the error
-message, then select **Retry** in the desktop app or press **Shift+U** in
-the TUI's engine list.
+If a background check fails, the affected engine row shows **Couldn’t check for
+updates**. It identifies a GitHub rate limit when applicable, shows the last
+successful check if one is known, and gives the next scheduled retry in your
+local time. A previously confirmed update can still appear alongside the
+warning. The warning clears after a successful check.
+
+If GitHub rate-limits an engine update and PAIR cannot obtain verified release
+metadata, the desktop error dialog shows when you can retry in your local time
+zone, including when you update another node. **Retry** becomes available at
+that time. In the TUI, press **Shift+U** after the cooldown.
 
 | Engine | Release PAIR checks |
 | --- | --- |

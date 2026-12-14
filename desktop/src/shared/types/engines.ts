@@ -32,7 +32,14 @@ export type EngineManagerName = (typeof EngineManagerNames)[EngineType]
 
 export type EngineSource = (typeof EngineSources)[number]
 
+export interface EngineUpdateCheckFailure {
+    reason: 'github-rate-limit' | 'check-failed'
+    lastSuccessAt?: number
+    nextRetryAt?: number
+}
+
 export interface EngineStatusData {
+    updateCheckFailure?: EngineUpdateCheckFailure
     engineType: EngineType
     nodeId: string
     processStatus: EngineProcessStatus

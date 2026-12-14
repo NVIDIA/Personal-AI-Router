@@ -480,6 +480,10 @@ func (m *Manager) runOp(ctx context.Context, msg *Message) {
 		err = nil
 	}
 	if err != nil {
+		if retryAt := githubUpdateRetryAt(err); msg.Method == "engine:update" && retryAt != 0 {
+			m.codec.RespondErrorData(msg.ID, -32000, err.Error(), map[string]int64{"retryAt": retryAt})
+			return
+		}
 		m.codec.RespondError(msg.ID, -32000, err.Error())
 		return
 	}
