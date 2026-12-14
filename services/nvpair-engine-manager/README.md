@@ -342,6 +342,8 @@ Requests (caller → service):
 | `engine:install` | `{ engine, start?, port?, bind? }` | `EngineStatus` (after install; also starts it if `start:true`) |
 | `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` or `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }` for the local engine. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include the vendor's `downloadUrl`. Failed release lookups return an RPC error and publish `updateCheckFailure` while retaining the last confirmed offer. A successful check clears the failure and refreshes the `update` field of `EngineStatus`, which the engine manager's own watcher keeps current about every six hours. |
 | `engine:update` | `{ engine }` | `EngineStatus` after updating the PAIR-managed installation. Preserves the prior running or stopped state. |
+| `engine:dismiss-update-notice` | `{ engine, latestVersion }` | Acknowledges the current release on this node and returns `null`. Status reports `updateNoticeDismissed` alongside the installable offer. |
+| `engine:remote-dismiss-update-notice` | `{ node, engine, latestVersion }` | Acknowledges that offer on the pinned peer. |
 | `engine:uninstall` | `{ engine }` | `EngineStatus` (after removal) |
 | `engine:uninstall-managed` | — | `{ engines: [{ engine, removed, error? }] }` — removes every engine this service installed, selected by its install marker, each through the `engine:uninstall` path. Backs "reset all data" in both clients; downloaded models are kept. Neither `removed` nor `error` means the engine was left alone as not ours |
 | `engine:start` | `{ engine, port?, bind? }` | `EngineStatus` (after readiness) |
@@ -783,6 +785,8 @@ Endpoints (all under `/v1`):
 | `GET /v1/engines` | JSON | remote `engine:get-installed` |
 | `POST /v1/engines/install` | NDJSON stream | remote install (+ optional start) with live progress |
 | `POST /v1/engines/check-updates` | JSON | accepts `{ engine }` and returns the target's `{ updateAvailable }` |
+| `POST /v1/engines/dismiss-update-notice` | JSON | accepts `{ engine, latestVersion }` from a pinned peer. Returns 204 once recorded, or 409 if the offer has changed. |
+| `GET /v1/engine-settings/events?include=update-notices` | NDJSON | includes a refresh signal on connection and after a persisted dismissal. The observer emits `engine:remote-update-notices-changed {nodeId}` so its desktop can read the owner's status. |
 | `POST /v1/engines/update` | NDJSON stream | accepts `{ engine, opId }`, applies a managed update on the target, and returns its final status |
 | `POST /v1/models/pull` | NDJSON stream | remote model pull with live progress |
 | `POST /v1/models/cancel-pull` | JSON | remote `engine:cancel-pull` |

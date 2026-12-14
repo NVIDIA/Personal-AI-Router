@@ -213,6 +213,9 @@ ownership, and applies managed updates. For a paired node the desktop requests
 the check or update through the peer control surface. The bridge publishes
 availability by node and engine through the engine snapshot and
 `engines:state-changed` updates.
+The source engine manager also owns the persisted dismissal for an engine
+update notice. It signals connected peers over the authenticated engine-settings
+stream so their desktops refresh its engine status as soon as the dismissal is saved.
 
 ### Model downloads
 

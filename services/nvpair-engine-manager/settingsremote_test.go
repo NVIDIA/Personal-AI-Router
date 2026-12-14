@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,6 +31,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"nvpair-shared/clustertrust"
+	"nvpair-shared/clustertrusttest"
 	settings "nvpair-shared/enginesettings"
 )
 
@@ -59,6 +61,61 @@ func settingsPin(t *testing.T, dir, id string, cert []byte) {
 	data, err := json.Marshal(map[string]string{"nodeUuid": id, "certPem": string(cert)})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(path, id+".json"), data, 0600))
+}
+
+func TestPeerSettingsStream_RefreshesUpdateNoticesOnConnectAndDismissal(t *testing.T) {
+	ownerDir, observerDir := t.TempDir(), t.TempDir()
+	clustertrusttest.Join(t, ownerDir, "cluster", "owner")
+	clustertrusttest.Join(t, observerDir, "cluster", "observer")
+	writePinFromCert(t, ownerDir, "observer", filepath.Join(observerDir, "node.crt"))
+	writePinFromCert(t, observerDir, "owner", filepath.Join(ownerDir, "node.crt"))
+
+	owner, _ := ollamaUpdateFixture(t, "1.1.0", false)
+	offer, err := owner.CheckEngineUpdate(t.Context(), "ollama")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	ownerMesh := clustertrust.Open(ownerDir)
+	NewManager(NewCodec(new(bytes.Buffer)), owner, ownerMesh)
+	server := httptest.NewUnstartedServer((&controlServer{exec: owner, mesh: ownerMesh}).mux())
+	server.TLS = ownerMesh.ServerTLSConfig()
+	server.StartTLS()
+	defer server.Close()
+
+	events := make(chan map[string]string, 4)
+	observer := &Executor{emit: func(method string, params any) {
+		if method == "engine:remote-update-notices-changed" {
+			events <- params.(map[string]string)
+		}
+	}}
+	manager := NewManager(NewCodec(new(bytes.Buffer)), observer, clustertrust.Open(observerDir))
+	defer manager.remoteHTTP.CloseIdle()
+	defer manager.readyHTTP.CloseIdle()
+	addr, err := net.ResolveTCPAddr("tcp", server.Listener.Addr().String())
+	require.NoError(t, err)
+	peer := ecPeer{nodeID: "owner-host", clusterUUID: "owner", addresses: []string{addr.IP.String()}, port: addr.Port}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		manager.consumeSettingsStream(ctx, peer)
+	}()
+	defer func() { cancel(); <-done }()
+	expectRefresh := func() {
+		t.Helper()
+		select {
+		case event := <-events:
+			require.Equal(t, map[string]string{"nodeId": "owner-host"}, event)
+		case <-time.After(3 * time.Second):
+			t.Fatal("observer did not receive the owner's refresh signal")
+		}
+	}
+	expectRefresh()
+	require.NoError(t, owner.DismissUpdateNotice("ollama", offer.LatestVersion))
+	expectRefresh()
+	status, err := owner.Status("ollama")
+	require.NoError(t, err)
+	assert.True(t, status.UpdateNoticeDismissed)
+	assert.Equal(t, offer, status.Update)
 }
 
 func TestNotifyPeerSettings_ForwardsEverySupportedEngine(t *testing.T) {

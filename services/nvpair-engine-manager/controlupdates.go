@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,13 +15,31 @@ import (
 )
 
 const (
-	controlCheckUpdatesPath = "/v1/engines/check-updates"
-	controlUpdatePath       = "/v1/engines/update"
+	controlCheckUpdatesPath        = "/v1/engines/check-updates"
+	controlDismissUpdateNoticePath = "/v1/engines/dismiss-update-notice"
+	controlUpdatePath              = "/v1/engines/update"
 )
 
 type engineUpdateRequest struct {
-	Engine string `json:"engine"`
-	OpID   string `json:"opId,omitempty"`
+	Engine        string `json:"engine"`
+	LatestVersion string `json:"latestVersion,omitempty"`
+	OpID          string `json:"opId,omitempty"`
+}
+
+func (s *controlServer) handleDismissUpdateNotice(w http.ResponseWriter, r *http.Request) {
+	req, ok := readUpdateRequest(w, r)
+	if !ok {
+		return
+	}
+	if err := s.exec.DismissUpdateNotice(req.Engine, req.LatestVersion); err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, errUpdateOfferChanged) {
+			code = http.StatusConflict
+		}
+		http.Error(w, err.Error(), code)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func readUpdateRequest(w http.ResponseWriter, r *http.Request) (req engineUpdateRequest, ok bool) {

@@ -16,7 +16,9 @@ export function subscribeEngineUpdateNotifications(
         if (updateAvailable === undefined) return
 
         const key = `engine-update:${nodeId}:${engineType}`
-        const id = updateAvailable ? `${key}:${updateAvailable.latestVersion}` : null
+        const offerId = updateAvailable ? `${key}:${updateAvailable.latestVersion}` : null
+        if (offerId && updateAvailable?.noticeDismissed) notifiedVersions.add(offerId)
+        const id = updateAvailable?.noticeDismissed ? null : offerId
         const currentNotice = currentNotices.get(key)
         if (currentNotice && currentNotice !== id) dismissOverviewMessage(currentNotice)
         if (!id || !updateAvailable) {
@@ -33,6 +35,9 @@ export function subscribeEngineUpdateNotifications(
             title: `${name} update available`,
             body: `${name} ${updateAvailable.latestVersion} is available. ${getNodeLabel(nodeId)} has ${updateAvailable.currentVersion} installed.`,
             actionLabel: 'Open engine settings',
+            ...(updateAvailable.noticeDismissed === false && {
+                dismissUpdate: { nodeId, engineType, latestVersion: updateAvailable.latestVersion }
+            }),
             action: { type: 'open-engine-settings', nodeId }
         })
     })

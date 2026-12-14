@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { EngineUpdateNoticeTarget } from '@/shared/types/engines'
+
 /** Top-level content tab of the consolidated Overview window. */
 export type OverviewTab = 'overview' | 'settings'
 
@@ -21,6 +23,7 @@ export interface OverviewMessage {
     body: string
     actionLabel?: string
     action?: OverviewMessageAction
+    dismissUpdate?: EngineUpdateNoticeTarget
 }
 
 /**

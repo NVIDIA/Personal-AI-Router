@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	settings "nvpair-shared/enginesettings"
 	"os"
@@ -49,8 +50,9 @@ type EngineStatus struct {
 	Port          int  `json:"port,omitempty"`
 	// Update is the newer release the update watcher last found for an
 	// installed engine. Clients render it; they never schedule the check.
-	Update             *EngineUpdateInfo         `json:"update,omitempty"`
-	UpdateCheckFailure *EngineUpdateCheckFailure `json:"updateCheckFailure,omitempty"`
+	Update                *EngineUpdateInfo         `json:"update,omitempty"`
+	UpdateNoticeDismissed bool                      `json:"updateNoticeDismissed"`
+	UpdateCheckFailure    *EngineUpdateCheckFailure `json:"updateCheckFailure,omitempty"`
 }
 
 // engineState is the per-engine runtime state.
@@ -67,10 +69,11 @@ type engineState struct {
 	retryUpdateRecovery bool
 	// update is the last offer from the update watcher or an explicit check.
 	// updateDue is when the watcher next asks the vendor; zero means unscheduled.
-	update             *EngineUpdateInfo
-	updateDue          time.Time
-	updateCheckFailure *EngineUpdateCheckFailure
-	lastUpdateSuccess  int64
+	update                 *EngineUpdateInfo
+	dismissedUpdateVersion string
+	updateDue              time.Time
+	updateCheckFailure     *EngineUpdateCheckFailure
+	lastUpdateSuccess      int64
 	// A newer check or replacement installation supersedes in-flight results.
 	updateCheckGen uint64
 	// installGen invalidates checks in flight when the installation changes
@@ -213,14 +216,15 @@ type Executor struct {
 	// or a stop command, which later StopAll callers retry. The sweep writes it
 	// without retryMu, since stopAllOnce returns to no caller before the sweep
 	// finishes; retryMu serializes the retries that follow.
-	retryMu        sync.Mutex
-	failedStops    []string
-	mu             sync.Mutex
-	githubReleases map[string]*cachedGitHubRelease
-	githubLimit    githubRateLimit
-	engines        map[string]*engineState
-	modelScope     *http.Server
-	modelScopeURL  string
+	retryMu              sync.Mutex
+	failedStops          []string
+	mu                   sync.Mutex
+	updateNoticesChanged chan struct{}
+	githubReleases       map[string]*cachedGitHubRelease
+	githubLimit          githubRateLimit
+	engines              map[string]*engineState
+	modelScope           *http.Server
+	modelScopeURL        string
 }
 
 func NewExecutor(reg *Registry, reporter *Reporter, emit func(string, any), baseDir string) *Executor {
@@ -329,6 +333,11 @@ func (e *Executor) state(engine string) (*engineState, error) {
 		logs:       newLogBuffer(),
 		port:       plat.Runtime.Port,
 		installDir: installDir,
+	}
+	if version, err := e.desired.dismissedUpdate(engine); err == nil {
+		st.dismissedUpdateVersion = version
+	} else {
+		slog.Warn("could not read engine update notice dismissal", "engine", engine, "err", err)
 	}
 	if bundled, ok := e.reg.bundledPlatform(engine); ok && plat.InstallDir == bundled.InstallDir && filepath.IsAbs(installDir) {
 		st.bundledInstall = bundled.Install

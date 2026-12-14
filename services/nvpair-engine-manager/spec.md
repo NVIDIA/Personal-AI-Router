@@ -279,6 +279,7 @@ resets the discovery schedule.
   healthy: boolean
   port: number
   update?: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? }
+  updateNoticeDismissed: boolean
   updateCheckFailure?: { reason, lastSuccessAt?, nextRetryAt? }
 }
 ```
@@ -345,6 +346,8 @@ Requests (caller → service):
 | `engine:install` | `{ engine }` | `EngineStatus` (after install) |
 | `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` when the engine is absent or no applicable update is available. A newer release yields `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }`. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include `downloadUrl` for the vendor's update page. Failed release lookups return an RPC error and publish `EngineStatus.updateCheckFailure` while retaining the last confirmed offer. A successful result refreshes `EngineStatus.update` and clears the failure, so this is the "check now" path; scheduled checks are the watcher's. |
 | `engine:update` | `{ engine }` | `EngineStatus` after updating a local managed installation. Checks ownership and preserves the running or stopped state. External installs are refused. |
+| `engine:dismiss-update-notice` | `{ engine, latestVersion }` | `null` after recording the current offer's version in `engine-state.json`. Repeated requests for the same current offer succeed. A superseded offer or a persistence failure returns an error. |
+| `engine:remote-dismiss-update-notice` | `{ node, engine, latestVersion }` | Forwards the acknowledgment to the selected pinned peer. Its engine status carries `updateNoticeDismissed` and retains the update offer. Older peers omit the field. |
 | `engine:uninstall` | `{ engine }` | `EngineStatus` (after removal) |
 | `engine:uninstall-managed` | — | `{ engines: [{ engine, removed, error? }] }` — removes the engines this service installed, selected by their install marker, each through the `engine:uninstall` path. Backs both clients' "reset all data"; the platform uninstallers reach the same code through `--uninstall-managed` because they have no broker. Neither `removed` nor `error` means the engine was left alone as not ours. |
 | `engine:start` | `{ engine, port?, bind? }` | `EngineStatus` (after readiness); a non-loopback `bind` is rejected with `-32602` (`bind must be a loopback address`) unless the `engine_allow_lan_bind` node setting is on |
@@ -387,6 +390,13 @@ queries. If that time expires or a status check cannot complete, this RPC can
 return a partial list. `GET /v1/models` instead returns 503 in those cases, so
 peers keep their previous model list. If only one engine's model-list action
 fails, the HTTP response still includes results from engines that succeeded.
+
+Pinned peers can subscribe to `GET /v1/engine-settings/events?include=update-notices`.
+In addition to the settings snapshots and heartbeats, the stream sends
+`{"updateNoticesChanged":true}` on connection and after a new dismissal is saved.
+The observer emits `engine:remote-update-notices-changed {nodeId}` using the
+authenticated stream's owner. Clients fetch that node's current engine status.
+Subscribers omitting the query continue to receive only settings snapshots and heartbeats.
 
 Notifications (service → caller): `ready{version}`, `engine:state-changed{EngineStatus}`, `engine:models-changed{engine, models}` (pushed when an engine's served, loaded-in-memory or downloaded model list changes; `models` is the full `engine:models` shape), `engine:install-progress{engine, stage, percent?, error?}` (`error` on the terminal `failed` frame), `engine:pull-progress{engine, model, op, stage, percent?, message, opIds?}` (live progress for a local model pull driven via `engine:action{action:"pull_model"}` — the local counterpart of `engine:remote-progress`; `opIds` names the requests the frame speaks for by the `opId` each was sent with, and is absent when none named one), `engine:remote-progress{opId, node, engine, model, op, stage, percent?, message, opIds?}` (live progress relayed from a remote install, update, or pull; `opId` is the one an `engine:remote-pull-model` was sent with, or else one minted for the operation, and `opIds`, on the frame a pull's download ends on, names the download's other pulls that ended here before that pull did; `model` is set for a pull and absent for an install or update), and `errors:report` / `errors:clear` (consumed by `nvpair-errors` via the Broker). `install` / `update` / `start` / `stop` / `restart` / `action` / `remote-*` each run in their own goroutine so the read loop never blocks; their responses arrive when the op completes.
 

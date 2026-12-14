@@ -126,6 +126,7 @@ function MainApp() {
 
             {messages[0] && (
                 <AppMessageModal
+                    key={messages[0].id}
                     message={messages[0]}
                     onClose={() => dismissMessage(messages[0].id)}
                 />

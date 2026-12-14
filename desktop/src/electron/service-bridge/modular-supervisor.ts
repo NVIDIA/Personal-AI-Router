@@ -369,6 +369,7 @@ class ModularSupervisor {
     private firstOpenEngineStartDone = false
     // Light interval that re-polls peers' authoritative engine status.
     private remoteStatusTimer: ReturnType<typeof setInterval> | null = null
+    private readonly latestRemoteStatusRead = new Map<string, symbol>()
     // Debounced follow-up poll when discovery:nodes-changed lands — the ec peer
     // directory in engine-manager is fed from that relay and may not be ready for
     // the first broker-ready sweep.
@@ -984,10 +985,14 @@ class ModularSupervisor {
         if (!this.brokerReady) return
         const selfId = getModularBridgeState().getSelfId()
         if (selfId && nodeId === selfId) return
+        const read = Symbol()
+        this.latestRemoteStatusRead.set(nodeId, read)
         try {
             const result = await this.callProcess('broker', 'engine:remote-get-installed', {
                 node: nodeId
             })
+            // A sweep started before a dismissal can finish after its immediate refresh.
+            if (this.latestRemoteStatusRead.get(nodeId) !== read) return
             getModularBridgeState().applyRemoteEngineFacts(nodeId, result)
             const engines = objectValue(result)?.engines
             log.info({
@@ -1000,6 +1005,9 @@ class ModularSupervisor {
                 sublevel: 'engine-manager',
                 message: `remote engine status for ${nodeId} unavailable: ${getErrorString(err)}`
             })
+        } finally {
+            if (this.latestRemoteStatusRead.get(nodeId) === read)
+                this.latestRemoteStatusRead.delete(nodeId)
         }
     }
 
@@ -1572,6 +1580,11 @@ class ModularSupervisor {
     }
 
     private handleEngineManagerNotification(notification: JsonRpcNotification): void {
+        if (notification.method === 'engine:remote-update-notices-changed') {
+            const nodeId = stringValue(objectValue(notification.params)?.nodeId)
+            if (nodeId) void this.refreshRemoteEngineStatus(nodeId)
+            return
+        }
         if (notification.method === 'engine:settings-changed') {
             try {
                 emitBridgePush('engines:settings-changed', parseEngineSettings(notification.params))

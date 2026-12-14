@@ -96,10 +96,17 @@ export type EngineUpdateAvailable = {
     currentVersion: string
     latestVersion: string
     releaseUrl: string
+    /** Present when the owning engine manager supports cluster-wide dismissal. */
+    noticeDismissed?: boolean
 } & (
     | { installType: 'managed'; downloadUrl?: string }
     | { installType: 'external'; downloadUrl: string }
 )
+
+export type EngineUpdateNoticeTarget = Pick<
+    EngineUpdateAvailable,
+    'nodeId' | 'engineType' | 'latestVersion'
+>
 
 export interface EngineModels {
     engineType: EngineType

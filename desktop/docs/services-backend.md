@@ -185,6 +185,15 @@ selected node determines ownership and runs its own updater. If GitHub rate-limi
 the operation, the error dialog displays the retry deadline in the viewing device’s
 local time zone and enables **Retry** at the deadline.
 
+For a desktop engine update notice, the close button dismisses it locally.
+**Dismiss across cluster** sends the engine and exact offered version to its
+owner. The owner persists the acknowledgment and publishes `updateNoticeDismissed`.
+The bridge projects it to `updateAvailable.noticeDismissed` in snapshots and
+state changes. When the owner signals a dismissal on its authenticated settings
+stream, the observing desktop immediately refreshes that owner's engine status.
+Reconnecting opens the stream and triggers the same refresh. The regular status
+sweep also picks up missed signals. Settings continue to offer the update.
+
 ### Cancelling a download
 
 `engine:cancel-pull` stops a download on this node and
