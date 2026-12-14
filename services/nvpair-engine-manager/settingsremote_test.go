@@ -65,10 +65,10 @@ func settingsPin(t *testing.T, dir, id string, cert []byte) {
 
 func TestPeerSettingsStream_RefreshesUpdateNoticesOnConnectAndDismissal(t *testing.T) {
 	ownerDir, observerDir := t.TempDir(), t.TempDir()
-	clustertrusttest.Join(t, ownerDir, "cluster", "owner")
-	clustertrusttest.Join(t, observerDir, "cluster", "observer")
-	writePinFromCert(t, ownerDir, "observer", filepath.Join(observerDir, "node.crt"))
-	writePinFromCert(t, observerDir, "owner", filepath.Join(ownerDir, "node.crt"))
+	clustertrusttest.Join(t, ownerDir, "cluster", "5088aeab-21ea-4eec-8df5-75e2f4fa017b")
+	clustertrusttest.Join(t, observerDir, "cluster", "6a1f0c52-3d7e-4b9a-8c14-2f9d7e0b1a33")
+	writePinFromCert(t, ownerDir, "6a1f0c52-3d7e-4b9a-8c14-2f9d7e0b1a33", filepath.Join(observerDir, "node.crt"))
+	writePinFromCert(t, observerDir, "5088aeab-21ea-4eec-8df5-75e2f4fa017b", filepath.Join(ownerDir, "node.crt"))
 
 	owner, _ := ollamaUpdateFixture(t, "1.1.0", false)
 	offer, err := owner.CheckEngineUpdate(t.Context(), "ollama")
@@ -92,7 +92,7 @@ func TestPeerSettingsStream_RefreshesUpdateNoticesOnConnectAndDismissal(t *testi
 	defer manager.readyHTTP.CloseIdle()
 	addr, err := net.ResolveTCPAddr("tcp", server.Listener.Addr().String())
 	require.NoError(t, err)
-	peer := ecPeer{nodeID: "owner-host", clusterUUID: "owner", addresses: []string{addr.IP.String()}, port: addr.Port}
+	peer := ecPeer{nodeID: "owner-host", clusterUUID: "5088aeab-21ea-4eec-8df5-75e2f4fa017b", addresses: []string{addr.IP.String()}, port: addr.Port}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
