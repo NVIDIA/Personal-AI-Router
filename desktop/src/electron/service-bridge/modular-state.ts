@@ -1108,6 +1108,24 @@ class ModularBridgeState {
         this.emitPendingInvites()
     }
 
+    /** Apply a response or polled status to a previously announced invitation. */
+    reconcilePendingInvite(invite: Invite): void {
+        if (invite.state !== 'pending') {
+            this.prunePendingInvite(invite.inviteId)
+            return
+        }
+        const current = this.pendingInvites.get(invite.inviteId)
+        // A delayed status read must not reopen an invite or restore an attempt.
+        if (
+            current &&
+            invite.attemptsRemaining !== undefined &&
+            (current.attemptsRemaining === undefined ||
+                invite.attemptsRemaining < current.attemptsRemaining)
+        ) {
+            this.addPendingInvite(invite)
+        }
+    }
+
     /** Drop a single invite by id (resolved, evicted, or expired). */
     prunePendingInvite(inviteId: string): void {
         if (this.pendingInvites.delete(inviteId)) this.emitPendingInvites()

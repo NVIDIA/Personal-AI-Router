@@ -13,11 +13,58 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRemoteCheckUpdates_WaitsForASlowLlamaBuildAndReleaseLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &remoteClient{
+			base: "https://peer.example",
+			http: &http.Client{Transport: peerTransport(func(*http.Request) (*http.Response, error) {
+				return nil, context.DeadlineExceeded // Ordinary headers expire after 30 seconds.
+			})},
+			readyHTTP: &http.Client{Transport: peerTransport(func(r *http.Request) (*http.Response, error) {
+				deadline, ok := r.Context().Deadline()
+				require.True(t, ok, "an unresponsive peer must still time out")
+				require.LessOrEqual(t, time.Until(deadline), time.Minute)
+				select {
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				case <-time.After(45 * time.Second):
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"updateAvailable":{"latestVersion":"b100"}}`))}, nil
+				}
+			})},
+		}
+
+		result, err := client.checkUpdates(t.Context(), "llamacpp")
+		require.NoError(t, err)
+		require.NotNil(t, result.UpdateAvailable)
+		assert.Equal(t, "b100", result.UpdateAvailable.LatestVersion)
+	})
+}
+
+func TestRemoteCheckUpdates_AllowsVLLMTimeToResolveDependencies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &remoteClient{
+			base: "https://peer.example",
+			http: &http.Client{Transport: peerTransport(func(*http.Request) (*http.Response, error) {
+				return nil, context.DeadlineExceeded
+			})},
+			readyHTTP: &http.Client{Transport: peerTransport(func(r *http.Request) (*http.Response, error) {
+				deadline, ok := r.Context().Deadline()
+				require.True(t, ok)
+				assert.Equal(t, vllmCheckTimeout+time.Second, time.Until(deadline))
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+			})},
+		}
+		_, err := client.checkUpdates(t.Context(), "vllm")
+		require.NoError(t, err)
+	})
+}
 
 func TestRemoteStream_AcceptsAccumulatedCLIOutput(t *testing.T) {
 	// LM Studio returns accumulated CLI output in one terminal frame. A

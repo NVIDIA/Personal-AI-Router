@@ -14,17 +14,12 @@ import (
 	"eapnoob"
 )
 
-// completionAuthError signals the Completion Exchange failed EAP-NOOB MAC
-// verification — i.e. the joiner entered the wrong PIN — as distinct from a
-// transport/protocol failure (peer unreachable, malformed). The joiner maps it
-// to reason:"incorrect-pin" and forwards that reason to the inviter.
-type completionAuthError struct{ err error }
+// completionAuthError carries the inviter's decision about a submitted PIN.
+type completionAuthError struct{ remaining int }
 
 func (e *completionAuthError) Error() string {
-	return "completion failed: incorrect pin: " + e.err.Error()
+	return "inviter rejected the pairing PIN"
 }
-
-func (e *completionAuthError) Unwrap() error { return e.err }
 
 type respondParams struct {
 	InviteID string  `json:"inviteId"`
@@ -135,19 +130,23 @@ func (m *Manager) handleRespondToInvite(msg *Message) {
 	}
 
 	if err := m.runCompletionExchangeLocked(sess, *p.Pin); err != nil {
-		log.Printf("invite %s: completion failed: %v", p.InviteID, err)
-		// Every completion failure is mirrored to the inviter (phase:"fail"),
-		// the same way a decline is — so a failed pairing tears down on both
-		// sides immediately instead of stranding the inviter until its invite
-		// TTL. Only a definitive wrong-PIN failure (a *completionAuthError from
-		// an EAP-NOOB MAC/NoobId mismatch) carries reason:"incorrect-pin";
-		// transport/other causes send an empty reason so the UI falls back to
-		// generic copy.
 		reason := ""
 		var authErr *completionAuthError
-		if errors.As(err, &authErr) {
+		verifiedRejection := errors.As(err, &authErr)
+		var protocolErr *eapnoob.ProtocolError
+		if verifiedRejection {
+			if authErr.remaining > 0 {
+				m.recordRemainingPINAttempts(p.InviteID, authErr.remaining)
+				sess.mu.Unlock()
+				m.respondInvite(msg, p.InviteID)
+				return
+			}
+			reason = reasonPINAttemptsExhausted
+		} else if errors.As(err, &protocolErr) &&
+			(protocolErr.Code == eapnoob.ErrUnrecognizedOOBMsgID || protocolErr.Code == eapnoob.ErrHMACVerificationFailed) {
 			reason = reasonIncorrectPIN
 		}
+		log.Printf("invite %s: completion failed (reason %q)", p.InviteID, reason)
 		// Capture the inviter address before teardown so we can still reach it
 		// after the session is dropped. Local teardown is authoritative even if
 		// the notify fails — the inviter's invite TTL is the remaining backstop.
@@ -159,7 +158,9 @@ func (m *Manager) handleRespondToInvite(msg *Message) {
 		m.deleteSession(p.InviteID)
 		sess.mu.Unlock()
 		m.emitNodesChanged()
-		go m.notifyInviterTerminal(inviterAddr, p.InviteID, "fail", reason)
+		if !verifiedRejection {
+			go m.notifyInviterTerminal(inviterAddr, p.InviteID, "fail", reason)
+		}
 		m.respondInvite(msg, p.InviteID)
 		return
 	}
@@ -268,25 +269,7 @@ func (m *Manager) runCompletionExchangeLocked(sess *pairingSession, pin string) 
 			return fmt.Errorf("peer receive: %w", rerr)
 		}
 		if out.Done {
-			// A bad PIN surfaces here as out.Err (an EAP-NOOB protocol failure
-			// carried in the Outcome, not the returned error). A wrong PIN
-			// yields a different OOB secret (Noob), so the joiner's derived
-			// NoobId won't match the inviter's (ErrUnrecognizedOOBMsgID, which
-			// is checked first) — and, were the NoobId to match, the Completion
-			// MAC would fail to verify (ErrHMACVerificationFailed). Either is a
-			// definitive "wrong PIN"; classify it so the joiner can stamp
-			// reason:"incorrect-pin". Any other terminal error is a generic
-			// completion failure. out.Err is already a concrete
-			// *eapnoob.ProtocolError, so read its Code directly. NOTE: this
-			// classification assumes the joiner (Peer) detects the mismatch
-			// first; if a future EAP-NOOB change surfaced a wrong PIN as an
-			// EAP-Failure (out.Err == nil) instead, the reason would silently
-			// degrade to empty — TestPeerWrongPinYieldsProtocolError in the
-			// eap-noob package guards that ordering.
 			if out.Err != nil {
-				if out.Err.Code == eapnoob.ErrUnrecognizedOOBMsgID || out.Err.Code == eapnoob.ErrHMACVerificationFailed {
-					return &completionAuthError{err: out.Err}
-				}
 				return fmt.Errorf("completion failed: %w", out.Err)
 			}
 			break
@@ -314,8 +297,9 @@ func postCompletionBlob(client *http.Client, addr, inviteID string, msg []byte) 
 	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		blob, err = postPairingBlob(client, addr, inviteID, "completion", msg)
-		if err == nil {
-			return blob, nil
+		var rejected *completionAuthError
+		if err == nil || errors.As(err, &rejected) {
+			return blob, err
 		}
 		if attempt < attempts {
 			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)

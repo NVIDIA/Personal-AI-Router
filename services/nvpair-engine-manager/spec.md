@@ -250,6 +250,19 @@ implementation is used.
 - Fully testable end-to-end with no real engines, network, or installers in the test path.
 - Small, readable, minimal-dependency.
 
+Managed vLLM discovery and installation use the same resolved package set. The
+resolver selects a stable release with compatible Python wheels, verifies the
+published CUDA variant on Linux or the matching Metal release on macOS, and
+locks the binary dependencies and hashes. When Metal requires build metadata
+from commit-pinned MLX projects, explicit Update completes the dependency lock
+before stopping the engine. Background checks never run source builds. Compatibility
+warnings use the existing service error stream. The bundled recipe supplies
+the version for a fresh installation. A Linux offer retains the CUDA requirement
+of its selected wheel. Update compares it with the current driver's reported
+support before stopping the engine. If the driver reports a lower capability,
+the service withdraws the offer, publishes the updated engine state, and
+resets the discovery schedule.
+
 ## 6. Inputs and Outputs
 
 **Inputs** — from the orchestrator (`nvpair-ui-broker`) over stdio / `--ipc`, plus engine manifests from disk. Newline-delimited JSON-RPC 2.0 `engine:*` requests; manifest JSON (`engine`, `display_name`, `manifest_version`, `platforms{<os/arch>{detect, install, runtime}}`, `actions`). Every manifest is validated on load and rejected with a specific, human-readable error if malformed; manifests are read-only to this service.
@@ -270,6 +283,10 @@ implementation is used.
 ```
 
 `update` is the newer release the engine manager's own update watcher last found for an installed engine, and is absent when none is known. The watcher checks the vendor shortly after startup and then about every six hours, with jitter, and publishes any change through `engine:state-changed`. Clients render `update` and do not schedule checks. Setting `NVPAIR_NO_UPDATE_CHECK` to a non-empty value turns the watcher off.
+
+When the LM Studio host or detected CLI path changes, the manager refreshes the update action for the same product and installed version. It publishes a changed offer even if the engine is still running at the same port. If it cannot read the host, it keeps the last confirmed offer and schedules a fresh check for the next watcher sweep. A confirmed change of product or version clears the previous offer.
+
+For llama.cpp, the manager reads `/props` from a running server or runs `llama-server --version` for a stopped installation. The command has up to 30 seconds on macOS and five seconds on Windows and Linux. On macOS the complete discovery request has 50 seconds for the local checks and release lookup. A controller allows up to one minute for a peer’s llama.cpp check, since the peer may be a Mac. An earlier caller deadline still applies.
 
 `LogLine` object (entry in `engine:logs`):
 ```json

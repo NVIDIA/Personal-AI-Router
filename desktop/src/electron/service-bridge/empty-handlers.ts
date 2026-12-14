@@ -717,12 +717,7 @@ async function handleClusterRespondToInvite(
     const result = parseInvite(
         await callCluster('cluster:respond-to-invite', params, CLUSTER_PAIRING_CALL_TIMEOUT_MS)
     )
-    // Any non-pending outcome is terminal for this invite (a wrong PIN evicts the
-    // backend session, so `failed` is non-retryable too). Drop it from the
-    // authoritative set now rather than waiting for the sweep.
-    if (result.state !== 'pending') {
-        getModularBridgeState().prunePendingInvite(payload.inviteId)
-    }
+    getModularBridgeState().reconcilePendingInvite(result)
     return result
 }
 

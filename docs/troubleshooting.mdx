@@ -52,14 +52,14 @@ PAIR discovers peers on the local network. If **Add node** or
 
 ## Pairing Fails or Stalls
 
-A PIN belongs to one invitation attempt. A mistyped PIN, a canceled or expired
-invitation, or either system restarting mid-pairing ends that attempt, and the
-same PIN does not work afterward.
+A PIN belongs to one invitation. If you mistype it, check the PIN on the
+inviting system and enter it again while the prompt shows attempts remaining.
+The third incorrect entry closes the invitation. If either system runs an
+older version without retries, the first incorrect entry closes it.
 
-**Start over rather than trying to rescue it.** On the inviting system, invite the
-node again from **Settings > Cluster** and enter the new PIN on the other system.
-Retrying is cheap and removes any question of which PIN is current. The full
-sequence is in
+If the invitation closes, expires, is canceled, or either system restarts
+mid-pairing, send a new invitation from **Settings > Cluster** on the inviting
+system. Enter the newly displayed PIN on the other system. The full sequence is in
 [Form a Cluster by Pairing Systems](getting-started.mdx#3-form-a-cluster-by-pairing-systems).
 
 If a fresh invitation also fails:

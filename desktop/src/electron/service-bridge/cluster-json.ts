@@ -86,6 +86,9 @@ export function parseInvite(value: JsonValue | undefined): Invite {
         pin: nullableString(obj?.pin),
         state: inviteState(obj?.state),
         reason: stringValue(obj?.reason),
+        ...(typeof obj?.attemptsRemaining === 'number' && {
+            attemptsRemaining: obj.attemptsRemaining
+        }),
         createdAt: numberValue(obj?.createdAt),
         respondedAt: nullableNumber(obj?.respondedAt)
     }
