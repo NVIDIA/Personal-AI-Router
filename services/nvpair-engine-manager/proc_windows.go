@@ -13,7 +13,9 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/windows"
+	"nvpair-shared/engines"
 )
 
 // taskkillTimeout bounds each taskkill invocation so a hung taskkill can't
@@ -212,4 +214,31 @@ func pidAlive(pid int) bool {
 		return true
 	}
 	return s == uint32(windows.WAIT_TIMEOUT)
+}
+
+// The caller has validated the PAIR marker, recipe, and installation directory.
+// An older manager may have exited before stopping its child. Confirm the
+// actual listener and its model paths before offering or applying a replacement.
+func retainedNativeUpdate(ctx context.Context, st *engineState, binary string, port int) bool {
+	pid, image, ok := pidOnPort(port)
+	if !ok || !isOurEngineImage(image, binary) {
+		return false
+	}
+	proc, err := process.NewProcessWithContext(ctx, int32(pid))
+	if err != nil {
+		return false
+	}
+	env, err := proc.EnvironWithContext(ctx)
+	if err != nil || len(env) == 0 {
+		return false
+	}
+	switch st.manifest.Engine {
+	case engines.NameOllama:
+		return modelStoresOutsideInstall(st, ollamaStoreForEnvironment(env))
+	case engines.NameLlamaCPP:
+		args, err := proc.CmdlineSliceWithContext(ctx)
+		return err == nil && len(args) > 0 && llamaModelsOutsideInstall(st, args, env)
+	default:
+		return false
+	}
 }

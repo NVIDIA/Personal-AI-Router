@@ -341,7 +341,7 @@ Requests (caller → service):
 | `engine:status` | `{ engine, port? }` | `EngineStatus`; an error for an engine this host cannot run |
 | `engine:install` | `{ engine, start?, port?, bind? }` | `EngineStatus` (after install; also starts it if `start:true`) |
 | `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` or `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }` for the local engine. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include the vendor's `downloadUrl`. Failed release lookups return an RPC error and publish `updateCheckFailure` while retaining the last confirmed offer. A successful check clears the failure and refreshes the `update` field of `EngineStatus`, which the engine manager's own watcher keeps current about every six hours. |
-| `engine:update` | `{ engine }` | `EngineStatus` after updating the PAIR-managed installation. Preserves the prior running or stopped state. |
+| `engine:update` | `{ engine }` | `EngineStatus` after updating the PAIR-managed installation. Preserves the prior running or stopped state. On Windows, a retained Ollama or llama.cpp process is eligible when the marked installation, listening executable, and model paths pass the same checks used for the offer. |
 | `engine:dismiss-update-notice` | `{ engine, latestVersion }` | Acknowledges the current release on this node and returns `null`. Status reports `updateNoticeDismissed` alongside the installable offer. |
 | `engine:remote-dismiss-update-notice` | `{ node, engine, latestVersion }` | Acknowledges that offer on the pinned peer. |
 | `engine:uninstall` | `{ engine }` | `EngineStatus` (after removal) |

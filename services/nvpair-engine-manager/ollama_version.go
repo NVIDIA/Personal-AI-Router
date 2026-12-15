@@ -57,7 +57,7 @@ func (e *Executor) checkOllamaRelease(ctx context.Context, st *engineState, snap
 		InstallType:    "external",
 		DownloadURL:    "https://ollama.com/download",
 	}
-	if !snapshot.adopted && managedOllamaBinary(st, snapshot.binPath) {
+	if managedOllamaBinary(st, snapshot.binPath) && (!snapshot.adopted || retainedNativeUpdate(ctx, st, snapshot.binPath, snapshot.port)) {
 		// A release can be public before its archive for this platform is ready.
 		if _, err := release.archiveFor(st.bundledInstall); err != nil {
 			return nil, nil

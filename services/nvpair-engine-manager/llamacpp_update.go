@@ -170,7 +170,7 @@ func (e *Executor) CheckLlamaCppUpdate(ctx context.Context) (*EngineUpdateInfo, 
 		}
 		var installer *Install
 		ownership := "external"
-		if !s.adopted && managedLlamaBinary(st, s.binPath) {
+		if managedLlamaBinary(st, s.binPath) && (!s.adopted || retainedNativeUpdate(ctx, st, s.binPath, s.port)) {
 			installer, ownership = st.bundledInstall, "managed"
 		}
 		target, _, err := e.llamaUpdateRelease(ctx, current, installer)

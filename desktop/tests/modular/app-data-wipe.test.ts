@@ -18,6 +18,29 @@ it.runIf(currentPlatform() === 'linux' && fs.existsSync('/etc/debian_version'))(
     }
 )
 
+it.runIf(currentPlatform() === 'win32')(
+    'Windows uninstall stops only verified native engines and preserves their data',
+    () => {
+        const result = spawnSync(
+            'powershell.exe',
+            [
+                '-NoProfile',
+                '-NonInteractive',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                'scripts/build/test-stop-retained-engines.ps1',
+                '-Node',
+                process.execPath
+            ],
+            { encoding: 'utf8' }
+        )
+        expect(result.error).toBeUndefined()
+        expect(result.status, result.stderr).toBe(0)
+    },
+    30_000
+)
+
 /**
  * The wipe inventory lives in repo-root shell scripts (no Node required).
  * These smoke checks keep the twins aligned on the critical roots.
