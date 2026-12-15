@@ -369,6 +369,7 @@ class ModularSupervisor {
     private firstOpenEngineStartDone = false
     // Light interval that re-polls peers' authoritative engine status.
     private remoteStatusTimer: ReturnType<typeof setInterval> | null = null
+    private readonly latestRemoteStatusRead = new Map<string, symbol>()
     // Debounced follow-up poll when discovery:nodes-changed lands — the ec peer
     // directory in engine-manager is fed from that relay and may not be ready for
     // the first broker-ready sweep.
@@ -619,7 +620,7 @@ class ModularSupervisor {
         name: ModularProcessName,
         method: string,
         params?: JsonValue,
-        onFailure?: (error: string, responseRejected: boolean) => void,
+        onFailure?: (error: string, responseRejected: boolean, data?: JsonValue) => void,
         observeResponse = false
     ): void {
         const child = this.processes.get(name)
@@ -638,7 +639,11 @@ class ModularSupervisor {
                 sublevel: name,
                 message: `failed to send ${method}: ${error}`
             })
-            onFailure?.(error, err instanceof JsonRpcResponseError)
+            onFailure?.(
+                error,
+                err instanceof JsonRpcResponseError,
+                err instanceof JsonRpcResponseError ? err.data : undefined
+            )
         })
     }
 
@@ -665,7 +670,7 @@ class ModularSupervisor {
         context?: Partial<
             Pick<
                 ServiceError,
-                'id' | 'nodeId' | 'engineType' | 'operation' | 'action' | 'modelName'
+                'id' | 'nodeId' | 'engineType' | 'operation' | 'action' | 'modelName' | 'retryAt'
             >
         >
     ): void {
@@ -682,6 +687,7 @@ class ModularSupervisor {
             if (context?.operation) params.operation = context.operation
             if (context?.action) params.action = context.action
             if (context?.modelName) params.modelName = context.modelName
+            if (context?.retryAt) params.retryAt = context.retryAt
             void broker.notify('errors:report', params)
             return
         }
@@ -690,6 +696,7 @@ class ModularSupervisor {
         if (context?.operation) error.operation = context.operation
         if (context?.action) error.action = context.action
         if (context?.modelName) error.modelName = context.modelName
+        if (context?.retryAt) error.retryAt = context.retryAt
         getModularBridgeState().upsertError(error)
     }
 
@@ -894,7 +901,7 @@ class ModularSupervisor {
                         inviteId: invite.inviteId
                     })
                 )
-                if (status.state !== 'pending') state.prunePendingInvite(invite.inviteId)
+                state.reconcilePendingInvite(status)
             } catch (err) {
                 // `-32001` (unknown inviteId) means the cluster-manager evicted the
                 // session (terminal or process restart): the invite can never be
@@ -978,10 +985,14 @@ class ModularSupervisor {
         if (!this.brokerReady) return
         const selfId = getModularBridgeState().getSelfId()
         if (selfId && nodeId === selfId) return
+        const read = Symbol()
+        this.latestRemoteStatusRead.set(nodeId, read)
         try {
             const result = await this.callProcess('broker', 'engine:remote-get-installed', {
                 node: nodeId
             })
+            // A sweep started before a dismissal can finish after its immediate refresh.
+            if (this.latestRemoteStatusRead.get(nodeId) !== read) return
             getModularBridgeState().applyRemoteEngineFacts(nodeId, result)
             const engines = objectValue(result)?.engines
             log.info({
@@ -994,6 +1005,9 @@ class ModularSupervisor {
                 sublevel: 'engine-manager',
                 message: `remote engine status for ${nodeId} unavailable: ${getErrorString(err)}`
             })
+        } finally {
+            if (this.latestRemoteStatusRead.get(nodeId) === read)
+                this.latestRemoteStatusRead.delete(nodeId)
         }
     }
 
@@ -1343,8 +1357,8 @@ class ModularSupervisor {
      *   invite; drop it so the receiver's PIN prompt dismisses at once.
      * - `cluster:invite-expired`: an unanswered invite hit its TTL. Emitted on
      *   the receiver too, so drop any matching inbound invite.
-     * - `cluster:invite-failed`: a terminal pairing failure (a wrong PIN evicts
-     *   the session); drop any matching inbound invite.
+     * - `cluster:invite-failed`: terminal pairing failure or PIN attempts exhausted.
+     *   Drop any matching inbound invite.
      * - `nodes:changed`: full membership snapshot.
      * - `cluster:identity-changed`: the local clusterId originated here (create or
      *   adopt-on-join); persist it to node-settings (the cluster_id owner) and
@@ -1387,7 +1401,6 @@ class ModularSupervisor {
             return
         }
         if (notification.method === 'cluster:invite-failed') {
-            // Terminal pairing failure — a wrong PIN evicts the session.
             // The inviter emits this; on the sender the outbound invite lives in
             // the renderer pairing hook, reconciled via the cluster:invite-status
             // poll, so this is normally a no-op here. Prune any matching inbound
@@ -1567,6 +1580,11 @@ class ModularSupervisor {
     }
 
     private handleEngineManagerNotification(notification: JsonRpcNotification): void {
+        if (notification.method === 'engine:remote-update-notices-changed') {
+            const nodeId = stringValue(objectValue(notification.params)?.nodeId)
+            if (nodeId) void this.refreshRemoteEngineStatus(nodeId)
+            return
+        }
         if (notification.method === 'engine:settings-changed') {
             try {
                 emitBridgePush('engines:settings-changed', parseEngineSettings(notification.params))

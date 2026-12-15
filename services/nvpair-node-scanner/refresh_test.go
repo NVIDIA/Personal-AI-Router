@@ -87,7 +87,7 @@ func portFromURL(t *testing.T, raw string) int {
 // behavior uses newDiscoveryPeerFixture.
 func newRefreshTestDaemon() *daemon {
 	return &daemon{
-		reg:            newRegistry("self-node-uuid", "", selfAddrs("127.0.0.1")),
+		reg:            newRegistry("88243a2a-3c28-4e75-8bc5-1e0e8ee9a928", "", selfAddrs("127.0.0.1")),
 		dir:            newDirectory(),
 		modelsHTTP:     &http.Client{Timeout: modelsFetchTimeout},
 		nodeInfoStatus: make(map[string]peerInfoStatus),
@@ -148,7 +148,7 @@ func TestRefreshModels_FallsBackToASecondPublishedAddress(t *testing.T) {
 // The owned engine-manager listens on loopback while the directory advertises
 // an unreachable LAN address. A local refresh must preserve that advertised IP.
 func TestRefreshSelf_DialsLoopback(t *testing.T) {
-	d := newRefreshTestDaemon() // reg self uuid = "self-node-uuid"
+	d := newRefreshTestDaemon() // reg self uuid = "88243a2a-3c28-4e75-8bc5-1e0e8ee9a928"
 	_, port := startModelsStub(t, http.StatusOK, map[string]any{
 		"models":         []string{"llama3:8b"},
 		"modelsByEngine": map[string][]string{"ollama": {"llama3:8b"}},
@@ -156,10 +156,10 @@ func TestRefreshSelf_DialsLoopback(t *testing.T) {
 	// TEST-NET-1 (RFC 5737): guaranteed non-routable — only a loopback dial can
 	// reach the stub, which httptest binds on 127.0.0.1:port.
 	const unreachableLAN = "192.0.2.1"
-	target := seedEMNode(d, "self-node-uuid", unreachableLAN, port)
+	target := seedEMNode(d, "88243a2a-3c28-4e75-8bc5-1e0e8ee9a928", unreachableLAN, port)
 
 	require.True(t, d.refreshNodeModels(target), "self model refresh should converge via loopback despite an unreachable advertised LAN address")
-	got, _ := d.dir.get("self-node-uuid")
+	got, _ := d.dir.get("88243a2a-3c28-4e75-8bc5-1e0e8ee9a928")
 	assert.Equal(t, []string{"llama3:8b"}, got.Models, "self Models")
 	assert.Equal(t, unreachableLAN, got.IP, "self IP (%v)", unreachableLAN)
 }
@@ -168,7 +168,7 @@ func TestRefreshSelf_DialsLoopback(t *testing.T) {
 // owned hardware notifications and subsequent IPC can proceed. The publication
 // must retain flat, per-engine, and loaded model inventories together.
 func TestPublishSelf_UsesCachedModelsWithoutWaitingForHTTP(t *testing.T) {
-	d := newSelfTestDaemon("self-uuid", "192.0.2.1")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.1")
 	blockReads := make(chan struct{})
 	readStarted := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -191,7 +191,7 @@ func TestPublishSelf_UsesCachedModelsWithoutWaitingForHTTP(t *testing.T) {
 	port := portFromURL(t, server.URL)
 	d.reg.register(noderec.RegisterParams{Service: noderec.ServiceEngineManager, Port: port})
 	d.publishSelf()
-	target, present := d.dir.get("self-uuid")
+	target, present := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, present)
 	require.True(t, d.refreshNodeModels(target))
 	select {
@@ -216,7 +216,7 @@ func TestPublishSelf_UsesCachedModelsWithoutWaitingForHTTP(t *testing.T) {
 		t.Fatal("local publication did not complete")
 	}
 
-	node, present := d.dir.get("self-uuid")
+	node, present := d.dir.get("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.True(t, present)
 	assert.Equal(t, []string{"retained-model"}, node.Models)
 	assert.Equal(t, map[string][]string{"ollama": {"retained-model"}}, node.ModelsByEngine)
@@ -434,9 +434,9 @@ func TestRefreshNodeModels_DoesNotRestoreNodeRemovedDuringSweep(t *testing.T) {
 // Both peer handlers must be entered before either is released. This proves
 // concurrency without requiring successful requests to meet a timing threshold.
 func TestRefreshModels_ConcurrentAuthenticatedPeers(t *testing.T) {
-	first := newDiscoveryPeerFixture(t, "peer-1")
+	first := newDiscoveryPeerFixture(t, "8f990228-f327-4f91-801b-ca34b9fb1352")
 	first.discover(t)
-	second := newDiscoveryPeerFixture(t, "peer-2")
+	second := newDiscoveryPeerFixture(t, "3931123f-59bb-48f3-885f-0c589f79685f")
 	second.attach(t, first.daemon)
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
@@ -470,7 +470,7 @@ func TestRefreshModels_ConcurrentAuthenticatedPeers(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "models refresh did not finish")
 	}
-	for _, uuid := range []string{"peer-1", "peer-2"} {
+	for _, uuid := range []string{"8f990228-f327-4f91-801b-ca34b9fb1352", "3931123f-59bb-48f3-885f-0c589f79685f"} {
 		node, _ := first.daemon.dir.get(uuid)
 		assert.Equal(t, []string{"m"}, node.Models, "peer %s", uuid)
 	}

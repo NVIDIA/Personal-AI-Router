@@ -185,7 +185,7 @@ func TestManualNodeRelay_RejectsAmbiguousOrMissingRemovalSelectors(t *testing.T)
 }
 
 func TestManualAliasForKey_ResolvesOnlyNodeKeys(t *testing.T) {
-	const hostUUID = "node-uuid"
+	const hostUUID = "8416ce24-f60f-4c24-8820-c363a4e14945"
 	const entryID = "lab"
 	const prefixedEntryID = "manual:lab"
 	const prefixedNodeID = "manual:manual:lab"
@@ -283,7 +283,7 @@ func TestManualToEnriched_PreservesWorkerObservationTime(t *testing.T) {
 			check(104_000, 137, 105_000)
 		})
 	}
-	test("authenticated hardware", `"identityVerification":"pinned","hostUuid":"peer","telemetryValid":true,"msSince":%d,"cpu":{"utilization_percent":7}`)
+	test("authenticated hardware", `"identityVerification":"pinned","hostUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","telemetryValid":true,"msSince":%d,"cpu":{"utilization_percent":7}`)
 	// Public response clocks cannot override the owned worker's receipt time.
 	test("public preview", `"preview":{"observedAt":1,"telemetryValid":true,"msSince":%d,"cpu":{"utilization_percent":7}}`)
 }
@@ -314,7 +314,7 @@ func TestManualProxyBridge_DoesNotBlockDiscovery(t *testing.T) {
 			proxy := &proxyProcess{peer: NewPeer(NewCodec(writer))}
 			go proxy.peer.Serve(nil, nil)
 			b := newManualTestBroker()
-			b.nodeID = "self"
+			b.nodeID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
 			b.setProxy(proxy)
 			notify := b.manualNotificationHandler(b.manualGeneration)
 			codec := NewCodec(proxySide)
@@ -337,7 +337,7 @@ func TestManualProxyBridge_DoesNotBlockDiscovery(t *testing.T) {
 
 			owned := make(chan struct{})
 			go func() {
-				b.nodeInfoNotificationHandler(0)(noderec.NotifyInfoUpdated, localInfoPayload(t, noderec.NodeInfo{HostUUID: "self"}, time.Now()))
+				b.nodeInfoNotificationHandler(0)(noderec.NotifyInfoUpdated, localInfoPayload(t, noderec.NodeInfo{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63"}, time.Now()))
 				close(owned)
 			}()
 			removed := make(chan struct{})
@@ -462,7 +462,7 @@ func TestManualPeerHints_KeepSurvivingAddressAfterAliasRemoval(t *testing.T) {
 	b.removeManualNode(first.ID)
 
 	assert.Equal(t, []noderec.ManualPeerHint{{
-		HostUUID: "peer", Address: "192.0.2.21", NodeInfoPort: 14418,
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", Address: "192.0.2.21", NodeInfoPort: 14418,
 		DiscoveryRecordID: first.DiscoveryRecordID,
 	}}, readManualPeerHints(t, hints))
 
@@ -476,10 +476,10 @@ func TestRosterEndpoints_OfferNewAddressWithStandardAndConfiguredPorts(t *testin
 	b.setClusterMgr(cm)
 	sendManualStatus(t, b, "node/updated", alias)
 	require.True(t, b.acceptRosterEndpoints(cm, json.RawMessage(`{"nodes":[
-		{"state":"member","nodeUuid":"peer","ipAddress":"192.0.2.65","port":20003}
+		{"state":"member","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"192.0.2.65","port":20003}
 	]}`)))
 
-	want := noderec.ManualPeerHint{HostUUID: "peer", DiscoveryRecordID: alias.DiscoveryRecordID, Address: "192.0.2.65", NodeInfoPort: 20000}
+	want := noderec.ManualPeerHint{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: alias.DiscoveryRecordID, Address: "192.0.2.65", NodeInfoPort: 20000}
 	custom := want
 	custom.NodeInfoPort = alias.NodeInfoPort
 	original := custom
@@ -493,12 +493,12 @@ func TestRosterEndpoints_OfferNewAddressWithStandardAndConfiguredPorts(t *testin
 func TestRosterEndpoints_RequireConfirmedPeerAndUsableAddress(t *testing.T) {
 	for _, row := range []struct{ name, node string }{
 		{"unknown certificate", `{"state":"member","nodeUuid":"stranger","ipAddress":"192.0.2.65","port":20003}`},
-		{"pending invite", `{"state":"pending","nodeUuid":"peer","ipAddress":"192.0.2.65","port":20003}`},
-		{"multicast", `{"state":"member","nodeUuid":"peer","ipAddress":"ff02::1","port":20003}`},
-		{"broadcast", `{"state":"member","nodeUuid":"peer","ipAddress":"255.255.255.255","port":20003}`},
-		{"unspecified", `{"state":"member","nodeUuid":"peer","ipAddress":"0.0.0.0","port":20003}`},
-		{"invalid port", `{"state":"member","nodeUuid":"peer","ipAddress":"192.0.2.65","port":0}`},
-		{"local member", `{"state":"member","nodeUuid":"self","ipAddress":"192.0.2.65","port":20003}`},
+		{"pending invite", `{"state":"pending","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"192.0.2.65","port":20003}`},
+		{"multicast", `{"state":"member","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"ff02::1","port":20003}`},
+		{"broadcast", `{"state":"member","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"255.255.255.255","port":20003}`},
+		{"unspecified", `{"state":"member","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"0.0.0.0","port":20003}`},
+		{"invalid port", `{"state":"member","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"192.0.2.65","port":0}`},
+		{"local member", `{"state":"member","nodeUuid":"590f53e8-6998-47c6-8a49-8cc11a4cbe63","ipAddress":"192.0.2.65","port":20003}`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			b, hints, _ := manualPeerHintBroker(t)
@@ -516,7 +516,7 @@ func TestRosterEndpoints_IgnoreSnapshotFromReplacedManager(t *testing.T) {
 	b.setClusterMgr(old)
 	b.setClusterMgr(current)
 	require.True(t, b.acceptRosterEndpoints(current, json.RawMessage(`{"nodes":[]}`)))
-	assert.False(t, b.acceptRosterEndpoints(old, json.RawMessage(`{"nodes":[{"state":"member","nodeUuid":"peer","ipAddress":"192.0.2.80","port":20003}]}`)))
+	assert.False(t, b.acceptRosterEndpoints(old, json.RawMessage(`{"nodes":[{"state":"member","nodeUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","ipAddress":"192.0.2.80","port":20003}]}`)))
 	assert.Empty(t, readManualPeerHints(t, hints))
 }
 
@@ -526,7 +526,7 @@ func TestManualPeerHints_KeepVerifiedAddressDuringNodeInfoOutage(t *testing.T) {
 	verified := readManualPeerHints(t, hints)
 	require.Len(t, verified, 1)
 	scannerRecord := noderec.DirectoryNode{
-		HostUUID: "peer", ClusterUUID: "peer", Name: "paired-peer", Trusted: true,
+		HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ClusterUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", Name: "paired-peer", Trusted: true,
 		DiscoveryRecordID: status.DiscoveryRecordID, IdentityVerification: noderec.IdentityPinned,
 	}
 	b.store.Upsert(directoryToEnriched(scannerRecord), sourceScanner)
@@ -537,13 +537,13 @@ func TestManualPeerHints_KeepVerifiedAddressDuringNodeInfoOutage(t *testing.T) {
 	assert.Equal(t, verified, readManualPeerHints(t, hints))
 	nodes := b.store.Snapshot()
 	require.Len(t, nodes, 1)
-	assert.Equal(t, "peer", nodes[0].HostUUID)
+	assert.Equal(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", nodes[0].HostUUID)
 	assert.Len(t, b.store.SchedulingSnapshot(), 1)
-	assert.Equal(t, status.ID, b.manualAliasForKey("peer"))
+	assert.Equal(t, status.ID, b.manualAliasForKey("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"))
 
-	b.store.Remove("peer", sourceScanner)
+	b.store.Remove("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", sourceScanner)
 	assert.Empty(t, b.store.Snapshot())
-	assert.Equal(t, "peer", b.manualNodeStatuses[status.ID].peerHostUUID)
+	assert.Equal(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", b.manualNodeStatuses[status.ID].peerHostUUID)
 	assert.Empty(t, b.store.SchedulingSnapshot())
 }
 
@@ -568,7 +568,7 @@ func TestManualPeerHints_WithdrawRevokedPinWithoutCreatingPlaintextTarget(t *tes
 	sendManualStatus(t, b, "node/updated", status)
 	require.Len(t, readManualPeerHints(t, hints), 1)
 
-	clustertrusttest.RemovePeerPin(t, b.clusterDir, "peer")
+	clustertrusttest.RemovePeerPin(t, b.clusterDir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	b.reconcileDiscoveryTrust()
 
 	assert.Empty(t, readManualPeerHints(t, hints))
@@ -585,12 +585,12 @@ func TestManualPeerBinding_RejectsAnAddressNowAnsweringForAnotherPeer(t *testing
 	b, hints, original := manualPeerHintBroker(t)
 	sendManualStatus(t, b, "node/updated", original)
 	require.Len(t, readManualPeerHints(t, hints), 1)
-	clustertrusttest.WritePeerPin(t, b.clusterDir, "another-peer")
+	clustertrusttest.WritePeerPin(t, b.clusterDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	mesh := clustertrust.Open(b.clusterDir)
 
 	replacement := original
-	replacement.HostUUID = "another-peer"
-	replacement.DiscoveryRecordID = mesh.PeerRecordID("another-peer")
+	replacement.HostUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
+	replacement.DiscoveryRecordID = mesh.PeerRecordID("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	replacement.OllamaUp, replacement.OllamaPort = true, 11434
 	replacement.OllamaModels = []string{"model"}
 	sendManualStatus(t, b, "node/updated", replacement)
@@ -620,18 +620,18 @@ func TestManualPeerBinding_RetriesPersistenceOnNextVerifiedProbe(t *testing.T) {
 	entries, err = loadPersistedManualNodes(b.manualNodesConfigPath)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	assert.Equal(t, "peer", entries[0].PeerHostUUID)
+	assert.Equal(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", entries[0].PeerHostUUID)
 }
 
 func manualPeerHintBroker(t *testing.T) (*Broker, <-chan []noderec.ManualPeerHint, manualNodeStatus) {
 	t.Helper()
 	b := newManualTestBroker()
 	b.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, b.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, b.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(b.clusterDir)
-	status := manualStatus("first", "192.0.2.20", "peer")
+	status := manualStatus("first", "192.0.2.20", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	status.NodeInfoPort = 14418
-	status.DiscoveryRecordID = mesh.PeerRecordID("peer")
+	status.DiscoveryRecordID = mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	scanner := &scannerProcess{manualPeerHints: make(chan []noderec.ManualPeerHint, 1)}
 	b.setScanner(scanner)
 	return b, scanner.manualPeerHints, status

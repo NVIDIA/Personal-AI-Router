@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
     Button,
     Flex,
@@ -24,63 +24,48 @@ import type { Invite } from '@/shared/types/cluster'
 import { useClusterInvitationsStore } from '@/ui/stores/cluster-invitations.store'
 
 export function InviteApprovalModal() {
-    const activeInviteId = useClusterInvitationsStore(state => state.activeInviteId)
-    const pendingInvites = useClusterInvitationsStore(state => state.pendingInvites)
+    const activeInvite = useClusterInvitationsStore(state =>
+        state.pendingInvites.find(invite => invite.inviteId === state.activeInviteId)
+    )
+    // Keep the final response visible when the service prunes this invitation
+    // before its submit call returns. A new invitation gets a fresh form.
+    const [previous, setPrevious] = useState<Invite>()
+    useEffect(() => {
+        if (activeInvite) setPrevious(activeInvite)
+    }, [activeInvite])
+    const shown = activeInvite ?? previous
+    if (!shown) return null
+    return <InviteForm key={shown.inviteId} shown={shown} active={!!activeInvite} />
+}
+
+function InviteForm({ shown, active }: { shown: Invite; active: boolean }) {
     const respondToInvite = useClusterInvitationsStore(state => state.respondToInvite)
     const clearActiveInvite = useClusterInvitationsStore(state => state.clearActiveInvite)
 
-    const activeInvite = useMemo(
-        () =>
-            activeInviteId
-                ? (pendingInvites.find(invite => invite.inviteId === activeInviteId) ?? null)
-                : null,
-        [activeInviteId, pendingInvites]
-    )
-
-    const [open, setOpen] = useState(false)
-    // A latched copy of the invite being acted on, so a terminal "no longer
-    // valid" message still renders after main prunes the invite from the set.
-    const [shown, setShown] = useState<Invite | null>(null)
-    // True once the invite reached a terminal, non-retryable state (a wrong PIN
-    // evicts the backend session), so we show a Close-only message.
     const [terminal, setTerminal] = useState(false)
     const inputRef = useRef<HTMLInputElement>(null)
-    useBlurOnOpen(open)
     const [pin, setPin] = useState('')
     const [processing, setProcessing] = useState(false)
     const [error, setError] = useState<string | null>(null)
 
-    useEffect(() => {
-        if (activeInvite) {
-            setShown(activeInvite)
-            setError(null)
-            setPin('')
-            setTerminal(false)
-            setOpen(true)
-            return
-        }
-        // The active invite was cleared externally (paired, declined, expired, or
-        // TTL). Unless we are holding open a terminal message, close.
-        if (!terminal) setOpen(false)
-    }, [activeInvite, terminal])
+    const open = active || processing || terminal
+    useBlurOnOpen(open)
 
     useEffect(() => {
-        if (!open) return
+        if (!open || processing || terminal) return
         const id = requestAnimationFrame(() => inputRef.current?.focus())
         return () => cancelAnimationFrame(id)
-    }, [open])
+    }, [open, processing, terminal, shown.attemptsRemaining])
 
     const close = useCallback(() => {
-        setOpen(false)
         setTerminal(false)
-        // Clear the latched entry state so nothing carries into the next invite.
-        // `shown` is intentionally left set so the modal can animate closed with
-        // its content intact; the open effect re-hydrates it for a new invite.
         setPin('')
         setProcessing(false)
         setError(null)
-        clearActiveInvite()
-    }, [clearActiveInvite])
+        if (useClusterInvitationsStore.getState().activeInviteId === shown.inviteId) {
+            clearActiveInvite()
+        }
+    }, [clearActiveInvite, shown.inviteId])
 
     // The PIN is a six-digit numeric code, so drop anything that isn't a digit
     // and cap the length at six as the user types or pastes.
@@ -89,7 +74,7 @@ export function InviteApprovalModal() {
     }, [])
 
     const handleAccept = useCallback(async () => {
-        if (!shown) return
+        if (processing || terminal || !active) return
         if (pin.length !== 6) {
             setError('Enter the 6-digit PIN shown on the inviting node.')
             return
@@ -98,20 +83,21 @@ export function InviteApprovalModal() {
         setError(null)
         try {
             const result = await respondToInvite(shown.inviteId, true, pin)
-            if (result.state === 'failed') {
-                // A failed completion after submitting a PIN is a wrong PIN in
-                // practice (the backend confirms it with reason 'incorrect-pin').
-                // It evicts the pairing session, so it cannot be retried here.
-                setError(INCORRECT_PIN_RECEIVER_MESSAGE)
+            if (result.state === 'pending') {
+                setPin('')
+            } else if (result.state === 'failed') {
+                setError(
+                    result.reason === 'pin-attempts-exhausted'
+                        ? 'This invitation closed after three incorrect PIN attempts. To try again, send a new invitation from the other device.'
+                        : result.reason === 'incorrect-pin'
+                          ? INCORRECT_PIN_RECEIVER_MESSAGE
+                          : 'Pairing failed. Ask the other person to send a new invite.'
+                )
                 setTerminal(true)
             } else {
                 close()
             }
         } catch (err) {
-            // A wrong PIN evicts the backend session, so a stale retry throws
-            // `-32001: invite session evicted`. Normalize it (and any raw wrong-
-            // PIN text) to friendly copy, and make it terminal so the user closes
-            // and restarts instead of retrying into a dead session.
             const raw = getErrorString(err) ?? 'Failed to join cluster'
             setError(formatClusterInviteError(raw))
             if (raw.includes('-32001') || raw.toLowerCase().includes('invite session evicted')) {
@@ -119,13 +105,10 @@ export function InviteApprovalModal() {
             }
         }
         setProcessing(false)
-    }, [shown, pin, respondToInvite, close])
+    }, [active, processing, terminal, shown, pin, respondToInvite, close])
 
     const handleDecline = useCallback(async () => {
-        if (processing || !shown) {
-            if (!shown) close()
-            return
-        }
+        if (processing) return
         setProcessing(true)
         try {
             await respondToInvite(shown.inviteId, false)
@@ -147,8 +130,6 @@ export function InviteApprovalModal() {
         void handleDecline()
     }, [terminal, close, handleDecline])
 
-    if (!shown) return null
-
     return (
         <ModalRoot open={open} onOpenChange={next => !next && handleDismiss()} hideCloseButton>
             <ModalDialog
@@ -159,7 +140,10 @@ export function InviteApprovalModal() {
                     <DialogHeader onClose={handleDismiss}>Cluster invitation</DialogHeader>
                     <Stack gap="4" className="pt-2">
                         {error && (
-                            <InlineErrorBanner message={error} onClose={() => setError(null)} />
+                            <InlineErrorBanner
+                                message={error}
+                                onClose={terminal ? undefined : () => setError(null)}
+                            />
                         )}
                         <Text kind="body/regular/sm">You have been invited to join a cluster:</Text>
                         <Flex align="center" gap="2">
@@ -184,11 +168,22 @@ export function InviteApprovalModal() {
                                     inputMode="numeric"
                                     maxLength={6}
                                     disabled={processing}
+                                    aria-label="Pairing PIN"
+                                    aria-describedby={
+                                        shown.attemptsRemaining ? 'pin-attempts' : undefined
+                                    }
                                     onKeyDown={event => {
                                         if (event.key === 'Enter') void handleAccept()
                                     }}
                                     style={{ fontFamily: 'monospace', letterSpacing: '0.3em' }}
                                 />
+                                {shown.attemptsRemaining !== undefined && (
+                                    <Text id="pin-attempts" role="status" kind="body/regular/sm">
+                                        Incorrect PIN. {shown.attemptsRemaining}{' '}
+                                        {shown.attemptsRemaining === 1 ? 'attempt' : 'attempts'}{' '}
+                                        remaining.
+                                    </Text>
+                                )}
                             </Stack>
                         )}
                         <Flex justify="end" gap="2">

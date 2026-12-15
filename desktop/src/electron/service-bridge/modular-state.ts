@@ -9,6 +9,7 @@ import type {
     EngineStatusData,
     EngineType,
     EngineUpdateAvailable,
+    EngineUpdateCheckFailure,
     ModelItem
 } from '@/shared/types/engines'
 import type { LogEntry, LogPage } from '@/shared/types/log'
@@ -79,6 +80,28 @@ interface EngineManagerFacts {
     port: number
     /** The engine manager's own offer, unvalidated until applied. */
     update: JsonValue | undefined
+    noticeDismissed?: boolean
+    updateCheckFailure?: EngineUpdateCheckFailure
+}
+
+function checkTimestamp(value: JsonValue | undefined): number | undefined {
+    return typeof value === 'number' &&
+        Number.isSafeInteger(value) &&
+        value > 0 &&
+        Number.isFinite(new Date(value).getTime())
+        ? value
+        : undefined
+}
+
+function updateCheckFailure(value: JsonValue | undefined): EngineUpdateCheckFailure | undefined {
+    const failure = objectValue(value)
+    if (!failure || (failure.reason !== 'github-rate-limit' && failure.reason !== 'check-failed'))
+        return undefined
+    return {
+        reason: failure.reason,
+        lastSuccessAt: checkTimestamp(failure.lastSuccessAt),
+        nextRetryAt: checkTimestamp(failure.nextRetryAt)
+    }
 }
 
 function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
@@ -89,7 +112,11 @@ function engineManagerFacts(obj: JsonObject): EngineManagerFacts {
         awaitingModel: booleanValue(obj.awaiting_model),
         healthy: booleanValue(obj.healthy),
         port: numberValue(obj.port),
-        update: obj.update
+        updateCheckFailure:
+            obj.installed === true ? updateCheckFailure(obj.updateCheckFailure) : undefined,
+        update: obj.update,
+        noticeDismissed:
+            typeof obj.updateNoticeDismissed === 'boolean' ? obj.updateNoticeDismissed : undefined
     }
 }
 
@@ -365,6 +392,8 @@ function parseServiceError(value: JsonValue | undefined): ServiceError | null {
     if (operation) error.operation = operation
     const modelName = stringValue(obj.modelName)
     if (modelName) error.modelName = modelName
+    const retryAt = numberValue(obj.retryAt)
+    if (retryAt > 0 && Number.isFinite(new Date(retryAt).getTime())) error.retryAt = retryAt
     return error
 }
 
@@ -1108,6 +1137,24 @@ class ModularBridgeState {
         this.emitPendingInvites()
     }
 
+    /** Apply a response or polled status to a previously announced invitation. */
+    reconcilePendingInvite(invite: Invite): void {
+        if (invite.state !== 'pending') {
+            this.prunePendingInvite(invite.inviteId)
+            return
+        }
+        const current = this.pendingInvites.get(invite.inviteId)
+        // A delayed status read must not reopen an invite or restore an attempt.
+        if (
+            current &&
+            invite.attemptsRemaining !== undefined &&
+            (current.attemptsRemaining === undefined ||
+                invite.attemptsRemaining < current.attemptsRemaining)
+        ) {
+            this.addPendingInvite(invite)
+        }
+    }
+
     /** Drop a single invite by id (resolved, evicted, or expired). */
     prunePendingInvite(inviteId: string): void {
         if (this.pendingInvites.delete(inviteId)) this.emitPendingInvites()
@@ -1149,7 +1196,7 @@ class ModularBridgeState {
         this.selfId = trimmed
         emitBridgePush('state:request-refresh', undefined)
         for (const [engineType, facts] of this.engineManagerFacts) {
-            this.applyEngineUpdate(trimmed, engineType, facts.update)
+            this.applyEngineUpdate(trimmed, engineType, facts)
         }
     }
 
@@ -1196,7 +1243,7 @@ class ModularBridgeState {
     private applyEngineUpdate(
         nodeId: string,
         engineType: EngineType,
-        value: JsonValue | undefined
+        { update: value, noticeDismissed }: EngineManagerFacts
     ): void {
         if (value === undefined || value === null) {
             this.clearEngineUpdate(nodeId, engineType)
@@ -1214,7 +1261,14 @@ class ModularBridgeState {
         const installType = info.installType
         if (!currentVersion || !latestVersion || !releaseUrl) return
         if (info.downloadUrl !== undefined && !downloadUrl) return
-        const release = { nodeId, engineType, currentVersion, latestVersion, releaseUrl }
+        const release = {
+            nodeId,
+            engineType,
+            currentVersion,
+            latestVersion,
+            releaseUrl,
+            ...(noticeDismissed !== undefined && { noticeDismissed })
+        }
         let update: EngineUpdateAvailable
         if (installType === 'external' && downloadUrl) {
             update = { ...release, installType, downloadUrl }
@@ -1228,6 +1282,7 @@ class ModularBridgeState {
             previous.latestVersion === latestVersion &&
             previous.releaseUrl === releaseUrl &&
             previous.downloadUrl === downloadUrl &&
+            previous.noticeDismissed === noticeDismissed &&
             previous.installType === installType
         )
             return
@@ -1509,7 +1564,7 @@ class ModularBridgeState {
         // already carries the resolved, fact-derived status.
         this.discardPendingOp(engineType)
         this.emitLocalEngineStatus(engineType)
-        if (this.selfId) this.applyEngineUpdate(this.selfId, engineType, facts.update)
+        if (this.selfId) this.applyEngineUpdate(this.selfId, engineType, facts)
     }
 
     /**
@@ -1864,6 +1919,7 @@ class ModularBridgeState {
             base = {
                 engineType: engine,
                 nodeId,
+                updateCheckFailure: facts.updateCheckFailure,
                 processStatus: factsProcessStatus(facts),
                 // Only the peer engine-manager's own port is a real engine port;
                 // the discovery presence port is the proxy, so never fall back to
@@ -1947,7 +2003,7 @@ class ModularBridgeState {
     private recordRemoteEngineStatus(nodeId: string, engine: EngineType, obj: JsonObject): void {
         const facts = engineManagerFacts(obj)
         this.remoteEngineFacts.set(this.remoteOpKey(nodeId, engine), facts)
-        this.applyEngineUpdate(nodeId, engine, facts.update)
+        this.applyEngineUpdate(nodeId, engine, facts)
     }
 
     /** Forget a node's authoritative remote-engine facts (on eviction/leave). */
@@ -2227,6 +2283,7 @@ class ModularBridgeState {
                 engineType,
                 nodeId,
                 processStatus: pending,
+                updateCheckFailure: facts?.updateCheckFailure,
                 enginePort: facts && facts.running && facts.port > 0 ? facts.port : null,
                 proxyPort: isProxyEngine(engineType) ? this.getProxyPort(engineType) : null
             }
@@ -2236,6 +2293,7 @@ class ModularBridgeState {
             return {
                 engineType,
                 nodeId,
+                updateCheckFailure: facts.updateCheckFailure,
                 processStatus: factsProcessStatus(facts),
                 // The engine-manager reports the manifest's configured port for a
                 // pinned-port engine (for example managed llama.cpp on 8081 behind

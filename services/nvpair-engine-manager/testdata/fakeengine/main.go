@@ -149,6 +149,14 @@ func downloadUntilInterrupted(interrupts int) {
 func main() {
 	// Installed and staged test executables each report their own release.
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		if url := os.Getenv("PAIR_TEST_VERSION_GATE"); url != "" {
+			// The helper keeps both output pipes open if the probe is killed.
+			helper := exec.Command(os.Args[0], "wait-for-version", url)
+			helper.Stdout, helper.Stderr = os.Stdout, os.Stderr
+			if err := helper.Run(); err != nil {
+				log.Fatal(err)
+			}
+		}
 		if output, err := os.ReadFile(os.Args[0] + ".version-output"); err == nil {
 			fmt.Fprint(os.Stderr, string(output))
 			return
@@ -283,6 +291,14 @@ func main() {
 				os.Exit(2)
 			}
 			fmt.Fprintln(os.Stderr, "Download completed.")
+			return
+		case "wait-for-version":
+			client := http.Client{Timeout: 15 * time.Second}
+			resp, err := client.Get(os.Args[2])
+			if err != nil {
+				log.Fatal(err)
+			}
+			resp.Body.Close()
 			return
 		case "holdoutput": // the helper downloadleavesahelper starts
 			time.Sleep(time.Minute)

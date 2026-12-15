@@ -64,7 +64,7 @@ func TestBroker_RelaysEngineUpdateRequests(t *testing.T) {
 		expectNoUpdate(t, engines.NameLMStudio)
 	})
 
-	for _, method := range []string{"engine:check-updates", "engine:update"} {
+	for _, method := range []string{"engine:check-updates", "engine:update", "engine:dismiss-update-notice"} {
 		t.Run(method+" rejects an unknown engine", func(t *testing.T) {
 			reply := callRPC(t, stdin, messages, method, map[string]string{"engine": "unknown"}, 10*time.Second)
 			require.NotNil(t, reply.Error)
@@ -77,7 +77,7 @@ func TestBroker_RelaysEngineUpdateRequests(t *testing.T) {
 		})
 	}
 
-	for _, method := range []string{"engine:remote-check-updates", "engine:remote-update"} {
+	for _, method := range []string{"engine:remote-check-updates", "engine:remote-update", "engine:remote-dismiss-update-notice"} {
 		t.Run(method+" resolves the selected peer", func(t *testing.T) {
 			params := map[string]string{"node": "missing-update-peer", "engine": engines.NameOllama}
 			reply := callRPC(t, stdin, messages, method, params, 10*time.Second)

@@ -47,8 +47,8 @@ func TestApplyLocalInfo_UpdatesOnlyHardware(t *testing.T) {
 func TestDirectory_IdenticalPeerRefreshPreservesModelsAndTimestamp(t *testing.T) {
 	dir := newDirectory()
 	old := noderec.DirectoryNode{
-		HostUUID: "peer-uuid", DiscoveryRecordID: "peer:peer-uuid",
-		IdentityVerification: noderec.IdentityPinned, ClusterUUID: "peer-uuid", Trusted: true,
+		HostUUID: "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", DiscoveryRecordID: "peer:2abc3d03-84cc-4e2f-85ca-c2eae6594e7d",
+		IdentityVerification: noderec.IdentityPinned, ClusterUUID: "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", Trusted: true,
 		Name: "peer", IP: "192.0.2.20", IPs: []string{"192.0.2.20"},
 		Services: map[noderec.ServiceKey]noderec.ServiceStatus{
 			noderec.ServiceNodeInfo:      {Port: 14318},
@@ -86,8 +86,8 @@ func TestDirectory_PeerRefreshClearsModelsWhenSourceChanges(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := newDirectory()
 			old := noderec.DirectoryNode{
-				HostUUID: "peer-uuid", DiscoveryRecordID: "peer:original-proof",
-				IdentityVerification: noderec.IdentityPinned, ClusterUUID: "peer-uuid", Trusted: true,
+				HostUUID: "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", DiscoveryRecordID: "peer:original-proof",
+				IdentityVerification: noderec.IdentityPinned, ClusterUUID: "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", Trusted: true,
 				IP: "192.0.2.20", IPs: []string{"192.0.2.20", "192.0.2.21"},
 				Services: map[noderec.ServiceKey]noderec.ServiceStatus{
 					noderec.ServiceNodeInfo:      {Port: 14318},

@@ -26,7 +26,7 @@ func TestScheduler_PrefersTheLessBusyPeerAcrossDiscoverySources(t *testing.T) {
 	requireMulticastLoopback(t)
 	manual := newInterNodeCluster(t)
 	secondDir := t.TempDir()
-	const autoUUID = "automatic-fixture-peer"
+	const autoUUID = "221b0bf8-6d0b-49d3-a6d6-b48c44eb6601"
 	cert := mintClusterIdentity(t, secondDir, autoUUID)
 	writePin(t, manual.nodeDir, autoUUID, cert)
 	hostCert, err := os.ReadFile(filepath.Join(manual.nodeDir, "node.crt"))

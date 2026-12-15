@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -175,4 +176,69 @@ func TestUpdateLMStudio_RestartsTheRunningServerWhenTheVendorSkippedTheUpdate(t 
 	var argv []string
 	require.NoError(t, json.Unmarshal(data, &argv))
 	assert.Equal(t, []string{"server", "start", "--port", "1235", "--bind", "127.0.0.1"}, argv)
+}
+
+func TestCheckLMStudioUpdate_VerifiesTheRunningDaemonBeforeOfferingManagedUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		marked, samePath bool
+		want             string
+	}{
+		{"retained PAIR daemon", true, true, "managed"},
+		{"another daemon with the same filename and version", true, false, "external"},
+		{"daemon without a PAIR installation marker", false, true, "external"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ex, st, pointer := lmStudioUpdateFixture(t, "")
+			root := filepath.Dir(filepath.Dir(pointer))
+			daemon := filepath.Join(root, "llmster", "0.0.17-4", "llmster"+exeExt())
+			if !tc.samePath {
+				other := filepath.Join(t.TempDir(), filepath.Base(daemon))
+				copyFile(t, daemon, other)
+				daemon = other
+			}
+			if tc.marked {
+				require.NoError(t, writeInstallMarker(st.installDir, "lmstudio"))
+			}
+
+			cmd := exec.Command(daemon, "holdoutput")
+			require.NoError(t, cmd.Start())
+			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			t.Setenv("PAIR_TEST_LMS_HOST", fmt.Sprintf("llmster v0.0.17+4 is running (PID: %d)", cmd.Process.Pid))
+			st.running, st.adopted = true, true
+			mockLMStudioRelease(t, ex, "daemon/", "0.0.17", "0.1.1", "2")
+
+			offer, err := ex.CheckEngineUpdate(t.Context(), "lmstudio")
+			require.NoError(t, err)
+			require.NotNil(t, offer)
+			assert.Equal(t, tc.want, offer.InstallType)
+			if tc.want == "external" {
+				require.ErrorContains(t, ex.UpdateLMStudio(t.Context()), "PAIR-managed")
+			}
+		})
+	}
+}
+
+func TestLMStudioStop_RefreshesTheUpdateActionUsingTheKnownRelease(t *testing.T) {
+	ex, st, _ := lmStudioUpdateFixture(t, fmt.Sprintf("llmster v0.0.17+4 is running (PID: %d)", os.Getpid()))
+	require.NoError(t, writeInstallMarker(st.installDir, "lmstudio"))
+	t.Setenv("PAIR_TEST_LMS_STATUS", `{"status":"running","isDaemon":true}`)
+	st.running, st.adopted = true, true
+	mockLMStudioRelease(t, ex, "daemon/", "0.0.17", "0.1.1", "2")
+	offer, err := ex.CheckEngineUpdate(t.Context(), "lmstudio")
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	require.Equal(t, "external", offer.InstallType)
+	ex.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("unexpected release request %s", req.URL)
+	})
+
+	require.NoError(t, ex.Stop("lmstudio"))
+
+	status, err := ex.Status("lmstudio")
+	require.NoError(t, err)
+	require.NotNil(t, status.Update)
+	assert.Equal(t, "managed", status.Update.InstallType)
+	assert.Equal(t, offer.LatestVersion, status.Update.LatestVersion)
+	assert.Empty(t, status.Update.DownloadURL)
 }

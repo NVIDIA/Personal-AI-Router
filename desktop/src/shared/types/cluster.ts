@@ -98,9 +98,7 @@ export interface ClusterNodeIdentity {
  * - `canceled` — the inviter aborted the invite before it completed
  *   (`cluster:cancel-invite`); on the joiner, set when the cancel signal arrives.
  * - `expired` — TTL elapsed with no PIN entry.
- * - `failed` — pairing could not complete (peer unreachable, wrong PIN,
- *   malformed); a wrong PIN carries `reason: 'incorrect-pin'` (see
- *   {@link Invite.reason}) and is mirrored on both the inviter and the joiner.
+ * - `failed` — pairing could not complete or the PIN attempt limit was reached.
  * - `rejected` — the target refused the invite outright (e.g. it is already in a
  *   cluster); see {@link Invite.reason}. No PIN is issued.
  */
@@ -132,11 +130,16 @@ export interface Invite {
      * Machine-readable reason for a non-successful terminal state, when the
      * backend supplies one. Known values:
      * - `'already-clustered'` — paired with `state: 'rejected'`.
-     * - `'incorrect-pin'` — paired with `state: 'failed'`; the joiner entered a
-     *   wrong PIN. Set on both the joiner and inviter so the wrong-PIN error is
-     *   mirrored on both sides. Empty/absent for other `failed` causes.
+     * - `'invalid-node-id'` / `'invalid-pairing-info'` — paired with
+     *   `state: 'rejected'`; the receiving node could not pin the inviter's
+     *   identity (its node UUID is not a canonical UUID, or its pairing
+     *   details could not be read).
+     * - `'pin-attempts-exhausted'` — the inviter closed the invite after three incorrect PINs.
+     * - `'incorrect-pin'` — terminal PIN verification failure.
      */
     reason: string
+    /** Supplied by the inviter after a rejected PIN while the invite is pending. */
+    attemptsRemaining?: number
     createdAt: number
     respondedAt: number | null
 }

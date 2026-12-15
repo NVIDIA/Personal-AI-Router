@@ -18,9 +18,9 @@ import (
 // the later candidate must neither replace it nor add another target.
 func TestRelayPeerSource_UnverifiedClaimsCannotReplaceVerifiedEndpoints(t *testing.T) {
 	const peerAddress = "192.0.2.20"
-	source := newRelayPeerSource("self")
+	source := newRelayPeerSource("590f53e8-6998-47c6-8a49-8cc11a4cbe63")
 	peer := noderec.DirectoryNode{
-		HostUUID:             "peer",
+		HostUUID:             "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e",
 		IdentityVerification: noderec.IdentityPinned,
 		Trusted:              true,
 		IP:                   peerAddress,
@@ -41,9 +41,9 @@ func TestRelayPeerSource_UnverifiedClaimsCannotReplaceVerifiedEndpoints(t *testi
 }
 
 func TestRelayPeerSource_RemovesPeersWhenTrustIsWithdrawn(t *testing.T) {
-	const peerUUID = "peer"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	const peerAddress = "192.0.2.20"
-	source := newRelayPeerSource("self")
+	source := newRelayPeerSource("590f53e8-6998-47c6-8a49-8cc11a4cbe63")
 	peer := noderec.DirectoryNode{
 		HostUUID:             peerUUID,
 		IdentityVerification: noderec.IdentityPinned,
@@ -74,7 +74,7 @@ func TestRelayPeerSource_RemovesPeersWhenTrustIsWithdrawn(t *testing.T) {
 // by PeerNode.ID — so PeerNode.ID must carry the hostUuid, not the (colliding)
 // hostname, or one peer silently misses every workload broadcast.
 func TestSameNameDistinctUUIDPeers_SurviveReplace(t *testing.T) {
-	src := newRelayPeerSource("self-uuid")
+	src := newRelayPeerSource("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	node := func(uuid, ip string) noderec.DirectoryNode {
 		return noderec.DirectoryNode{
 			IdentityVerification: noderec.IdentityPinned,
@@ -88,22 +88,22 @@ func TestSameNameDistinctUUIDPeers_SurviveReplace(t *testing.T) {
 			},
 		}
 	}
-	src.set([]noderec.DirectoryNode{node("uuid-1", "10.0.0.1"), node("uuid-2", "10.0.0.2")})
+	src.set([]noderec.DirectoryNode{node("a6af7847-1b1e-4760-8c0d-e1813a6d3a09", "10.0.0.1"), node("a09e6bca-255b-4217-8f73-cb9601c80217", "10.0.0.2")})
 
 	nodes, err := src.Nodes(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 2)
 	ids := map[string]bool{}
 	wantAddresses := map[string][]string{
-		"uuid-1": {"10.0.0.1", "192.168.1.1"},
-		"uuid-2": {"10.0.0.2", "192.168.1.2"},
+		"a6af7847-1b1e-4760-8c0d-e1813a6d3a09": {"10.0.0.1", "192.168.1.1"},
+		"a09e6bca-255b-4217-8f73-cb9601c80217": {"10.0.0.2", "192.168.1.2"},
 	}
 	for _, n := range nodes {
 		ids[n.ID] = true
 		assert.Equal(t, wantAddresses[n.ID], n.Addresses, "addresses for %s", n.ID)
 	}
-	assert.Contains(t, ids, "uuid-1", "PeerNode.ID must be the hostUuid")
-	assert.Contains(t, ids, "uuid-2", "PeerNode.ID must be the hostUuid")
+	assert.Contains(t, ids, "a6af7847-1b1e-4760-8c0d-e1813a6d3a09", "PeerNode.ID must be the hostUuid")
+	assert.Contains(t, ids, "a09e6bca-255b-4217-8f73-cb9601c80217", "PeerNode.ID must be the hostUuid")
 
 	// peerSet.Replace keys the broadcast set by PeerNode.ID: both distinct-UUID
 	// peers must be added, not collapsed into one under the shared hostname.
@@ -111,8 +111,8 @@ func TestSameNameDistinctUUIDPeers_SurviveReplace(t *testing.T) {
 	added, _ := ps.Replace(nodes)
 	assert.Len(t, added, 2, "same-named peers must remain distinct")
 	wantCandidates := map[string][]string{
-		"uuid-1": {"10.0.0.1:14320", "192.168.1.1:14320"},
-		"uuid-2": {"10.0.0.2:14320", "192.168.1.2:14320"},
+		"a6af7847-1b1e-4760-8c0d-e1813a6d3a09": {"10.0.0.1:14320", "192.168.1.1:14320"},
+		"a09e6bca-255b-4217-8f73-cb9601c80217": {"10.0.0.2:14320", "192.168.1.2:14320"},
 	}
 	for _, target := range ps.targets() {
 		assert.Equal(t, wantCandidates[target.id], target.candidates, "candidates for %s", target.id)
@@ -122,8 +122,8 @@ func TestSameNameDistinctUUIDPeers_SurviveReplace(t *testing.T) {
 // TestSelfFilteredByUUID confirms the self-filter drops our own record by
 // hostUuid, keeping a same-named peer that holds a different UUID.
 func TestPeerDirectory_ExcludesLocalUUID(t *testing.T) {
-	const selfUUID = "self-uuid"
-	const peerUUID = "peer-uuid"
+	const selfUUID = "bc3b42fd-0371-4038-89ff-34eff3ef7305"
+	const peerUUID = "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"
 	const name = "host"
 	src := newRelayPeerSource(selfUUID)
 	svc := map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceWorkload: {Port: 14320}}

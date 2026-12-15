@@ -215,7 +215,7 @@ func statusLocked(engine string, st *engineState, enabled bool) EngineStatus {
 	// Enabled model-selecting engines remain available for another Load or
 	// request after their serving process exits unexpectedly.
 	awaitingModel := st.awaitingModel || (enabled && st.plat != nil && st.plat.Runtime.WaitForModel)
-	return EngineStatus{
+	status := EngineStatus{
 		Engine:        engine,
 		DisplayName:   st.manifest.DisplayName,
 		Installed:     st.installed,
@@ -225,15 +225,13 @@ func statusLocked(engine string, st *engineState, enabled bool) EngineStatus {
 		AwaitingModel: st.installed && awaitingModel && !st.running && !st.starting && !st.modelSwitching,
 		Healthy:       st.healthy,
 		Port:          st.port,
-		Update:        updateOffer(st),
 	}
-}
-
-func updateOffer(st *engineState) *EngineUpdateInfo {
-	if !st.installed {
-		return nil
+	if st.installed {
+		status.Update = st.update
+		status.UpdateNoticeDismissed = st.update != nil && st.dismissedUpdateVersion == st.update.LatestVersion
+		status.UpdateCheckFailure = st.updateCheckFailure
 	}
-	return st.update
+	return status
 }
 
 // refreshPassiveStatus stages filesystem and network observations without an
@@ -345,10 +343,14 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 		}
 	}
 	after := statusLocked(engine, st, enabled)
+	hostChanged := before.Running != after.Running || oldAdopted != st.adopted || oldBinPath != st.binPath
 	if before != after || oldBinPath != st.binPath || oldAdopted != st.adopted {
 		st.revision++
 	}
 	st.mu.Unlock()
+	if hostChanged && e.refreshLMStudioOffer(ctx, st) {
+		emit = true
+	}
 	if emit {
 		e.emitState(engine)
 	}
@@ -406,6 +408,7 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 			st.binPath = ""
 		}
 		st.mu.Unlock()
+		e.refreshLMStudioOffer(ctx, st)
 		if changed {
 			e.emitState(engine)
 		}
@@ -470,6 +473,9 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 		st.binPath = ""
 	}
 	st.mu.Unlock()
+	if !running || !adopted {
+		e.refreshLMStudioOffer(ctx, st)
+	}
 	if changed {
 		e.emitState(engine)
 	}

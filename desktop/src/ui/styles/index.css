@@ -551,6 +551,15 @@ body .os-scrollbar {
     max-width: 80vw;
 }
 
+.cluster-update-notice {
+    width: min(30rem, calc(100% - 2rem));
+}
+
+.cluster-update-notice .app-message-actions > button {
+    flex: 1 1 0;
+    min-width: max-content;
+}
+
 .fix-overflow-banner {
     min-width: 0;
 }

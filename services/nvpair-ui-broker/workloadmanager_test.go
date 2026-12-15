@@ -37,11 +37,11 @@ func storeIncoming(t *testing.T, id, origin, engine, runID, state, scheduledOn s
 func TestActiveLocalReplay_EmitsFramesForLocalActiveWorkloads(t *testing.T) {
 	b := &Broker{workloads: workloadstore.New(), nodeID: "host"}
 
-	b.workloads.Apply(storeIncoming(t, "1", "host", "ollama", "r1", "running", "peer"))   // local-origin active → replay
-	b.workloads.Apply(storeIncoming(t, "2", "host", "ollama", "r1", "failed", "peer"))    // local-origin recent terminal → replay
-	b.workloads.Apply(storeIncoming(t, "3", "peer", "ollama", "r2", "running", "host"))   // peer-origin (scheduled here) → skip
-	b.workloads.Apply(storeIncoming(t, "4", "host", "lmstudio", "r3", "queued", "host"))  // local-origin active (other engine) → replay
-	b.workloads.Apply(storeIncoming(t, "5", "host", "ollama", "r4", "completed", "host")) // local-origin recent terminal → replay
+	b.workloads.Apply(storeIncoming(t, "1", "host", "ollama", "r1", "running", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")) // local-origin active → replay
+	b.workloads.Apply(storeIncoming(t, "2", "host", "ollama", "r1", "failed", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"))  // local-origin recent terminal → replay
+	b.workloads.Apply(storeIncoming(t, "3", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", "ollama", "r2", "running", "host")) // peer-origin (scheduled here) → skip
+	b.workloads.Apply(storeIncoming(t, "4", "host", "lmstudio", "r3", "queued", "host"))                                // local-origin active (other engine) → replay
+	b.workloads.Apply(storeIncoming(t, "5", "host", "ollama", "r4", "completed", "host"))                               // local-origin recent terminal → replay
 
 	frames := b.activeLocalReplayFrames()
 	require.Len(t, frames, 4)
@@ -121,17 +121,17 @@ func TestWorkloadHistoryFlusher_OutlivesParentCancel(t *testing.T) {
 // scheduledOn), not the display hostname. Sweeping by name leaves a
 // UUID-stamped workload incorrectly running.
 func TestFailWorkloadsForNode_MatchesByHostUUID(t *testing.T) {
-	b := &Broker{workloads: workloadstore.New(), nodeID: "self"}
+	b := &Broker{workloads: workloadstore.New(), nodeID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63"}
 	// A peer-origin running workload stamped with the peer's HostUUID.
-	require.True(t, b.workloads.Apply(storeIncoming(t, "7", "peer-uuid", "ollama", "r1", "running", "peer-uuid")), "running apply should be accepted")
+	require.True(t, b.workloads.Apply(storeIncoming(t, "7", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "ollama", "r1", "running", "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")), "running apply should be accepted")
 
 	// Sweeping by the display name must NOT match (it's not the workload's key).
 	b.failWorkloadsForNode("peer-friendly-name", "peer-friendly-name")
-	r, _ := b.workloads.Get("peer-uuid", "7")
+	r, _ := b.workloads.Get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "7")
 	require.Equal(t, "running", r.State, "state after name-keyed sweep")
 
 	// Sweeping by the HostUUID must fail it.
-	b.failWorkloadsForNode("peer-uuid", "peer-friendly-name")
-	r, _ = b.workloads.Get("peer-uuid", "7")
+	b.failWorkloadsForNode("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "peer-friendly-name")
+	r, _ = b.workloads.Get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", "7")
 	require.Equal(t, "failed", r.State, "state after UUID-keyed sweep")
 }

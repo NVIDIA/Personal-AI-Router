@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +16,67 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// These requests exercise the pairing listener directly. The joiner never
+// sends a voluntary failure signal to close the invite.
+func TestPairingCompletion_EnforcesPINLimitOnInviter(t *testing.T) {
+	setup := func(t *testing.T) (tryPIN func(string) error, good, wrong string) {
+		t.Helper()
+		inviter := newTestManager(t)
+		inviter.addSelfMember()
+		joiner := newTestManager(t)
+		joiner.setClusterIdentity("", "")
+		server := httptest.NewServer(http.HandlerFunc(inviter.handlePairing))
+		t.Cleanup(server.Close)
+		receiver := httptest.NewServer(http.HandlerFunc(joiner.handlePairing))
+		t.Cleanup(receiver.Close)
+
+		const id = "pin-attempts"
+		publishPendingInvite(t, inviter, id)
+		cid, _ := inviter.clusterIdentity()
+		_, pin, err := inviter.runInitialExchange(id, receiver.Listener.Addr().String(), cid, inviter.sessGen.Load())
+		require.NoError(t, err)
+		session, ok := joiner.getSession(id)
+		require.True(t, ok)
+		try := func(input string) error {
+			peer := *session.peer
+			attempt := &pairingSession{inviteID: id, peer: &peer, addr: server.Listener.Addr().String()}
+			return joiner.runCompletionExchangeLocked(attempt, input)
+		}
+		wrong = "000000"
+		if pin == wrong {
+			wrong = "000001"
+		}
+		return try, pin, wrong
+	}
+
+	t.Run("correct PIN on the third attempt pairs", func(t *testing.T) {
+		try, good, wrong := setup(t)
+		require.Error(t, try(wrong))
+		require.Error(t, try(wrong))
+		require.NoError(t, try(good))
+	})
+
+	t.Run("concurrent guesses share three attempts", func(t *testing.T) {
+		try, good, wrong := setup(t)
+		const requests = 8
+		results := make(chan error, requests)
+		for range requests {
+			go func() { results <- try(wrong) }()
+		}
+		var verified int
+		for range requests {
+			err := <-results
+			require.Error(t, err)
+			var badPIN *completionAuthError
+			if errors.As(err, &badPIN) {
+				verified++
+			}
+		}
+		assert.Equal(t, 3, verified)
+		require.Error(t, try(good), "a locked invite must reject even its correct PIN")
+	})
+}
 
 // Skipping negotiation previously panicked while holding the session lock,
 // leaving a session that expiry could never reclaim.
