@@ -422,11 +422,16 @@ func (e *Executor) managedUpdateTarget(ctx context.Context, st *engineState, eli
 	st.mu.Unlock()
 	presence := e.reconcilePresence(ctx, st.manifest.Engine, st, true, port, false)
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.adopted || presence.Occupied && (st.proc == nil || !isOurEngineImage(st.proc.cmd.Path, binary)) {
-		return "", false, fmt.Errorf("%s is running under external management", st.manifest.DisplayName)
+	adopted, running, proc := st.adopted, st.running, st.proc
+	st.mu.Unlock()
+	if adopted {
+		if retainedNativeUpdate(ctx, st, binary, port) {
+			return binary, running, nil
+		}
+	} else if !presence.Occupied || proc != nil && isOurEngineImage(proc.cmd.Path, binary) {
+		return binary, running, nil
 	}
-	return binary, st.running, nil
+	return "", false, fmt.Errorf("%s is running under external management", st.manifest.DisplayName)
 }
 
 func stagedEngineBinary(st *engineState, staging, binPath string) (string, error) {
