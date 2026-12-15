@@ -66,7 +66,7 @@ Emitted when a manually added node has been probed and its initial status determ
 }
 ```
 
-Each node is probed for both inference engines: Ollama on its default `:11434` (`GET /` + `/api/tags`) and LM Studio on its default `:1234` (`GET /v1/models`, which doubles as the liveness check and the model list). `lmstudio_up` / `lmstudio_port` / `lmstudio_models` mirror the `ollama_*` fields and let a supervising broker bridge the node into that engine's `nvpair-proxy` instance the same way it bridges Ollama into its own. A node can run either engine, both, or neither.
+Each node is probed for both inference engines: Ollama on its default `:11434` (`GET /` + `/api/tags`) and LM Studio on its default `:1234` (`GET /v1/models`, which doubles as the liveness check and the model list). When node-info authenticates the entry as a pinned cluster peer, those engine reads use the same pinned mTLS channel and never fall back to plaintext; an endpoint that does not authenticate keeps the plain HTTP probes of an explicitly configured manual target. `lmstudio_up` / `lmstudio_port` / `lmstudio_models` mirror the `ollama_*` fields and let a supervising broker bridge the node into that engine's `nvpair-proxy` instance the same way it bridges Ollama into its own. A node can run either engine, both, or neither.
 
 ### `node/updated`
 
@@ -77,7 +77,8 @@ telemetry so the broker can feed manual nodes into the same scheduler cache.
 Cached status replies and initial discovery notifications add elapsed time to
 the original sample age. Pinned statuses carry an opaque `discoveryRecordId`
 bound to the local identity/admission and peer pin/admission. Pin changes,
-departure, or identity replacement withdraw that proof and all hardware fields;
+departure, or identity replacement withdraw that proof, all hardware fields,
+and engine results read over that pin;
 configured engine endpoints remain independently available. In-flight probes
 cannot update an entry removed and re-added under the same ID.
 

@@ -536,7 +536,9 @@ its address points:
 | --- | --- | --- |
 | This facade — its own listen port, or an alias address it bound | the local engine from `node/set-local-backend`, over loopback; dropped when none is set or it is unhealthy | this node advertises the facade under the engine's own key (e.g. `ol`, `lm`, `lc`), so dialing it would enter this node's own cluster ingress and recurse |
 | An admitted peer this node holds a current pin for, read from the live mesh | `https` to that peer's facade, through the pooled client pinned to its UUID | discovery supplies the verified identity and `trusted: true`; the live mesh authorizes the outbound connection against the current pin |
-| A manual node from `node/add-manual` | plain HTTP to the address the user supplied | a deliberate, separately labelled bypass |
+| A manual node from `node/add-manual` carrying a `clusterUuid` this node holds a current pin for | `https` to the entered address, through the pooled client pinned to that UUID | the entry authenticated as a cluster peer, so it is dialed like a relay peer even though mDNS never reached it |
+| A manual node from `node/add-manual` carrying a `clusterUuid` with no current pin | dropped | trust withdrawal must not downgrade a proved peer to the plaintext bypass |
+| A manual node from `node/add-manual` with no `clusterUuid` | plain HTTP to the address the user supplied | a deliberate, separately labelled bypass for an unpaired endpoint |
 | Anything else — an unpinned peer, or any peer while this node is unclustered | dropped | a peer's facade refuses plaintext from the LAN, so it is not reachable |
 
 A defensive check then drops any target that still resolves to this facade, and

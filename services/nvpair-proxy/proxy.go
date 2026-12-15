@@ -2141,6 +2141,15 @@ func (f *facade) resolveCandidates(model string) []candidate {
 			// against live membership and trust.
 			u.Scheme = "https"
 			peerUUID = n.ClusterUUID
+		case n.ClusterUUID != "":
+			// A manual entry that authenticated as a cluster peer whose pin
+			// we no longer hold. It must not fall back to the plaintext
+			// manual bypass: the peer's ingress refuses plaintext anyway,
+			// and prompts must not leave over an unauthenticated channel
+			// just because trust was withdrawn.
+			slog.Debug("resolveCandidates: dropping manual peer without a current pin",
+				"node_id", n.ID, "cluster_uuid", n.ClusterUUID)
+			return
 		case f.discovery.IsManual(n.ID):
 			// An explicit user-added manual node: dialed plain to the address
 			// the user supplied (a deliberate, separately-labeled bypass).
@@ -3020,11 +3029,19 @@ func (p *Proxy) handleMessage(msg *Message) {
 		if !ok {
 			return
 		}
-		var node Node
-		if err := json.Unmarshal(msg.Params, &node); err != nil {
+		// ClusterUUID rides only on this broker-to-proxy payload. Node keeps
+		// it out of its own JSON so node/* notifications do not grow a field
+		// that is internal routing metadata.
+		var params struct {
+			Node
+			ClusterUUID string `json:"clusterUuid,omitempty"`
+		}
+		if err := json.Unmarshal(msg.Params, &params); err != nil {
 			p.codec.RespondError(msg.ID, -32602, "invalid params: expected {\"id\",\"host\",\"port\",\"addresses\"}")
 			return
 		}
+		node := params.Node
+		node.ClusterUUID = params.ClusterUUID
 		if node.ID == "" || node.Port == 0 || len(node.Addresses) == 0 {
 			p.codec.RespondError(msg.ID, -32602, "id, port, and at least one address are required")
 			return

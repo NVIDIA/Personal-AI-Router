@@ -173,11 +173,11 @@ func TestProbeLMStudio_ReportsModels(t *testing.T) {
 	m, _, rt := newTestManager()
 	configureHealthyLMStudio(t, rt, "node.local", []string{"qwen2.5-7b", "llama-3.1-8b"})
 
-	up, models := m.probeLMStudio("node.local", lmStudioPort)
+	up, models := m.probeLMStudio(m.client, "http", "node.local", lmStudioPort)
 	require.True(t, up, "expected lmstudio up")
 	assert.Equal(t, []string{"qwen2.5-7b", "llama-3.1-8b"}, models, "models")
 
-	downUp, downModels := m.probeLMStudio("absent.local", lmStudioPort)
+	downUp, downModels := m.probeLMStudio(m.client, "http", "absent.local", lmStudioPort)
 	require.False(t, downUp, "expected absent lmstudio down, got up (%v, %v)", downUp, downModels)
 	assert.Nil(t, downModels, "expected absent lmstudio down, got up (%v, %v)", downUp, downModels)
 }
@@ -532,6 +532,8 @@ type manualPeerFixture struct {
 	server         *httptest.Server
 	beforeResponse func()
 	respond        func(http.ResponseWriter)
+	// respondRequest may answer a request itself and report true.
+	respondRequest func(http.ResponseWriter, *http.Request) bool
 }
 
 // Create isolated cluster identities pinned in both directions and a local
@@ -574,6 +576,9 @@ func newManualPeerFixture(t *testing.T) *manualPeerFixture {
 		}
 		if f.beforeResponse != nil {
 			f.beforeResponse()
+		}
+		if f.respondRequest != nil && f.respondRequest(w, r) {
+			return
 		}
 		if f.respond != nil {
 			f.respond(w)
@@ -793,7 +798,11 @@ func TestProbeNode_DiscardsOldIdentityAfterHostnameReassignment(t *testing.T) {
 	assert.Empty(t, status[0].GPUs)
 	assert.False(t, status[0].TelemetryValid)
 	targetMu.Lock()
-	assert.Equal(t, []string{f.server.Listener.Addr().String(), replacement.Listener.Addr().String()}, dialed)
+	// The warmed probe dials the original peer for node-info and both
+	// engine inventories over mTLS. Only the reassigned probe reaches the
+	// replacement, and its certificate is rejected there.
+	original := f.server.Listener.Addr().String()
+	assert.Equal(t, []string{original, original, original, original, replacement.Listener.Addr().String()}, dialed)
 	targetMu.Unlock()
 }
 
@@ -1450,4 +1459,72 @@ func TestProbeNode_RetainsDisplayPreviewWithoutTreatingItAsReachability(t *testi
 	// failed service probe must still reach the outage-reporting threshold.
 	assert.Equal(t, 3, m.nodes[nodeID(entry)].consecutiveFails)
 	readCaptureUntil(t, frames, methodIs("errors:report"))
+}
+
+// Once node-info proves a manual entry is a pinned cluster peer, its engine
+// inventory must come from that peer's mTLS ingress. The plaintext engine
+// ports reject non-loopback callers on a clustered node, and a plaintext
+// answer at the same address is not authenticated anyway.
+func TestProbeNode_ReadsPinnedPeerEnginesOverMTLS(t *testing.T) {
+	f := newManualPeerFixture(t)
+	f.manager.ollamaPort = f.entry.TLSPort
+	f.manager.lmStudioPort = f.entry.TLSPort
+	f.respondRequest = func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]bool{"ok": true}))
+		case "/api/tags":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]string{{"name": "llama3.2:latest"}},
+			}))
+		case "/v1/models":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{{"id": "qwen3-8b"}},
+			}))
+		default:
+			return false
+		}
+		return true
+	}
+	plain := f.manager.client.Transport.(*fakeRoundTripper)
+	configureHealthyOllama(t, plain, f.entry.Address, []string{"plaintext-model"})
+	configureHealthyLMStudio(t, plain, f.entry.Address, []string{"plaintext-model"})
+
+	f.manager.probeNode(f.entry)
+
+	status := f.manager.listNodes()
+	require.Len(t, status, 1)
+	assert.Equal(t, noderec.IdentityPinned, status[0].IdentityVerification)
+	assert.True(t, status[0].OllamaUp)
+	assert.Equal(t, []string{"llama3.2:latest"}, status[0].OllamaModels)
+	assert.True(t, status[0].LMStudioUp)
+	assert.Equal(t, []string{"qwen3-8b"}, status[0].LMStudioModels)
+}
+
+// A pinned peer whose engines do not answer over mTLS must not be reported
+// up from an unauthenticated plaintext answer at the same address.
+func TestProbeNode_PinnedPeerEnginesDoNotFallBackToPlaintext(t *testing.T) {
+	f := newManualPeerFixture(t)
+	f.manager.ollamaPort = f.entry.TLSPort
+	f.manager.lmStudioPort = f.entry.TLSPort
+	f.respondRequest = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/node-info" {
+			return false
+		}
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return true
+	}
+	plain := f.manager.client.Transport.(*fakeRoundTripper)
+	configureHealthyOllama(t, plain, f.entry.Address, []string{"plaintext-model"})
+	configureHealthyLMStudio(t, plain, f.entry.Address, []string{"plaintext-model"})
+
+	f.manager.probeNode(f.entry)
+
+	status := f.manager.listNodes()
+	require.Len(t, status, 1)
+	assert.Equal(t, noderec.IdentityPinned, status[0].IdentityVerification)
+	assert.False(t, status[0].OllamaUp)
+	assert.Empty(t, status[0].OllamaModels)
+	assert.False(t, status[0].LMStudioUp)
+	assert.Empty(t, status[0].LMStudioModels)
 }

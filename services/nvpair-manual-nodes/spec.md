@@ -197,17 +197,19 @@ Notifications emitted: `ready` with `{ "version": string }` (once, before the pr
 
 ### 7.2 Probe protocol and reachability
 
-Each probe cycle performs up to four HTTP GETs against the entered address, each bounded by `probeTimeout` (3 s). Engine probes disable keep-alives so each cycle re-resolves the address. Hardware reads use the transport in §7.3:
+Each probe cycle performs up to four HTTP GETs against the entered address, each bounded by `probeTimeout` (3 s). Plain engine probes disable keep-alives so each cycle re-resolves the address. Hardware reads use the transport in §7.3, and the node-info result selects the engine transport:
 
-- Ollama: `GET http://<address>:11434/` must return `200`; on success `GET http://<address>:11434/api/tags` supplies `ollama_models` from `models[].name`.
-- LM Studio: `GET http://<address>:1234/v1/models` must return `200`; the same response supplies `lmstudio_models` from `data[].id`.
 - node-info: `GET https://<address>:<port>/v1/node-info` must return `200`, fit within 64 KiB, and decode into `NodeInfoResponse`. Require an exact current pin, matching host and cluster response identities, and a remote identity distinct from this host.
+- Ollama: `GET <scheme>://<address>:11434/` must return `200`; on success `GET <scheme>://<address>:11434/api/tags` supplies `ollama_models` from `models[].name`.
+- LM Studio: `GET <scheme>://<address>:1234/v1/models` must return `200`; the same response supplies `lmstudio_models` from `data[].id`.
+
+The scheme is `https` over the proved peer's pinned mTLS client when node-info authenticated in this cycle, with no plaintext fallback. It is `http` only when the endpoint did not authenticate as a cluster peer, which keeps an explicitly configured unpaired engine target reachable.
 
 Ollama and LM Studio model-list JSON decoders read at most 16 MiB. A JSON value
 that extends past this limit follows the existing model-parse failure path.
 Hardware decoding requires the complete response body to fit within 64 KiB.
 
-`node_info_port` defaults to the manager's `--node-info-port` (`14318` standalone; the broker hands it its resolved `ni` port) unless `tls_port > 0` overrides it. Service hardware reads always use pinned mTLS. Engine legs remain explicitly configured plain HTTP. `reachable` is `ollama_up || lmstudio_up || node_info_up`, independent of public previews. Publish changed status and every accepted hardware snapshot so stable values do not stop refreshing the scheduling cache.
+`node_info_port` defaults to the manager's `--node-info-port` (`14318` standalone; the broker hands it its resolved `ni` port) unless `tls_port > 0` overrides it. Service hardware reads always use pinned mTLS. Engine legs for an authenticated peer use that same pinned channel; plain HTTP remains only for an endpoint that did not authenticate. `reachable` is `ollama_up || lmstudio_up || node_info_up`, independent of public previews. Publish changed status and every accepted hardware snapshot so stable values do not stop refreshing the scheduling cache.
 
 ### 7.3 Probe transport and authenticated identity
 
@@ -215,7 +217,7 @@ Refresh the live cluster mesh before reading hardware. Without membership and an
 
 Capture the authorization binding before writing the request, including on reused connections, and recheck it before publishing the result. A local identity or admission change, peer pin replacement or removal, or replacement of the tracked manual entry invalidates in-flight hardware results. A separate trust watcher withdraws cached verification independently of slow engine probes. A retired worker's callback cannot restore state in the broker.
 
-Redirects are refused. Request deadlines and response-size limits apply, and sample age includes request time. Failed authenticated reads never downgrade to public HTTP or operator-CA TLS. Explicit manual engine configuration independently authorizes the engine probes and routes, never public hardware as a service input.
+Redirects are refused. Request deadlines and response-size limits apply, and sample age includes request time. Failed authenticated reads never downgrade to public HTTP or operator-CA TLS. When node-info authenticates a peer, its engine inventory is read over pinned mTLS in the same cycle and a plaintext answer at the entered address is never substituted. Explicit manual engine configuration independently authorizes plain engine probes and routes only for an endpoint that does not authenticate, never public hardware as a service input. Withdrawing verification also withdraws engine results read over that pin.
 
 The independent public preview loop uses the shared bounded
 `noderec.ReadHardwarePreview` helper. An entry is eligible for public previews
@@ -336,7 +338,7 @@ This worker persists nothing. The broker owns a JSON array of `{ id, address, na
 
 A user enters `10.0.1.50` and names it `lab`. The broker relays `{"jsonrpc":"2.0","id":1,"method":"node/add","params":{"address":"10.0.1.50","name":"lab"}}`. The worker stores entry `lab` and immediately returns unprobed status: engine and node-info ports filled, every `*_up` false, and unverified identity. Broker persists the successful entry and returns the result to the client while the initial probe runs independently.
 
-On its goroutine the worker probes: `GET http://10.0.1.50:11434/` returns `200`, so `GET /api/tags` yields `["llama3.2:latest"]`; `GET http://10.0.1.50:1234/v1/models` fails to connect, so LM Studio is down; `GET https://10.0.1.50:14318/v1/node-info` over pinned mTLS returns one GPU, a CPU object, a memory object, a valid GPU sample with its age, and matching host/cluster identities. It emits `node/discovered` with the filled `ManualNodeStatus`. The broker's `handleManualNodesNotification` upserts it through `manualToEnriched` into the discovery store keyed by the reported `hostUuid`, caches its GPU telemetry for the scheduler under the same key, and `bridgeManualNode` sends `nvpair-proxy` `ollama:node/add-manual` under that key and `lmstudio:node/remove-manual`. The node appears in `discovery:nodes-changed` beside mDNS nodes and is a routable, schedulable Ollama target.
+On its goroutine the worker probes: `GET https://10.0.1.50:14318/v1/node-info` over pinned mTLS returns one GPU, a CPU object, a memory object, a valid GPU sample with its age, and matching host/cluster identities, so the engine legs stay on that pinned channel: `GET https://10.0.1.50:11434/` returns `200` and `GET /api/tags` yields `["llama3.2:latest"]`, while `GET https://10.0.1.50:1234/v1/models` fails to connect, so LM Studio is down. It emits `node/discovered` with the filled `ManualNodeStatus`. The broker's `handleManualNodesNotification` upserts it through `manualToEnriched` into the discovery store keyed by the reported `hostUuid`, caches its GPU telemetry for the scheduler under the same key, and `bridgeManualNode` sends `nvpair-proxy` `ollama:node/add-manual` under that key with the pinned `clusterUuid` and `lmstudio:node/remove-manual`. The node appears in `discovery:nodes-changed` beside mDNS nodes and is a routable, schedulable Ollama target over mTLS, even though mDNS never reached it.
 
 Without a valid pin, verified service hardware is unavailable. Eligible unpaired
 entries can independently supply display-only previews, and explicit engine
