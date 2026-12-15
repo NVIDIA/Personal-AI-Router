@@ -62,7 +62,7 @@ durable entry list and replays it after a restart (§7.6, §9).
 - **Risk — non-EOF read errors loop**: `readLoop` treats every non-`io.EOF` read error as recoverable and continues. `nvpair-shared/jsonrpc` distinguishes a per-frame `DecodeError` from a terminal transport error, but the manager ignores that distinction, so a permanently failing pipe spins the loop logging on each iteration.
 - **Risk — IP-literal entries cannot self-heal**: an entry added by raw IP is dead once the device is reassigned an address; only a hostname entry re-resolves (engine keep-alives are disabled so each engine probe re-resolves). The probe-failed message says so, but nothing re-discovers the node.
 - **Risk — no address validation**: any non-empty string is accepted as an address. A typo is indistinguishable from a powered-off node until the 30-second failure threshold reports it.
-- **Configuration hints**: `tls_port` selects the node-info port and `mtls` is echoed as a configuration hint. Service hardware reads always require pinned mTLS, including when both hints are absent. Either hint disables public previews. Neither hint changes the independently configured plain HTTP engine routes.
+- **Configuration hints**: `tls_port` selects the node-info port and `mtls` is echoed as a configuration hint. Service hardware reads always require pinned mTLS, including when both hints are absent. Either hint disables public previews. Neither hint selects the engine transport: a proved peer is read over pinned mTLS, and plain HTTP engine routes remain only for an endpoint that does not authenticate in that cycle.
 - **Firewall inventory divergence (open — needs reconciliation)**: the Windows NSIS installer adds an inbound rule `"NVPAIR Manual Nodes"` for a binary that opens no listening socket, while `MODULAR_RUNTIME_BINARIES` marks it `needsFirewallAccess: false` and the macOS privileged helper grants it no rule. The inbound rule is unnecessary.
 - **Future — engine port discovery**: if `nvpair-engine-manager` ever reports remote engine ports, the hardcoded `11434` / `1234` probes should be replaced by the reported values rather than extended with more entry-level hints.
 
@@ -203,7 +203,7 @@ Each probe cycle performs up to four HTTP GETs against the entered address, each
 - Ollama: `GET <scheme>://<address>:11434/` must return `200`; on success `GET <scheme>://<address>:11434/api/tags` supplies `ollama_models` from `models[].name`.
 - LM Studio: `GET <scheme>://<address>:1234/v1/models` must return `200`; the same response supplies `lmstudio_models` from `data[].id`.
 
-The scheme is `https` over the proved peer's pinned mTLS client when node-info authenticated in this cycle, with no plaintext fallback. It is `http` only when the endpoint did not authenticate as a cluster peer, which keeps an explicitly configured unpaired engine target reachable.
+The scheme is `https` over the proved peer's pinned mTLS client when node-info authenticated in this cycle, with no plaintext fallback. It is `http` only when the endpoint did not authenticate as a cluster peer in this cycle, which keeps an explicitly configured unpaired engine target reachable.
 
 Ollama and LM Studio model-list JSON decoders read at most 16 MiB. A JSON value
 that extends past this limit follows the existing model-parse failure path.
@@ -217,7 +217,7 @@ Refresh the live cluster mesh before reading hardware. Without membership and an
 
 Capture the authorization binding before writing the request, including on reused connections, and recheck it before publishing the result. A local identity or admission change, peer pin replacement or removal, or replacement of the tracked manual entry invalidates in-flight hardware results. A separate trust watcher withdraws cached verification independently of slow engine probes. A retired worker's callback cannot restore state in the broker.
 
-Redirects are refused. Request deadlines and response-size limits apply, and sample age includes request time. Failed authenticated reads never downgrade to public HTTP or operator-CA TLS. When node-info authenticates a peer, its engine inventory is read over pinned mTLS in the same cycle and a plaintext answer at the entered address is never substituted. Explicit manual engine configuration independently authorizes plain engine probes and routes only for an endpoint that does not authenticate, never public hardware as a service input. Withdrawing verification also withdraws engine results read over that pin.
+Redirects are refused. Request deadlines and response-size limits apply, and sample age includes request time. Failed authenticated reads never downgrade to public HTTP or operator-CA TLS. When node-info authenticates a peer, its engine inventory is read over pinned mTLS in the same cycle and a plaintext answer at the entered address is never substituted. Explicit manual engine configuration independently authorizes plain engine probes and routes only for an endpoint that does not authenticate, never public hardware as a service input. Withdrawing verification also withdraws engine results read over that pin; a later cycle that does not authenticate treats the entry as the unpaired manual target the user configured.
 
 The independent public preview loop uses the shared bounded
 `noderec.ReadHardwarePreview` helper. An entry is eligible for public previews

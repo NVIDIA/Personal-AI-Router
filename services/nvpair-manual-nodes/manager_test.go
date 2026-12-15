@@ -141,6 +141,20 @@ func configureHealthyOllama(t *testing.T, rt *fakeRoundTripper, addr string, mod
 	})
 }
 
+// configurePlainEnginesAt registers healthy plaintext Ollama and LM Studio
+// answers at one host:port, so a test can prove a probe did not use them.
+func configurePlainEnginesAt(rt *fakeRoundTripper, host string) {
+	rt.set(http.MethodGet, host, "/", func(*http.Request) (*http.Response, error) {
+		return httpJSON(http.StatusOK, `{}`)
+	})
+	rt.set(http.MethodGet, host, "/api/tags", func(*http.Request) (*http.Response, error) {
+		return httpJSON(http.StatusOK, `{"models":[{"name":"plaintext-model"}]}`)
+	})
+	rt.set(http.MethodGet, host, "/v1/models", func(*http.Request) (*http.Response, error) {
+		return httpJSON(http.StatusOK, `{"data":[{"id":"plaintext-model"}]}`)
+	})
+}
+
 // configureHealthyLMStudio registers a 200 GET /v1/models on addr:1234
 // returning the given model ids in the OpenAI list shape, so probeLMStudio
 // reports the node up with those models.
@@ -1487,8 +1501,7 @@ func TestProbeNode_ReadsPinnedPeerEnginesOverMTLS(t *testing.T) {
 		return true
 	}
 	plain := f.manager.client.Transport.(*fakeRoundTripper)
-	configureHealthyOllama(t, plain, f.entry.Address, []string{"plaintext-model"})
-	configureHealthyLMStudio(t, plain, f.entry.Address, []string{"plaintext-model"})
+	configurePlainEnginesAt(plain, net.JoinHostPort(f.entry.Address, strconv.Itoa(f.entry.TLSPort)))
 
 	f.manager.probeNode(f.entry)
 
@@ -1515,8 +1528,7 @@ func TestProbeNode_PinnedPeerEnginesDoNotFallBackToPlaintext(t *testing.T) {
 		return true
 	}
 	plain := f.manager.client.Transport.(*fakeRoundTripper)
-	configureHealthyOllama(t, plain, f.entry.Address, []string{"plaintext-model"})
-	configureHealthyLMStudio(t, plain, f.entry.Address, []string{"plaintext-model"})
+	configurePlainEnginesAt(plain, net.JoinHostPort(f.entry.Address, strconv.Itoa(f.entry.TLSPort)))
 
 	f.manager.probeNode(f.entry)
 
@@ -1527,4 +1539,50 @@ func TestProbeNode_PinnedPeerEnginesDoNotFallBackToPlaintext(t *testing.T) {
 	assert.Empty(t, status[0].OllamaModels)
 	assert.False(t, status[0].LMStudioUp)
 	assert.Empty(t, status[0].LMStudioModels)
+}
+
+// Withdrawing the pin must withdraw engine results read over it, so they
+// cannot be bridged onward as an unauthenticated manual target.
+func TestProbeNode_PinRemovalWithdrawsAuthenticatedEngines(t *testing.T) {
+	f := newManualPeerFixture(t)
+	f.manager.ollamaPort = f.entry.TLSPort
+	f.manager.lmStudioPort = f.entry.TLSPort
+	f.respondRequest = func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]bool{"ok": true}))
+		case "/api/tags":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]string{{"name": "llama3.2:latest"}},
+			}))
+		case "/v1/models":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{{"id": "qwen3-8b"}},
+			}))
+		default:
+			return false
+		}
+		return true
+	}
+	// A plaintext answer is available at the same address and ports, so a
+	// downgrade would be visible as the plaintext model below.
+	plain := f.manager.client.Transport.(*fakeRoundTripper)
+	configurePlainEnginesAt(plain, net.JoinHostPort(f.entry.Address, strconv.Itoa(f.entry.TLSPort)))
+
+	f.manager.probeNode(f.entry)
+	status := f.manager.listNodes()
+	require.Len(t, status, 1)
+	require.Equal(t, noderec.IdentityPinned, status[0].IdentityVerification)
+	require.True(t, status[0].OllamaUp)
+	require.True(t, status[0].LMStudioUp)
+
+	clustertrusttest.RemovePeerPin(t, f.selfDir, manualPeerUUID)
+	status = f.manager.listNodes()
+	require.Len(t, status, 1)
+	assert.Equal(t, noderec.IdentityUnverified, status[0].IdentityVerification)
+	assert.False(t, status[0].OllamaUp, "withdrawal must clear engines read over the pin")
+	assert.Empty(t, status[0].OllamaModels)
+	assert.False(t, status[0].LMStudioUp, "withdrawal must clear engines read over the pin")
+	assert.Empty(t, status[0].LMStudioModels)
+
 }

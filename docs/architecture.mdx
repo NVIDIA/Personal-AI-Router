@@ -735,8 +735,14 @@ Some networks block or filter multicast, so discovery is not the only path in.
 `nvpair-manual-nodes` takes an address you enter directly and probes it on a
 fixed interval, and a manual node that answers is folded into the same directory
 as a discovered one. A manual configuration has its own key until a pinned mTLS
-read proves the peer's UUID. Public hardware responses remain display-only;
-explicit manual engine configuration does not authorize their use for scheduling.
+read proves the peer's UUID. From then on its engine inventory and inference
+use that pinned channel, so a paired node reached by address over a VPN or
+another subnet works even though multicast never reached it. Losing the pin
+withdraws the results read over it and drops the pinned proxy candidate
+instead of downgrading that candidate to plaintext. An entry that does not
+prove its identity keeps the plain engine route the user configured. Public
+hardware responses remain display-only; explicit manual engine configuration
+does not authorize their use for scheduling.
 
 ## Trust Boundaries
 

@@ -124,3 +124,19 @@ func TestAddManual_CarriesClusterIdentityFromBrokerPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "clusterUuid", "outward node JSON")
 }
+
+// A manual entry with no cluster identity is the deliberate plaintext
+// bypass for an unpaired endpoint the user configured explicitly.
+func TestResolveCandidates_UnpairedManualNodeStaysPlaintext(t *testing.T) {
+	disc := NewDiscovery()
+	disc.AddManual(Node{
+		ID: "manual-lab", Host: "192.0.2.10", Port: 11434,
+		Addresses: []string{"192.0.2.10"}, IP: "192.0.2.10",
+	})
+	p := testProxy(anyProfile(t), disc, 11435)
+
+	cands := p.soleFacade().resolveCandidates("")
+	require.Len(t, cands, 1, "unpaired manual candidates")
+	require.Empty(t, cands[0].peerUUID, "unpaired manual peer")
+	require.Equal(t, "http", cands[0].url.Scheme, "unpaired manual scheme")
+}

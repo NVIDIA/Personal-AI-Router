@@ -630,3 +630,39 @@ func TestManualProxyBridge_CarriesPinnedClusterIdentity(t *testing.T) {
 	require.NoError(t, codec.Respond(addition.ID, map[string]bool{"added": true}))
 	waitForManualProxySender(t, b)
 }
+
+// An unpaired manual endpoint keeps the plain route the user configured, so
+// its bridge payload must not claim a cluster identity.
+func TestManualProxyBridge_UnpairedEntryCarriesNoClusterIdentity(t *testing.T) {
+	b := newManualTestBroker()
+	codec, _ := manualProxyTestPeer(t, b)
+	status := manualStatus("lab", "192.0.2.20", "")
+	status.IdentityVerification = noderec.IdentityUnverified
+	status.OllamaUp, status.OllamaPort = true, 11434
+	status.OllamaModels = []string{"llama3.2:latest"}
+	b.upsertManualNode(status)
+
+	addition, err := codec.Read()
+	require.NoError(t, err)
+	require.Equal(t, "ollama:node/add-manual", addition.Method)
+	assert.NotContains(t, string(addition.Params), "clusterUuid")
+	require.NoError(t, codec.Respond(addition.ID, map[string]bool{"added": true}))
+	waitForManualProxySender(t, b)
+}
+
+// Withdrawing verification must also withdraw engine results read over the
+// pin, so they cannot be bridged onward as an unauthenticated target.
+func TestManualNodeStatus_WithoutVerificationClearsAuthenticatedEngines(t *testing.T) {
+	status := manualStatus("lab", "192.0.2.20", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
+	status.OllamaUp, status.OllamaModels = true, []string{"llama3.2:latest"}
+	status.LMStudioUp, status.LMStudioModels = true, []string{"qwen3-8b"}
+
+	withdrawn := status.withoutVerification()
+
+	assert.Equal(t, noderec.IdentityUnverified, withdrawn.IdentityVerification)
+	assert.Empty(t, withdrawn.HostUUID)
+	assert.False(t, withdrawn.OllamaUp)
+	assert.Empty(t, withdrawn.OllamaModels)
+	assert.False(t, withdrawn.LMStudioUp)
+	assert.Empty(t, withdrawn.LMStudioModels)
+}
