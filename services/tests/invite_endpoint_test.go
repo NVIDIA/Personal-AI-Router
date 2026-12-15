@@ -7,13 +7,20 @@ import (
 	"net"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"nvpair-shared/noderec"
 )
 
 func TestClusterInvite_PairsOnSelectedOrEnteredRemotePort(t *testing.T) {
+	startPeer := func(t *testing.T) (*cmProc, int) {
+		t.Helper()
+		peer := startCM(t, t.TempDir(), 0)
+		t.Cleanup(peer.stop)
+		identity := decodeResult[struct{ PairingPort int }](t, peer.call("cluster:get-node-id", nil))
+		require.Positive(t, identity.PairingPort)
+		return peer, identity.PairingPort
+	}
 	for _, tc := range []struct {
 		name, host string
 		selected   bool
@@ -31,13 +38,9 @@ func TestClusterInvite_PairsOnSelectedOrEnteredRemotePort(t *testing.T) {
 				}
 				require.NoError(t, listener.Close())
 			}
-			senderPort := blockPort(t, newPortBlock(t), noderec.ServiceCluster)
-			receiverPort := blockPort(t, newPortBlock(t), noderec.ServiceCluster)
-			sender := startCM(t, t.TempDir(), senderPort)
-			t.Cleanup(sender.stop)
-			receiver := startCM(t, t.TempDir(), receiverPort)
-			t.Cleanup(receiver.stop)
-			waitForPort(t, tc.host, receiverPort, 10*time.Second)
+			sender, senderPort := startPeer(t)
+			receiver, receiverPort := startPeer(t)
+			require.NotEqual(t, senderPort, receiverPort)
 			params := map[string]string{"address": net.JoinHostPort(tc.host, strconv.Itoa(receiverPort))}
 			if tc.selected {
 				row := noderec.DirectoryNode{
@@ -60,8 +63,7 @@ func TestClusterInvite_PairsOnSelectedOrEnteredRemotePort(t *testing.T) {
 		})
 	}
 	t.Run("invalid or conflicting port never starts pairing", func(t *testing.T) {
-		sender := startCM(t, t.TempDir(), blockPort(t, newPortBlock(t), noderec.ServiceCluster))
-		t.Cleanup(sender.stop)
+		sender, _ := startPeer(t)
 		for _, address := range []string{"host:0", "host:65536", "[::1]:bad", ":14321", "[::1]:14322"} {
 			result := sender.callExpectError("cluster:invite-node", map[string]any{"address": address, "port": 14321})
 			require.NotNil(t, result.Error, address)

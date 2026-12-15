@@ -42,7 +42,7 @@ an inbound-request handler — only a notification handler.
 |---|---|---|
 | `--ipc <path>` | _(stdio)_ | IPC endpoint: Unix socket or Windows named pipe instead of stdio |
 | `--config-dir <path>` | shared per-user config dir | Where the `cluster/` identity + trusted-store subtree lives (§7.4) |
-| `--port <n>` | `14321` | Inter-node HTTP listener port |
+| `--port <n>` | `14321` | Inter-node listener port. Use `0` for an OS-assigned port and read `pairingPort` from `cluster:get-node-id`. |
 | `--log-level <level>` | `info` | One of `error`/`warn`/`info`/`debug`; mutable at runtime via `log/set-level` |
 | `--version` | | Print version and exit |
 
@@ -327,12 +327,13 @@ trust fabric other inter-node services (`nvpair-workload-manager`,
 
 ## Inter-node networking
 
-- One HTTP listener on TCP **`14321`** serves both the plain-HTTP **pairing
+- One TCP listener (default **`14321`**) serves both the plain-HTTP **pairing
   channel** (`POST /v1/cluster/pairing`, used only during a pairing, before
   any pin exists, authenticated by the PIN) and the **mTLS trusted
   endpoints** (`POST /v1/cluster/members/remove` and `POST /v1/cluster/roster`,
-  reachable only by already-paired peers). Open `14321/tcp` in the firewall
-  / installer rules.
+  reachable only by already-paired peers). Allow the chosen port through
+  the firewall. The manager binds it before accepting RPCs. A bind error
+  fails startup.
 - The manager no longer runs its own `_nvpair-cluster-manager` mDNS
   advertise/browse. Its `cl` port is registered with the
   `nvpair-node-scanner` discovery daemon (carried on this node's one

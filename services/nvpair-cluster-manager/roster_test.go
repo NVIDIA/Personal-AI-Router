@@ -75,11 +75,25 @@ func newTestManagerPort(t *testing.T, port int) *Manager {
 	return mgr
 }
 
+func TestRun_RejectsBusyPairingPortBeforeServingRPCs(t *testing.T) {
+	existing, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, existing.Close()) })
+
+	m := newTestManagerPort(t, existing.Addr().(*net.TCPAddr).Port)
+	err = m.Run(t.Context())
+	var op *net.OpError
+	require.ErrorAs(t, err, &op)
+	require.Equal(t, "listen", op.Op)
+}
+
 func startTestHTTP(t *testing.T, m *Manager, parent context.Context) {
 	t.Helper()
+	listener, err := m.listenHTTP()
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan error, 1)
-	go func() { done <- m.runHTTP(ctx) }()
+	go func() { done <- m.runHTTP(ctx, listener) }()
 	t.Cleanup(func() {
 		cancel()
 		assert.NoError(t, <-done)

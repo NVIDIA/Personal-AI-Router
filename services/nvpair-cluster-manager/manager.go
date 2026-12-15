@@ -307,14 +307,17 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.cancel = cancel
 	defer cancel()
 
+	listener, err := m.listenHTTP()
+	if err != nil {
+		return err
+	}
+	m.startResolver()
 	go func() {
-		if err := m.runHTTP(ctx); err != nil {
+		if err := m.runHTTP(ctx, listener); err != nil {
 			log.Printf("inter-node HTTP server error: %v", err)
 			cancel()
 		}
 	}()
-
-	m.startResolver()
 
 	// Subscribe to the broker's discovery relay for cl peer targets. They arrive
 	// as discovery:nodes snapshots (handled in handleMessage), each replacing the
@@ -328,7 +331,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	go m.reconcileLoop(ctx)
 	go m.inviteExpiryLoop(ctx)
 
-	err := m.readLoop(ctx)
+	err = m.readLoop(ctx)
 	m.clients.CloseIdle()
 	return err
 }

@@ -263,7 +263,7 @@ Example `cluster:respond-to-invite` request (joiner submits the PIN) and result:
 - Local *cluster* identity (`cluster_id`, `cluster_friendly_name`) is supplied by the parent via the `cluster:set-identity` request, since `nvpair-node-settings` owns it (see §8); `nodeId`/`name` default to the OS hostname. The local *cryptographic* identity (node UUID + keypair + cert, §7.4) is **self-owned** — generated and persisted on first run, read back via `cluster:get-node-id`, never supplied by the parent.
 
 ### 7.2 Inter-node Interface (Cluster Manager ↔ Cluster Manager)
-- Port `14321` (TCP), fixed on every node — all peers, whether resolved from discovery or Broker-supplied, are reached here. (`14318` node-info, `14319` errors, `14320` workload-manager are already taken.)
+- The default TCP port is `14321`. Discovery supplies the remote listener port for a selected node. A manually entered endpoint can specify its own port. The default service block starts at `14318` for node-info, followed by errors, workload-manager and cluster membership.
 - Two transport modes on this port, distinguished by endpoint:
   - **Pairing channel** (`POST /v1/cluster/pairing`) — **plain HTTP**, used only during a pairing (before any pin exists). It carries opaque EAP-NOOB message blobs; authentication comes from the EAP-NOOB exchange + the user-entered PIN, not from TLS. (Even a confidential transport here wouldn't rescue the low-entropy PIN against an active MITM — see §4 debt.)
   - **Trusted endpoints** (everything else, e.g. `POST /v1/cluster/members/remove`) — **HTTPS over mTLS**: the server presents this node's leaf cert (§7.4) and is configured `RequireAnyClientCert`; a `VerifyPeerCertificate` hook reads the **claimed UUID from the presented client cert's subject `CN` (and URI SAN, §7.4), which must be a canonical UUID or the cert claims none**, looks up that UUID in the trusted-node store, and requires a **byte-for-byte DER match** against the pinned cert (TLS min 1.2). An absent, unpinned, or mismatched cert → `403 Forbidden` (logged with the presented subject/fingerprint). These endpoints are only reachable by already-paired peers.
@@ -450,11 +450,13 @@ and keep their previously known listener port. The TCP source port is ephemeral.
 A third member can supply an alternative address for the current admission.
 The receiver verifies that address directly over pinned mTLS before persisting
 it and emitting `nodes:changed`. The broker resumes discovery from the saved
-roster after restart.
+roster after restart. A late request cannot clear a newer pending listener
+change. Reconciliation shares one deadline across candidates, reserving
+time for the next address if a TCP listener stalls during TLS or HTTP.
 
 The Cluster Manager runs no responder or browser of its own. `nvpair-node-scanner` is the single discovery daemon on the node: the Broker registers this service's `cl` service key and listening port with that daemon, the daemon carries the key on this node's one consolidated `_nvpair-node._tcp` record, and the Cluster Manager learns peers by subscribing upward — `discovery:subscribe` filtered to the `cl` service — and consuming the `discovery:nodes` snapshots the Broker relays back.
 
-- **Registered port**: the inter-node listener, **`14321`** (one above `nvpair-workload-manager`'s `14320`; the pairing channel and the mTLS endpoints share it, distinguished by path and by whether the TLS handshake presents a client cert). It reaches the record as the `cl` service key.
+- **Registered port**: the inter-node listener (default **`14321`**, one above `nvpair-workload-manager`'s `14320`). The pairing channel and the mTLS endpoints share this listener. The `cl` service key carries the active port.
 - **The record layout is the daemon's contract, not this service's.** Service type, instance name, SRV target host label, SRV port, and TXT keys are owned by the discovery daemon and the shared `nvpair-shared/noderec` wire format; this service reads the directory entries it is handed and never parses a record itself. The record's SRV target and A records carry the daemon's own synthetic host label, never a name the operating system owns (`nvpair-node-scanner` spec §7.1). The record's SRV port is a fixed, non-authoritative constant, so a consumer takes each service's port from TXT and never from SRV. The instance name is the OS hostname (the logical `nodeId`), surfaced on a directory entry as its `name` — display only, never trusted.
 - **TXT keys this service depends on** (all carried on the one consolidated record, alongside the other services' port keys):
 
@@ -513,7 +515,7 @@ App-specific codes live in the JSON-RPC server-error range (`-32000…-32099`); 
 **Direction, concurrency, readiness.**
 - **Notifications never carry errors.** `cluster:invite-received`, `cluster:invite-canceled`, `cluster:invite-declined`, `cluster:identity-changed`, and `nodes:changed` are JSON-RPC *notifications* (no `id`, no reply). The CM never sends a *request* to the Broker, so the Broker needs no inbound-request handler — the local channel is Broker-request → CM-response, plus these CM→Broker notifications.
 - **Concurrency.** `cluster:invite-node` and `cluster:respond-to-invite` block on multi-round-trip network I/O (§7.2) for up to the pairing timeout (§10/§12 — bounded, default a few seconds). The CM **processes local requests concurrently** so a slow pairing never stalls reads or other calls; responses are matched by `id` and **may return out of order** (permitted by JSON-RPC). `stdout` frames are still serialized so they never interleave (§5). The Broker's per-request timeout must therefore exceed the pairing timeout for these two methods.
-- **Readiness.** The CM starts reading stdin immediately; a first successful `cluster:get-node-id` is the natural readiness probe (the node identity exists from startup, §7.4). Results and notifications are eventually-consistent — a `nodes:changed` may arrive just before or after the `result` of the call that caused it — so the Broker should reconcile by `inviteId`/`nodeUuid`, not by ordering.
+- **Readiness.** The CM binds the inter-node listener before handling RPCs and exits on bind failure. A successful `cluster:get-node-id` reports the bound `pairingPort`, including the OS-assigned value for `--port 0`. A `nodes:changed` notification can arrive just before or after the result of the call that caused it. The broker reconciles by `inviteId` and `nodeUuid`.
 
 ### 7.7 Cluster trust fan-out (roster reconciliation)
 

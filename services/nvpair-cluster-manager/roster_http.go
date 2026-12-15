@@ -219,8 +219,17 @@ func (m *Manager) reconcileWithin(ctx context.Context, addrs []string, peerUUID 
 		log.Printf("roster: marshal local roster: %v", err)
 		return reconcileUnreachable, false
 	}
-	for _, addr := range confirmedFirst(addrs, m.peerAddrs.ChooseWithin(ctx, peerUUID, addrs)) {
-		outcome, proven, answered := m.reconcileOnce(ctx, client, body, addr, peerUUID)
+	ordered := confirmedFirst(addrs, m.peerAddrs.ChooseWithin(ctx, peerUUID, addrs))
+	for i, addr := range ordered {
+		// TCP reachability alone cannot establish that the pinned service still
+		// lives here. Reserve time for other addresses if TLS or HTTP stalls.
+		attempt := ctx
+		cancel := context.CancelFunc(func() {})
+		if deadline, ok := ctx.Deadline(); ok && i+1 < len(ordered) {
+			attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(ordered)-i))
+		}
+		outcome, proven, answered := m.reconcileOnce(attempt, client, body, addr, peerUUID)
+		cancel()
 		if answered {
 			return outcome, proven
 		}
@@ -322,7 +331,8 @@ func (m *Manager) recordRosterContact(prior *ClusterNode, host string, port int,
 	defer m.memMu.Unlock()
 	n := m.members[prior.NodeUUID]
 	if n == nil || n.State != stateMember || n.AdmissionEpoch != prior.AdmissionEpoch ||
-		n.ClusterID != prior.ClusterID || n.IPAddress != prior.IPAddress || n.Port != prior.Port {
+		n.ClusterID != prior.ClusterID || n.IPAddress != prior.IPAddress || n.Port != prior.Port ||
+		n.contactAddr != prior.contactAddr {
 		return false
 	}
 	if port == 0 {
@@ -336,10 +346,7 @@ func (m *Manager) recordRosterContact(prior *ClusterNode, host string, port int,
 	if port != 0 && n.contactAddr != endpoint && n.alternateAddr != endpoint {
 		// An announcement may also have supplied this address. It becomes
 		// eligible for persistence now that the pinned peer answered there.
-		if m.browser == nil {
-			return false
-		}
-		hosts, advertisedPort, ok := m.browser.Resolve(n.NodeUUID)
+		hosts, advertisedPort, ok := m.discoveredPeerHosts(*n)
 		if !ok || port != advertisedPort || !slices.Contains(hosts, host) {
 			return false
 		}
@@ -568,16 +575,21 @@ func (m *Manager) resolvePeerAddrs(n ClusterNode) []string {
 		add(joinHostPort(n.IPAddress, n.Port, m.port))
 	}
 	add(n.alternateAddr)
-	if m.browser != nil {
-		hosts, port, ok := m.browser.Resolve(n.NodeUUID)
-		if !ok {
-			hosts, port, ok = m.browser.Resolve(n.ID)
-		}
-		if ok {
-			for _, h := range hosts {
-				add(joinHostPort(h, port, m.port))
-			}
+	if hosts, port, ok := m.discoveredPeerHosts(n); ok {
+		for _, h := range hosts {
+			add(joinHostPort(h, port, m.port))
 		}
 	}
 	return addrs
+}
+
+// Use the same candidate lookup before dialing and after pin verification.
+func (m *Manager) discoveredPeerHosts(n ClusterNode) ([]string, int, bool) {
+	if m.browser == nil {
+		return nil, 0, false
+	}
+	if hosts, port, ok := m.browser.Resolve(n.NodeUUID); ok {
+		return hosts, port, true
+	}
+	return m.browser.Resolve(n.ID)
 }

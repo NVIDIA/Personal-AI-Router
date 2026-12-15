@@ -4,16 +4,19 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -111,6 +114,66 @@ func TestHandleRoster_SlowContactCannotRestoreAnOlderAddress(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "127.0.0.4", member.IPAddress)
 	require.Equal(t, 14321, member.Port)
+}
+
+func TestReconcile_SavesVerifiedDiscoveryAddressWhenOldListenerStalls(t *testing.T) {
+	for _, byName := range []bool{false, true} {
+		name := "UUID advertisement"
+		if byName {
+			name = "hostname advertisement"
+		}
+		t.Run(name, func(t *testing.T) {
+			observer, peer := newTestManager(t), newTestManager(t)
+			uuid := peer.identity.NodeUUID
+			pinTrusted(t, observer, uuid, string(peer.identity.CertPEM), peer.identity.CertFingerprint)
+			pinTrusted(t, peer, observer.identity.NodeUUID, string(observer.identity.CertPEM), observer.identity.CertFingerprint)
+			// TCP connects at the former endpoint, but the listener never starts TLS.
+			stalled, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, stalled.Close()) })
+			old := stalled.Addr().String()
+			host, oldPort := splitAddr(old, 0)
+			target := serveTestRoster(t, peer)
+			ip, port := splitAddr(target, 0)
+			observer.upsertMember(&ClusterNode{NodeUUID: uuid, ID: "node-b", State: stateMember, IPAddress: host, Port: oldPort})
+			observer.browser = newBrowser()
+			key := uuid
+			if byName {
+				key = "node-b"
+			}
+			observer.browser.seed(key, ip, port)
+			member, ok := observer.memberByNodeID(uuid)
+			require.True(t, ok)
+			addrs := observer.resolvePeerAddrs(*member)
+			require.Equal(t, []string{old, target}, addrs)
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+			defer cancel()
+			outcome, _ := observer.reconcileWithin(ctx, addrs, uuid)
+			require.Equal(t, reconcileAccepted, outcome)
+			member, ok = observer.memberByNodeID(uuid)
+			require.True(t, ok)
+			require.Equal(t, port, member.Port)
+		})
+	}
+}
+
+func TestRecordRosterContact_DelayedContactCannotClearPendingPort(t *testing.T) {
+	observer, peer := newTestManager(t), newTestManager(t)
+	uuid := peer.identity.NodeUUID
+	pinTrusted(t, observer, uuid, string(peer.identity.CertPEM), peer.identity.CertFingerprint)
+	observer.upsertMember(&ClusterNode{NodeUUID: uuid, State: stateMember, IPAddress: "127.0.0.1", Port: 14321})
+	prior, ok := observer.memberByNodeID(uuid)
+	require.True(t, ok)
+	cert, err := x509.ParseCertificate(peer.identity.Cert.Certificate[0])
+	require.NoError(t, err)
+	for _, port := range []int{15321, 14321} {
+		remote := &Roster{ClusterID: "cluster-1", PairingPort: port}
+		require.False(t, observer.recordRosterContact(prior, prior.IPAddress, 0, observer.clusterGen.Load(), remote, cert))
+	}
+	current, ok := observer.memberByNodeID(uuid)
+	require.True(t, ok)
+	require.Equal(t, 14321, current.Port)
+	require.Equal(t, []string{"127.0.0.1:15321", "127.0.0.1:14321"}, observer.resolvePeerAddrs(*current))
 }
 
 func TestReconcile_ThirdMemberConfirmsMovedPeerBeforeSavingItsAddress(t *testing.T) {
