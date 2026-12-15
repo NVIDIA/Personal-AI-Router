@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.25 — Keep in-app engine updates available after reinstalling PAIR on Windows (#280)
+
+- Windows users who keep their engine data when uninstalling PAIR can update their PAIR-installed Ollama and llama.cpp engines in the app after reinstalling.
+
 ## 1.1.24 — Dismiss an engine update notice across the cluster (#274)
 
 - Dismiss an engine update notice once on all connected desktops, or use × to close it on this device. The update stays available in engine settings. A newer release gets its own notice.
