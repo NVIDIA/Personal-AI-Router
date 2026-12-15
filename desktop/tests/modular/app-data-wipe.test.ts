@@ -29,16 +29,14 @@ it.runIf(currentPlatform() === 'win32')(
                 '-ExecutionPolicy',
                 'Bypass',
                 '-File',
-                'scripts/build/test-stop-retained-engines.ps1',
-                '-Node',
-                process.execPath
+                'scripts/build/test-stop-retained-engines.ps1'
             ],
             { encoding: 'utf8' }
         )
         expect(result.error).toBeUndefined()
         expect(result.status, result.stderr).toBe(0)
     },
-    30_000
+    90_000
 )
 
 /**

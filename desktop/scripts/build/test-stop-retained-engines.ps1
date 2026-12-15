@@ -1,18 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-param([Parameter(Mandatory)][string]$Node)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 $env:LOCALAPPDATA = $root
-$env:PATH = "$(Split-Path $Node);$env:PATH"
+$ping = Join-Path ([Environment]::SystemDirectory) 'ping.exe'
 $base = Join-Path $root 'Nvidia Corporation\Personal AI Router\engine-bin'
 $children = @()
 function Start-TestEngine($dir, $name) {
     $null = New-Item -ItemType Directory -Force $dir
     $image = Join-Path $dir $name
-    Copy-Item $Node $image
-    $p = Start-Process -FilePath $image -ArgumentList '-e','setInterval(()=>{},1000)' -PassThru -WindowStyle Hidden
+    # A small native executable keeps the same image-path checks inexpensive on ARM64.
+    Copy-Item -LiteralPath $ping -Destination $image
+    $p = Start-Process -FilePath $image -ArgumentList '-n','180','127.0.0.1' -PassThru -WindowStyle Hidden
     if ($p.WaitForExit(250)) { throw "Fixture $image exited early." }
     return $p
 }
