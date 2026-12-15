@@ -175,6 +175,7 @@ type daemon struct {
 }
 
 type peerInfoStatus struct {
+	lastRequestStarted  time.Time
 	lastAcceptedAt      time.Time
 	advertisedAddresses []string
 	down                bool
@@ -522,6 +523,7 @@ type peerInfoSample struct {
 	info        NodeInfoResponse
 	certificate *x509.Certificate
 	recordID    string
+	startedAt   time.Time
 	receivedAt  time.Time
 	connectedIP string
 }
@@ -609,7 +611,6 @@ func (d *daemon) authenticateCandidate(ctx context.Context, id string, candidate
 	}
 	candidate.peerUUID = sample.info.HostUUID
 	candidate.peerRecordID = sample.recordID
-	candidate.connectedIP = sample.connectedIP
 	candidate.pending = false
 	d.publishPeerInfo(id, sample)
 	return true
@@ -635,7 +636,6 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode, m
 		return peerInfoSample{}, false
 	}
 	ask := func(host string) (peerInfoSample, bool) {
-		started := time.Now()
 		origin := "https://" + net.JoinHostPort(host, strconv.Itoa(port))
 		var release func()
 		var acquired bool
@@ -670,6 +670,7 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode, m
 			}
 		}}
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+		started := time.Now()
 		resp, err := client.Do(req)
 		if err != nil {
 			return peerInfoSample{}, false
@@ -685,7 +686,10 @@ func (d *daemon) readPeerInfo(ctx context.Context, node noderec.DirectoryNode, m
 		if info.HostUUID != principal || info.ClusterUUID == nil || *info.ClusterUUID != principal || !validPeerMetadata(info.Peer) {
 			return peerInfoSample{}, false
 		}
-		sample := peerInfoSample{info: info.Aged(time.Since(started)), certificate: resp.TLS.PeerCertificates[0], recordID: recordID, receivedAt: time.Now(), connectedIP: connectedIP}
+		sample := peerInfoSample{
+			info: info.Aged(time.Since(started)), certificate: resp.TLS.PeerCertificates[0],
+			recordID: recordID, startedAt: started, receivedAt: time.Now(), connectedIP: connectedIP,
+		}
 		if !d.currentPin(sample) {
 			return peerInfoSample{}, false
 		}
@@ -853,22 +857,41 @@ func (d *daemon) currentPeerResult(target noderec.DirectoryNode, sample peerInfo
 	return ok && node.IdentityVerification == noderec.IdentityPinned && node.DiscoveryRecordID == sample.recordID && node.DiscoveryRecordID == target.DiscoveryRecordID && node.ClusterUUID == target.ClusterUUID && node.Services[noderec.ServiceNodeInfo].Port == target.Services[noderec.ServiceNodeInfo].Port && slices.Equal(node.CandidateIPs(), target.CandidateIPs())
 }
 
-func (d *daemon) recordPeerInfoSuccess(uuid string, advertisedAddresses []string) {
+// Reads of different endpoints can overlap for one pinned peer. A slow reply
+// from its former address must not overwrite a newer inventory or renew its age.
+func (d *daemon) acceptPeerInfo(sample peerInfoSample) bool {
 	d.infoMu.Lock()
 	defer d.infoMu.Unlock()
+	uuid := sample.info.HostUUID
 	if d.nodeInfoStatus == nil {
 		d.nodeInfoStatus = make(map[string]peerInfoStatus)
 	}
 	status := d.nodeInfoStatus[uuid]
+	if sample.startedAt.Before(status.lastRequestStarted) {
+		return false
+	}
+	status.lastRequestStarted = sample.startedAt
 	status.lastAcceptedAt = time.Now()
-	status.advertisedAddresses = advertisedAddresses
+	status.advertisedAddresses = sample.info.Peer.Addresses
 	d.nodeInfoStatus[uuid] = status
+	return true
 }
 
 // publishPeerInfo stores authenticated inventory and emits directory changes.
 // The caller must hold peerMu to serialize proof, cache, and directory updates
 // with peer invalidation.
 func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
+	if !d.acceptPeerInfo(sample) {
+		// Authentication still resolved the observation to the existing peer.
+		if candidate := d.candidates[candidateID]; candidate != nil && d.dir.remove(candidateID) {
+			d.forgetHardwarePreview(candidateID)
+			d.emit(noderec.NotifyNodeRemoved, candidate.node)
+		}
+		return
+	}
+	if candidate := d.candidates[candidateID]; candidate != nil {
+		candidate.connectedIP = sample.connectedIP
+	}
 	info := sample.info.Aged(time.Since(sample.receivedAt))
 	services := make(map[noderec.ServiceKey]noderec.ServiceStatus, len(info.Peer.Services))
 	for key, port := range info.Peer.Services {
@@ -891,7 +914,6 @@ func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
 		Name: info.Peer.Name, IP: addresses[0], IPs: addresses, Services: services,
 		GPUs: info.GPUs, CPU: info.CPU, Memory: info.Memory,
 	}
-	d.recordPeerInfoSuccess(info.HostUUID, info.Peer.Addresses)
 	d.publishPeerDirectory(candidateID, node)
 
 	var utilization uint32

@@ -854,6 +854,85 @@ func TestPeerRefresh_DropsOldDialAddressAfterAuthenticatedFailover(t *testing.T)
 	require.Equal(t, peer.DiscoveryRecordID, current.DiscoveryRecordID)
 }
 
+func TestManualPeerHints_SlowResponseCannotRollBackNewerInventory(t *testing.T) {
+	t.Run("manual response arrives after multicast refresh", func(t *testing.T) {
+		checkOverlappingPeerReads(t, true)
+	})
+	t.Run("multicast response arrives after manual refresh", func(t *testing.T) {
+		checkOverlappingPeerReads(t, false)
+	})
+}
+
+func checkOverlappingPeerReads(t *testing.T, manualFirst bool) {
+	t.Helper()
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	started, resume := make(chan struct{}), make(chan struct{})
+	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
+		close(started)
+		select {
+		case <-resume:
+			return false
+		case <-r.Context().Done():
+			return true
+		}
+	}
+	discover := func(manual bool, port int) {
+		if manual {
+			hint := f.manualPeerHint("127.0.0.1")
+			hint.NodeInfoPort = port
+			f.setManualPeerHints(t, hint)
+			return
+		}
+		f.raw.TXT = []string{"uuid=" + f.info.HostUUID, "cluster-uuid=" + f.info.HostUUID, fmt.Sprintf("ni=%d", port)}
+		f.daemon.onBrowse(DiscoveryEvent{Type: "discovered", Node: f.raw})
+	}
+	discover(manualFirst, f.info.Peer.Services[noderec.ServiceNodeInfo])
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.daemon.refreshCandidatesOnce(ctx)
+	}()
+	select {
+	case <-started:
+	case <-time.After(nodeInfoFetchTimeout):
+		t.Fatal("first request did not reach the original endpoint")
+	}
+
+	// The same pinned peer advertises a new endpoint while the first read waits.
+	next := f.info
+	metadata := *f.info.Peer
+	next.Peer = &metadata
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(next))
+	}))
+	server.TLS = f.server.TLS.Clone()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	next.Peer.Services = map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceVLLM: 39001}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	discover(!manualFirst, port)
+	f.daemon.refreshCandidatesOnce(ctx)
+	requireCurrent := func() {
+		t.Helper()
+		peer, ok := f.daemon.dir.get(next.HostUUID)
+		require.True(t, ok)
+		require.Equal(t, port, peer.Services[noderec.ServiceNodeInfo].Port)
+		require.Equal(t, 39001, peer.Services[noderec.ServiceVLLM].Port)
+		require.False(t, peer.HasService(noderec.ServiceOllama))
+	}
+	requireCurrent()
+	close(resume)
+	select {
+	case <-done:
+	case <-time.After(nodeInfoFetchTimeout):
+		t.Fatal("first request did not finish")
+	}
+	requireCurrent()
+	require.Len(t, f.daemon.dir.snapshot(""), 1, "the verified peer should replace the provisional discovery")
+}
+
 func TestManualPeerHints_IgnoreResponseAfterHintIsRemoved(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	started := make(chan struct{})

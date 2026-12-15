@@ -235,6 +235,10 @@ After a move, the latest successful dial supplies the local address to try
 alongside current interfaces advertised by the peer. A configured or roster
 candidate can be retried after expiry. It supplies no evidence of liveness
 until its authenticated node-info read succeeds.
+When authenticated reads overlap for one peer, a response from an earlier
+request cannot replace inventory already accepted from a later request or
+extend the lifetime of the old services. This ordering applies across
+configured addresses, roster hints, multicast and regular refreshes.
 
 `discovery:get-nodes` filters by service when one is supplied. An absent, empty,
 or unparseable filter returns all records. Results use a stable order.
