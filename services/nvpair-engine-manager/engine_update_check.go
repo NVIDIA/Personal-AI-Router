@@ -20,6 +20,7 @@ import (
 )
 
 const engineUpdateCheckTimeout = 20 * time.Second
+const githubReleasePhaseTimeout = 10 * time.Second
 
 type engineUpdateSnapshot struct {
 	binPath     string
@@ -168,7 +169,9 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 	if ref != "latest" && (!tagged || tag == "" || tag == "." || tag == ".." || url.PathEscape(tag) != tag) {
 		return nil, fmt.Errorf("invalid GitHub release reference %q", ref)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// A concurrent caller can wait for both the API and public lookup.
+	// Time spent waiting still counts toward its overall deadline.
+	ctx, cancel := context.WithTimeout(ctx, 2*githubReleasePhaseTimeout)
 	defer cancel()
 	e.mu.Lock()
 	entry := e.githubReleases[repo]
@@ -189,12 +192,16 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 	if entry.ref == ref && time.Now().Before(entry.expires) {
 		return entry.release, nil
 	}
-	release, err := e.githubAPIRelease(ctx, repo, ref)
+	apiCtx, cancelAPI := context.WithTimeout(ctx, githubReleasePhaseTimeout)
+	release, err := e.githubAPIRelease(apiCtx, repo, ref)
+	cancelAPI()
 	var limit *githubRateLimit
 	publicSource := (repo == "ollama/ollama" && ref == "latest") || (repo == "ggml-org/llama.cpp" && tagged) || isVLLMReleaseRepo(repo)
 	if publicSource && errors.As(err, &limit) && limit.primary {
 		var publicErr error
-		release, publicErr = e.publicGitHubRelease(ctx, repo, ref)
+		publicCtx, cancelPublic := context.WithTimeout(ctx, githubReleasePhaseTimeout)
+		release, publicErr = e.publicGitHubRelease(publicCtx, repo, ref)
+		cancelPublic()
 		if errors.Is(publicErr, errGitHubReleaseMissing) {
 			return nil, publicErr
 		}

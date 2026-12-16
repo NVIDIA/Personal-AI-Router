@@ -296,6 +296,8 @@ A failed check publishes `updateCheckFailure` and keeps the last confirmed offer
 
 When the hourly GitHub REST quota is exhausted, llama.cpp, Ollama and managed vLLM on Apple Silicon can use the selected release’s public GitHub metadata. External vLLM installations use the public latest-release redirect. Managed Linux vLLM and LM Studio use their own upstream sources. Managed offers still require matching platform archives and their published SHA-256 digests. A missing or unreadable list fails the check.
 
+The GitHub API request has up to 10 seconds. If the hourly quota is exhausted, the public release lookup gets up to 10 seconds of its own for all requests combined. Each release lookup has a 20-second limit including time spent waiting for another lookup of the same repository. Cancellation or an earlier caller deadline stops the lookup sooner.
+
 `LogLine` object (entry in `engine:logs`):
 ```json
 { time: string, stream: "stdout" | "stderr", text: string }
