@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.1.26 — Engine update checks can recover after a slow GitHub quota response (#282)
+
+- When GitHub reports that its hourly API quota is exhausted, PAIR gives the public release page up to 10 seconds to return update information.
+
 ## 1.1.25 — Keep in-app engine updates available after reinstalling PAIR on Windows (#280)
 
 - Windows users who keep their engine data when uninstalling PAIR can update their PAIR-installed Ollama and llama.cpp engines in the app after reinstalling.
