@@ -4,11 +4,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +20,153 @@ import (
 
 func releaseAssetRow(path, name, digest string) string {
 	return fmt.Sprintf(`<li><a href="%s"></a><clipboard-copy aria-label="Copy to clipboard digest for %s" value="%s"></clipboard-copy></li>`, path, name, digest)
+}
+
+func slowOllamaRelease(apiDelay, assetDelay time.Duration) roundTripFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		respond := func(delay time.Duration, status int, headers http.Header, body string) (*http.Response, error) {
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-time.After(delay):
+				return releaseAPIResponse(status, headers, body)
+			}
+		}
+		switch req.URL.String() {
+		case latestOllamaReleaseURL:
+			return respond(apiDelay, http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, "")
+		case "https://github.com/ollama/ollama/releases/latest":
+			return respond(4*time.Second, http.StatusFound, http.Header{"Location": {"/ollama/ollama/releases/tag/v1.1.0"}}, "")
+		case "https://github.com/ollama/ollama/releases/expanded_assets/v1.1.0":
+			const name = "ollama.zip"
+			row := releaseAssetRow("/ollama/ollama/releases/download/v1.1.0/"+name, name, "sha256:"+strings.Repeat("a", 64))
+			return respond(assetDelay, http.StatusOK, nil, row)
+		default:
+			return nil, fmt.Errorf("unexpected URL %s", req.URL)
+		}
+	}
+}
+
+func TestGitHubRelease_SharesPublicReleaseAfterSlowQuotaResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+		// The API takes three seconds. The public redirect and asset list take four each.
+		feed := slowOllamaRelease(3*time.Second, 4*time.Second)
+		var requests atomic.Int32
+		e.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			requests.Add(1)
+			return feed(req)
+		})
+		start := time.Now()
+		var first *githubRelease
+		var firstErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			first, firstErr = e.latestGitHubRelease(t.Context(), "ollama/ollama")
+		}()
+		synctest.Wait()
+
+		second, err := e.latestGitHubRelease(t.Context(), "ollama/ollama")
+		<-done
+
+		require.NoError(t, firstErr)
+		require.NoError(t, err)
+		require.NotNil(t, first)
+		assert.Equal(t, "v1.1.0", first.Tag)
+		require.Len(t, first.Assets, 1)
+		assert.Equal(t, "sha256:"+strings.Repeat("a", 64), first.Assets[0].Digest)
+		assert.Equal(t, first, second)
+		assert.Equal(t, int32(3), requests.Load(), "both callers should share one API request, redirect and asset list")
+		assert.Equal(t, 11*time.Second, time.Since(start))
+	})
+}
+
+func TestGitHubRelease_CountsQueueTimeTowardTheOverallLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+		e.client.Transport = slowOllamaRelease(3*time.Second, 8*time.Second)
+		start := time.Now()
+		first := make(chan error, 1)
+		go func() {
+			_, err := e.latestGitHubRelease(t.Context(), "ollama/ollama")
+			first <- err
+		}()
+		synctest.Wait()
+
+		// The first check takes 13 seconds. The waiter has seven seconds left
+		// to retry the public lookup using the cached quota response.
+		release, err := e.latestGitHubRelease(t.Context(), "ollama/ollama")
+
+		var firstLimit, secondLimit *githubRateLimit
+		require.ErrorAs(t, <-first, &firstLimit)
+		require.ErrorAs(t, err, &secondLimit)
+		assert.Equal(t, firstLimit.retryAt, secondLimit.retryAt)
+		assert.ErrorContains(t, err, context.DeadlineExceeded.Error())
+		assert.Nil(t, release)
+		assert.Equal(t, 20*time.Second, time.Since(start))
+	})
+}
+
+func TestGitHubRelease_BoundsTheAPILookupBeforeRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+		e.client.Transport = slowOllamaRelease(11*time.Second, time.Second)
+		start := time.Now()
+
+		release, err := e.latestGitHubRelease(t.Context(), "ollama/ollama")
+
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Nil(t, release)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+	})
+}
+
+func TestGitHubRelease_BoundsTheEntirePublicLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		elapsed  time.Duration
+	}{
+		{"redirect and assets share ten seconds after the API", time.Minute, 13 * time.Second},
+		{"caller deadline expires during asset lookup", 8 * time.Second, 8 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+				e.client.Transport = slowOllamaRelease(3*time.Second, 8*time.Second)
+				ctx, cancel := context.WithTimeout(t.Context(), tc.deadline)
+				defer cancel()
+				start := time.Now()
+
+				release, err := e.latestGitHubRelease(ctx, "ollama/ollama")
+
+				var limit *githubRateLimit
+				require.ErrorAs(t, err, &limit)
+				assert.True(t, limit.primary)
+				assert.ErrorContains(t, err, context.DeadlineExceeded.Error())
+				assert.Nil(t, release)
+				assert.Equal(t, tc.elapsed, time.Since(start))
+			})
+		})
+	}
+}
+
+func TestGitHubRelease_CancelsPublicLookupWithCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newTestExecutor(t, testEngineManifest(fakeEngineBin))
+		e.client.Transport = slowOllamaRelease(3*time.Second, 4*time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		time.AfterFunc(8*time.Second, cancel)
+
+		release, err := e.latestGitHubRelease(ctx, "ollama/ollama")
+
+		assert.Nil(t, release)
+		assert.ErrorContains(t, err, context.Canceled.Error())
+		assert.Equal(t, 8*time.Second, time.Since(start))
+	})
 }
 
 func TestGitHubRelease_ChecksBothWindowsPackagesDuringSharedQuotaExhaustion(t *testing.T) {
