@@ -407,6 +407,13 @@ The **generation** variants exist because a supervisor can replace the proxy pro
 
 Workload events funnel through one serialized apply-then-fan-then-notify path regardless of origin, so the client-visible order matches the applied order, and a stale or regressive upsert is dropped at the store rather than resurrecting a finished workload on the client stream.
 
+If the proxy exits unexpectedly, the broker drains its final notifications
+before the supervisor starts a replacement. For each job from that local proxy
+run still missing a terminal event, the broker publishes a `failed` outcome
+to the scheduler, subscribed clients and the workload manager. This replaces
+any provisional failure from a discovery sweep. Jobs submitted by peers keep
+their original owner even when this node was serving them.
+
 Two sweeps run on that same path with transitions no origin ever sent, both applied as **inferred** so the origin's next authoritative event reconciles them away: one fires when a node leaves discovery with workloads still pinned to it, the other every 60 seconds for a remote-origin record whose origin has said nothing about it for 5 minutes. Neither substitutes for the other — a peer whose delivery to this node is failing stays happily in discovery. The store tracks each record's last *origin assertion* separately from its last update, so an origin's no-op heartbeat re-assertion still counts as evidence of liveness and only genuine silence ages a record out, and the sweep re-checks that sighting under the merge lock so an origin that spoke up between selection and apply is never overwritten by a guess already known to be wrong. Local-origin records are never swept, because this node's own proxies are their authority and never re-assert into the store; records this node merely *executes* are swept, because lifecycle events come from the originating proxy and the executing node holds no independent signal of its own.
 
 ### 7.5 Scheduler feeds and priority fan-out
