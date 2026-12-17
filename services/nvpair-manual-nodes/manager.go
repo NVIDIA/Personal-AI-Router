@@ -70,7 +70,9 @@ type NodeInfoResponse struct {
 // probes always use HTTPS with current cluster
 // pins and our client certificate, regardless of TLSPort or MTLS. MTLS is an
 // informational configuration flag echoed in status, not a transport switch.
-// The separate Ollama and LM Studio engine probes use plain HTTP.
+// Engine probes for a peer that node-info just authenticated also use pinned
+// mTLS; only an endpoint that does not authenticate as a cluster peer keeps
+// the plain HTTP engine probes of an explicitly configured manual target.
 type ManualEntry struct {
 	Address string `json:"address"`
 	Name    string `json:"name"`
@@ -143,6 +145,11 @@ func (s ManualNodeStatus) withoutVerification() ManualNodeStatus {
 	s.IdentityVerification = noderec.IdentityUnverified
 	s.DiscoveryRecordID, s.HostUUID = "", ""
 	s.NodeInfoUp = false
+	// Engine results read over the withdrawn pin must not survive as an
+	// unauthenticated manual target. The next probe re-establishes whatever
+	// the endpoint still answers without that proof.
+	s.OllamaUp, s.OllamaModels = false, nil
+	s.LMStudioUp, s.LMStudioModels = false, nil
 	s.GPUs, s.CPU, s.Memory = nil, nil, nil
 	s.TelemetryValid, s.MSSince = false, 0
 	s.ObservedAt = 0
@@ -202,8 +209,9 @@ type Manager struct {
 	codec  *Codec
 	cancel context.CancelFunc
 
-	// client probes Ollama and LM Studio over plain HTTP. Fresh connections
-	// let hostname entries recover after their remote address changes.
+	// client probes Ollama and LM Studio over plain HTTP for endpoints that
+	// do not authenticate as cluster peers. Fresh connections let hostname
+	// entries recover after their remote address changes.
 	client *http.Client
 
 	// mesh supplies current membership, our client certificate, and exact
@@ -223,6 +231,12 @@ type Manager struct {
 	// first port), so manual entries follow a --port-base shift; standalone
 	// runs keep the canonical 14318.
 	defaultNodeInfoPort int
+
+	// ollamaPort and lmStudioPort are the engine ports probed at the entered
+	// address. Production uses each engine's default port; tests point them
+	// at a local peer fixture.
+	ollamaPort   int
+	lmStudioPort int
 }
 
 func NewManager(codec *Codec, mesh *clustertrust.Mesh, defaultNodeInfoPort int) *Manager {
@@ -230,6 +244,8 @@ func NewManager(codec *Codec, mesh *clustertrust.Mesh, defaultNodeInfoPort int) 
 		codec:               codec,
 		mesh:                mesh,
 		defaultNodeInfoPort: defaultNodeInfoPort,
+		ollamaPort:          11434,
+		lmStudioPort:        lmStudioPort,
 		peerClients:         clustertrust.NewPeerClientPool(mesh, probeTimeout),
 		client: &http.Client{
 			Timeout:   probeTimeout,
@@ -446,9 +462,6 @@ func (m *Manager) probeNode(entry ManualEntry) {
 		return
 	}
 
-	ollamaUp, ollamaModels := m.probeOllama(addr, 11434)
-	lmStudioUp, lmStudioModels := m.probeLMStudio(addr, lmStudioPort)
-
 	// The entry selects a port, not a protocol: even the manager's default port
 	// is probed with pinned HTTPS, never through the public HTTP hardware path.
 	nodeInfoPort := m.defaultNodeInfoPort
@@ -482,6 +495,23 @@ func (m *Manager) probeNode(entry ManualEntry) {
 		}
 		nodeInfoUp, info = m.probeNodeInfo(client, addr, nodeInfoPort, localRecordID)
 	}
+	// A peer that just authenticated is read through its mTLS engine
+	// ingress, the same channel inference will use. Its plaintext engine
+	// ports refuse non-loopback callers, and a plaintext answer at this
+	// address would not be authenticated in any case, so there is no
+	// plaintext fallback for this probe. An endpoint that does not
+	// authenticate keeps the explicit manual target's plain probes.
+	var ollamaUp, lmStudioUp bool
+	var ollamaModels, lmStudioModels []string
+	if nodeInfoUp {
+		if client, ok := m.peerClients.Client(info.HostUUID); ok {
+			ollamaUp, ollamaModels = m.probeOllama(client, "https", addr, m.ollamaPort)
+			lmStudioUp, lmStudioModels = m.probeLMStudio(client, "https", addr, m.lmStudioPort)
+		}
+	} else {
+		ollamaUp, ollamaModels = m.probeOllama(m.client, "http", addr, m.ollamaPort)
+		lmStudioUp, lmStudioModels = m.probeLMStudio(m.client, "http", addr, m.lmStudioPort)
+	}
 	m.peerClients.DropUnpinned()
 
 	newStatus := ManualNodeStatus{
@@ -491,10 +521,10 @@ func (m *Manager) probeNode(entry ManualEntry) {
 		Name:                 entry.Name,
 		Address:              addr,
 		OllamaUp:             ollamaUp,
-		OllamaPort:           11434,
+		OllamaPort:           m.ollamaPort,
 		OllamaModels:         ollamaModels,
 		LMStudioUp:           lmStudioUp,
-		LMStudioPort:         lmStudioPort,
+		LMStudioPort:         m.lmStudioPort,
 		LMStudioModels:       lmStudioModels,
 		NodeInfoUp:           nodeInfoUp,
 		NodeInfoPort:         nodeInfoPort,
@@ -614,10 +644,10 @@ const lmStudioPort = 1234
 // single GET /v1/models doubles as the liveness check and the model list (the
 // response is {"data":[{"id":"..."}],...}). Returns whether it is up and the
 // model ids it serves.
-func (m *Manager) probeLMStudio(addr string, port int) (bool, []string) {
-	url := "http://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/v1/models"
+func (m *Manager) probeLMStudio(client *http.Client, scheme, addr string, port int) (bool, []string) {
+	url := scheme + "://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/v1/models"
 	start := time.Now()
-	resp, err := m.client.Get(url)
+	resp, err := client.Get(url)
 	if err != nil {
 		slog.Debug("manual probe lmstudio failed",
 			"addr", addr, "port", port, "duration_ms", time.Since(start).Milliseconds(), "err", err)
@@ -653,10 +683,10 @@ func (m *Manager) probeLMStudio(addr string, port int) (bool, []string) {
 	return true, models
 }
 
-func (m *Manager) probeOllama(addr string, port int) (bool, []string) {
-	url := "http://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/"
+func (m *Manager) probeOllama(client *http.Client, scheme, addr string, port int) (bool, []string) {
+	url := scheme + "://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/"
 	start := time.Now()
-	resp, err := m.client.Get(url)
+	resp, err := client.Get(url)
 	if err != nil {
 		slog.Debug("manual probe ollama failed",
 			"addr", addr, "port", port, "duration_ms", time.Since(start).Milliseconds(), "err", err)
@@ -670,16 +700,16 @@ func (m *Manager) probeOllama(addr string, port int) (bool, []string) {
 		return false, nil
 	}
 
-	models := m.fetchOllamaModels(addr, port)
+	models := m.fetchOllamaModels(client, scheme, addr, port)
 	slog.Debug("manual probe ollama up",
 		"addr", addr, "port", port, "models", len(models),
 		"duration_ms", time.Since(start).Milliseconds())
 	return true, models
 }
 
-func (m *Manager) fetchOllamaModels(addr string, port int) []string {
-	url := "http://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/api/tags"
-	resp, err := m.client.Get(url)
+func (m *Manager) fetchOllamaModels(client *http.Client, scheme, addr string, port int) []string {
+	url := scheme + "://" + net.JoinHostPort(addr, strconv.Itoa(port)) + "/api/tags"
+	resp, err := client.Get(url)
 	if err != nil {
 		return nil
 	}
@@ -801,8 +831,8 @@ func (m *Manager) addNode(entry ManualEntry) ManualNodeStatus {
 		ID:                   id,
 		Name:                 entry.Name,
 		Address:              entry.Address,
-		OllamaPort:           11434,
-		LMStudioPort:         lmStudioPort,
+		OllamaPort:           m.ollamaPort,
+		LMStudioPort:         m.lmStudioPort,
 		NodeInfoPort:         nodeInfoPort,
 		TLSEnabled:           entry.TLSPort > 0,
 		MTLSRequired:         entry.TLSPort > 0 && entry.MTLS,

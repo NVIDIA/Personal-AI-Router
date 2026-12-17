@@ -51,11 +51,15 @@ type manualNodeStatus struct {
 	HostUUID string `json:"hostUuid,omitempty"`
 }
 
-// withoutVerification keeps only the explicitly configured engine target. All
-// identity-bound inventory and samples are discarded when its proof expires.
+// withoutVerification discards every identity-bound result, including engine
+// inventory read over the withdrawn pin, so it cannot be bridged onward as an
+// unauthenticated manual target. The next probe re-establishes whatever the
+// endpoint still answers without that proof.
 func (s manualNodeStatus) withoutVerification() manualNodeStatus {
 	s.IdentityVerification = noderec.IdentityUnverified
 	s.DiscoveryRecordID, s.HostUUID = "", ""
+	s.OllamaUp, s.OllamaModels = false, nil
+	s.LMStudioUp, s.LMStudioModels = false, nil
 	s.GPUs, s.CPU, s.Memory = nil, nil, nil
 	s.TelemetryValid, s.MSSince = false, 0
 	s.ObservedAt = 0
@@ -343,6 +347,10 @@ type proxyManualNode struct {
 	Addresses []string `json:"addresses"`
 	TXT       []string `json:"txt,omitempty"`
 	Models    []string `json:"models,omitempty"`
+	// ClusterUUID is set only when the manual entry authenticated as this
+	// pinned cluster peer. The proxy dials such a target over mTLS and
+	// drops it rather than downgrading to plaintext if the pin goes away.
+	ClusterUUID string `json:"clusterUuid,omitempty"`
 }
 
 type manualProxyTarget struct {
@@ -395,6 +403,9 @@ func (b *Broker) bridgeToProxy(profile engineProxyProfile, s manualNodeStatus, k
 			Port:      port,
 			Addresses: []string{s.Address},
 			Models:    slices.Clone(models),
+		}
+		if s.IdentityVerification == noderec.IdentityPinned && s.HostUUID != "" {
+			node.ClusterUUID = s.HostUUID
 		}
 		b.queueManualProxyTarget(profile, key, &node)
 		return

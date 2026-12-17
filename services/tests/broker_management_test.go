@@ -92,6 +92,37 @@ func persistLMStudioProxyPort(t *testing.T, port int) string {
 	return root
 }
 
+// fakePinnedOllama serves the manual peer's Ollama inventory over mutually
+// pinned TLS on the fixed engine port, the way a clustered peer's proxy
+// ingress does. A peer that authenticates is read over that channel, never
+// from a plaintext answer on the same port.
+func fakePinnedOllama(t *testing.T, cluster *interNodeCluster) func() {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:11434")
+	if err != nil {
+		t.Skipf("cannot bind fake pinned ollama on 127.0.0.1:11434 (%v); skipping", err)
+	}
+	mux := http.NewServeMux()
+	guard := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := cluster.peer.VerifyClientPin(r); !ok {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("/", guard(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	mux.HandleFunc("/api/tags", guard(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, writeErr := io.WriteString(w, `{"models":[{"name":"llama3.2:latest"}]}`)
+		assert.NoError(t, writeErr)
+	}))
+	srv := &http.Server{Handler: mux, TLSConfig: cluster.peer.ServerTLSConfig()}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	return func() { _ = srv.Close() }
+}
+
 // fakePinnedNodeInfo serves the manual peer's UUID over mutually pinned TLS.
 func fakePinnedNodeInfo(t *testing.T, cluster *interNodeCluster) int {
 	t.Helper()
@@ -200,9 +231,9 @@ func TestBroker_BridgesManualNodeUnderLearnedUUID(t *testing.T) {
 	if portBusy(11435) {
 		t.Skip("ollama-proxy port 11435 already in use; skipping")
 	}
-	stopOllama := fakeOllama(t) // skips if 11434 unavailable
-	t.Cleanup(stopOllama)
 	cluster := newInterNodeCluster(t)
+	stopOllama := fakePinnedOllama(t, cluster) // skips if 11434 unavailable
+	t.Cleanup(stopOllama)
 	nodeInfoPort := fakePinnedNodeInfo(t, cluster)
 
 	stdin, msgs, _, cleanup := startBrokerWithDirs(t, t.TempDir(), cluster.nodeDir,

@@ -76,8 +76,14 @@ The single front door every PAIR client talks to, and the supervisor of every ot
 - **Edge case — private method reached from outside**: `engine:set-reserved-port` and `internal:set-reserved-port` are the engine manager's internal port-coordination methods and are refused with `-32601` at the boundary instead of being relayed. So is `engine:configure-launch`, which would change a launch without the journal entry, port reservation, and proxy rebind `engine:apply-settings` owns, and so is `<engine>-proxy:shutdown` on every facade namespace, which would let a client kill a process the broker owns.
 - **Edge case — a manual node proves its identity**: a manual configuration
   keeps an independent record until pinned mTLS and matching response identities
-  prove its host UUID. The broker then rekeys and rebridges that source. A public
-  preview's UUID cannot cause this promotion.
+  prove its host UUID. The broker then rekeys and rebridges that source, and
+  the proxy bridge payload carries that `clusterUuid` so the proxy dials the
+  entered address over pinned mTLS. Withdrawing the pin withdraws engine
+  results read over it, and the proxy drops a candidate still carrying that
+  `clusterUuid` rather than downgrading it to plaintext; an entry that does
+  not prove its identity keeps the plain route the user configured and
+  carries no `clusterUuid`. A public preview's UUID cannot cause this
+  promotion.
 - **Edge case — scanner restart**: the broker withdraws the retired scanner's
   complete directory and rejects its late callbacks. It replays registrations
   and owned local hardware with the original sample age; remote records must
