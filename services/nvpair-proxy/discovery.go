@@ -44,6 +44,8 @@ type Node struct {
 	// advertises the requested model; an empty list stays in discovery but is
 	// not an inference candidate until a later inventory update.
 	Models []string `json:"models,omitempty"`
+	// loadedModels is the per-engine residency hint from the directory snapshot.
+	loadedModels []string
 	// IP is the single canonical LAN address a consumer should dial/display for
 	// this node, resolved via the shared netpick ranker: the node's
 	// own ip= TXT if present, else the best-scored advertised IPv4. It is
@@ -96,8 +98,12 @@ func (d *Discovery) Nodes() []Node {
 	out := make([]Node, 0, len(d.manualNodes)+len(d.subscribedNodes))
 	seen := make(map[string]struct{}, len(d.subscribedNodes))
 	if d.localNode != nil {
-		out = append(out, *d.localNode)
-		seen[d.localNode.ID] = struct{}{}
+		local := *d.localNode
+		if subscribed, ok := d.subscribedNodes[local.ID]; ok {
+			local.loadedModels = subscribed.loadedModels
+		}
+		out = append(out, local)
+		seen[local.ID] = struct{}{}
 	}
 	for id, n := range d.subscribedNodes {
 		if _, known := seen[id]; known {
