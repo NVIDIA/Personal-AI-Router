@@ -111,6 +111,8 @@ It is also the cluster's error fan-out. With `--peer-sync` (which the broker alw
 }
 ```
 
+A rate-limited engine update can include `retryAt`, the earliest retry time in Unix milliseconds. The service preserves this optional field in snapshots and peer synchronization.
+
 `ClearParams` — the `errors:clear` payload:
 
 ```json
@@ -172,7 +174,7 @@ Outbound notifications: `ready` with `{ "version": "<build version>" }`, emitted
 
 - `clustertrust.Open(--cluster-dir)` returns a live `Mesh` even when the directory is absent or empty. Absence of membership is a state of that mesh rather than an error, which is what lets the listener bind once and change personality later.
 - The listener's `tls.Config` resolves this node's leaf per handshake. While the node is not a member no leaf resolves and every handshake is refused; the moment it becomes a member the same listener serves pinned peers with no rebind and no restart.
-- The TLS layer requires any client certificate; the real gate is `Mesh.VerifyClientPin`, which reads the caller's claimed UUID from its certificate (`urn:nvpair:node:<uuid>` URI SAN, else the subject CN) and accepts only a byte-for-byte match against `trusted/<uuid>.json`. Both the ingress handler and the push path call `Mesh.Refresh()` first, so pin and membership changes apply within the request.
+- The TLS layer requires any client certificate; the real gate is `Mesh.VerifyClientPin`, which reads the caller's claimed UUID from its certificate (`urn:nvpair:node:<uuid>` URI SAN, else the subject CN; it must be a canonical lowercase UUID, otherwise the certificate claims none) and accepts only a byte-for-byte match against `trusted/<uuid>.json`. Both the ingress handler and the push path call `Mesh.Refresh()` first, so pin and membership changes apply within the request.
 - The check is unconditional rather than conditional on being clustered: `VerifyClientPin` already answers false for a non-member, so an unclustered node rejects everything, and there is no membership branch a future caller could widen.
 - Outbound, a `clustertrust.PeerClientPool` holds one long-lived client per pinned peer, each presenting this node's leaf and pinning that peer's exact server certificate. A peer with no current pin has no client and cannot be dialed at all, so the cluster gate is enforced client-side too. The push URL is always `https://` — there is no scheme to negotiate.
 - The pool exists because a client built per push would pay a full mTLS handshake every heartbeat and leak the socket afterwards, so a long-running node would accumulate dead connections to every peer it had ever synced with. Its transport caps idle connections per host and at 64 across the cluster, keeps connections alive for 30 s, and expires an idle one after `PeerIdleTimeout` (90 s).

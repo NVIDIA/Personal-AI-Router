@@ -23,9 +23,9 @@ func TestCandidateTransport_ReusesPlainTransport(t *testing.T) {
 }
 
 func TestCandidateTransport_ReusesPeerTransport(t *testing.T) {
-	const peerUUID = "principal-peer"
+	const peerUUID = "58991a8e-a87f-4701-8313-b6390bf3525c"
 	clusterDir := filepath.Join(t.TempDir(), "cluster")
-	clustertrusttest.Join(t, clusterDir, "cluster-xyz", "principal-self", peerUUID)
+	clustertrusttest.Join(t, clusterDir, "cluster-xyz", "d5fe8c42-8c6d-4e95-87a5-1fa04110a153", peerUUID)
 
 	p := testProxy(anyProfile(t), NewDiscovery(), 11435)
 	p.mesh = clustertrust.Open(clusterDir)
@@ -40,9 +40,9 @@ func TestCandidateTransport_ReusesPeerTransport(t *testing.T) {
 }
 
 func TestDropUnpinnedPeerTransports_RemovesEntry(t *testing.T) {
-	const peerUUID = "principal-peer"
+	const peerUUID = "58991a8e-a87f-4701-8313-b6390bf3525c"
 	clusterDir := filepath.Join(t.TempDir(), "cluster")
-	clustertrusttest.Join(t, clusterDir, "cluster-xyz", "principal-self", peerUUID)
+	clustertrusttest.Join(t, clusterDir, "cluster-xyz", "d5fe8c42-8c6d-4e95-87a5-1fa04110a153", peerUUID)
 
 	p := testProxy(anyProfile(t), NewDiscovery(), 11435)
 	p.mesh = clustertrust.Open(clusterDir)

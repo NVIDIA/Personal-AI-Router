@@ -182,7 +182,7 @@ func TestManualNodeRelay_RejectsAmbiguousOrMissingRemovalSelectors(t *testing.T)
 }
 
 func TestManualAliasForKey_ResolvesOnlyNodeKeys(t *testing.T) {
-	const hostUUID = "node-uuid"
+	const hostUUID = "8416ce24-f60f-4c24-8820-c363a4e14945"
 	const entryID = "lab"
 	const prefixedEntryID = "manual:lab"
 	const prefixedNodeID = "manual:manual:lab"
@@ -280,7 +280,7 @@ func TestManualToEnriched_PreservesWorkerObservationTime(t *testing.T) {
 			check(104_000, 137, 105_000)
 		})
 	}
-	test("authenticated hardware", `"identityVerification":"pinned","hostUuid":"peer","telemetryValid":true,"msSince":%d,"cpu":{"utilization_percent":7}`)
+	test("authenticated hardware", `"identityVerification":"pinned","hostUuid":"f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e","telemetryValid":true,"msSince":%d,"cpu":{"utilization_percent":7}`)
 	// Public response clocks cannot override the owned worker's receipt time.
 	test("public preview", `"preview":{"observedAt":1,"telemetryValid":true,"msSince":%d,"cpu":{"utilization_percent":7}}`)
 }
@@ -311,7 +311,7 @@ func TestManualProxyBridge_DoesNotBlockDiscovery(t *testing.T) {
 			proxy := &proxyProcess{peer: NewPeer(NewCodec(writer))}
 			go proxy.peer.Serve(nil, nil)
 			b := newManualTestBroker()
-			b.nodeID = "self"
+			b.nodeID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
 			b.setProxy(proxy)
 			notify := b.manualNotificationHandler(b.manualGeneration)
 			codec := NewCodec(proxySide)
@@ -334,7 +334,7 @@ func TestManualProxyBridge_DoesNotBlockDiscovery(t *testing.T) {
 
 			owned := make(chan struct{})
 			go func() {
-				b.nodeInfoNotificationHandler(0)(noderec.NotifyInfoUpdated, localInfoPayload(t, noderec.NodeInfo{HostUUID: "self"}, time.Now()))
+				b.nodeInfoNotificationHandler(0)(noderec.NotifyInfoUpdated, localInfoPayload(t, noderec.NodeInfo{HostUUID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63"}, time.Now()))
 				close(owned)
 			}()
 			removed := make(chan struct{})
@@ -426,7 +426,7 @@ func TestManualProxyBridge_WithdrawsOldKeyBeforeSendingLatestTarget(t *testing.T
 		b.upsertManualNode(transient)
 		b.removeManualNode(transient.ID)
 	}
-	first.HostUUID, first.Address = "new-peer", "192.0.2.30"
+	first.HostUUID, first.Address = "a2a6a0c3-e3d8-49f0-8057-e22853d62821", "192.0.2.30"
 	first.OllamaModels = []string{"latest-model"}
 	b.upsertManualNode(first)
 	b.removeManualNode(second.ID)
@@ -446,7 +446,7 @@ func TestManualProxyBridge_WithdrawsOldKeyBeforeSendingLatestTarget(t *testing.T
 	require.Equal(t, "ollama:node/add-manual", addition.Method)
 	var target proxyManualNode
 	require.NoError(t, json.Unmarshal(addition.Params, &target))
-	assert.Equal(t, "new-peer", target.ID)
+	assert.Equal(t, "a2a6a0c3-e3d8-49f0-8057-e22853d62821", target.ID)
 	assert.Equal(t, "192.0.2.30", target.Host)
 	assert.Equal(t, []string{"latest-model"}, target.Models)
 	require.NoError(t, codec.Respond(addition.ID, map[string]bool{"added": true}))
@@ -458,7 +458,7 @@ func TestManualProxyBridge_WithdrawsOldKeyBeforeSendingLatestTarget(t *testing.T
 func TestManualProxyBridge_UsesSurvivingAliasAfterRemoval(t *testing.T) {
 	b := newManualTestBroker()
 	codec, _ := manualProxyTestPeer(t, b)
-	first := manualStatus("first", "192.0.2.20", "peer")
+	first := manualStatus("first", "192.0.2.20", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	first.OllamaUp, first.OllamaPort = true, 11434
 	b.upsertManualNode(first)
 	initial, err := codec.Read()
@@ -474,7 +474,7 @@ func TestManualProxyBridge_UsesSurvivingAliasAfterRemoval(t *testing.T) {
 	require.Equal(t, "ollama:node/add-manual", addition.Method)
 	var target proxyManualNode
 	require.NoError(t, json.Unmarshal(addition.Params, &target))
-	assert.Equal(t, "peer", target.ID)
+	assert.Equal(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", target.ID)
 	assert.Equal(t, "192.0.2.21", target.Host)
 	require.NoError(t, codec.Respond(addition.ID, map[string]bool{"added": true}))
 	waitForManualProxySender(t, b)

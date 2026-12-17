@@ -10,9 +10,16 @@ interface DialogHeaderProps {
     onClose: () => void
     className?: string
     divider?: boolean
+    closeLabel?: string
 }
 
-export function DialogHeader({ children, onClose, className, divider = true }: DialogHeaderProps) {
+export function DialogHeader({
+    children,
+    onClose,
+    className,
+    divider = true,
+    closeLabel = 'Close'
+}: DialogHeaderProps) {
     return (
         <>
             <div className={className}>
@@ -25,8 +32,8 @@ export function DialogHeader({ children, onClose, className, divider = true }: D
                         kind="tertiary"
                         size="small"
                         onClick={onClose}
-                        title="Close"
-                        aria-label="Close"
+                        title={closeLabel}
+                        aria-label={closeLabel}
                         className="shrink-0 -mt-1 -mr-2"
                     >
                         <Close style={{ fontSize: 16 }} />

@@ -23,7 +23,7 @@ func TestSettings_DerivesCORSGuardFromAuthenticatedCaller(t *testing.T) {
 	h := newSettingsHarness(t)
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	uri, err := url.Parse("urn:nvpair:node:paired-caller")
+	uri, err := url.Parse("urn:nvpair:node:5ca85e4a-2a4f-48a7-808d-5131d9d92832")
 	require.NoError(t, err)
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), URIs: []*url.URL{uri}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
@@ -52,5 +52,5 @@ func TestSettings_DerivesCORSGuardFromAuthenticatedCaller(t *testing.T) {
 		})
 	}
 	test("local caller", "")
-	test("authenticated peer", "paired-caller")
+	test("authenticated peer", "5ca85e4a-2a4f-48a7-808d-5131d9d92832")
 }

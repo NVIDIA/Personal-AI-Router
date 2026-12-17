@@ -15,7 +15,7 @@ import (
 // Error origin, peer eviction, and local self-checks share a stable host UUID.
 // Keeping the hostname separate prevents renames from changing that identity.
 func TestDirectoryToPeer_KeysByHostUUID(t *testing.T) {
-	const hostUUID = "uuid-x"
+	const hostUUID = "60862970-748f-4940-857a-45ac36ca3a2d"
 	const hostName = "host-x"
 	const primaryAddress = "10.0.0.4"
 	const secondaryAddress = "192.168.1.4"
@@ -40,9 +40,9 @@ func TestDirectoryToPeer_KeysByHostUUID(t *testing.T) {
 // The broker's --node-id override attributes local errors to a stable UUID.
 func TestSetLocalNodeID_RekeysLocalErrors(t *testing.T) {
 	m := NewManager(NewCodec(newCaptureRW()))
-	m.SetLocalNodeID("uuid-self")
-	assert.Equal(t, "uuid-self", m.LocalNodeID())
+	m.SetLocalNodeID("eecada3c-6537-4b68-8c80-aee75d11c54b")
+	assert.Equal(t, "eecada3c-6537-4b68-8c80-aee75d11c54b", m.LocalNodeID())
 	// An empty override must not blank a known id.
 	m.SetLocalNodeID("")
-	assert.Equal(t, "uuid-self", m.LocalNodeID(), "empty override cleared the id")
+	assert.Equal(t, "eecada3c-6537-4b68-8c80-aee75d11c54b", m.LocalNodeID(), "empty override cleared the id")
 }

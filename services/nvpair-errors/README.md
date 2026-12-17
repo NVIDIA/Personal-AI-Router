@@ -81,6 +81,7 @@ Two channels:
   timestamp:  number   // required, Unix millis; upsert tie-break
   nodeId?:    string   // ORIGIN node id — see "Cross-node propagation"
   severity?:  string   // "info" | "warning" | "error" (placeholder; see status block)
+  retryAt?:   number   // earliest retry for a rate-limited engine update, Unix milliseconds
   action?:    string   // "dismiss" | "retry" | "none" (placeholder; see status block)
   engineType?: string  // set by nvpair-engine-manager on its engine-manager:* ids
   operation?:  string  // set where meaningful (pull, install)

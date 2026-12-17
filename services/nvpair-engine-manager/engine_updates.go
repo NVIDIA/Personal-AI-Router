@@ -30,6 +30,14 @@ type EngineUpdateInfo struct {
 	InstallType    string `json:"installType"`
 }
 
+// Timestamps are Unix milliseconds on the owning node. LastSuccessAt refers to
+// this installation during the current engine-manager session.
+type EngineUpdateCheckFailure struct {
+	Reason        string `json:"reason"`
+	LastSuccessAt int64  `json:"lastSuccessAt,omitempty"`
+	NextRetryAt   int64  `json:"nextRetryAt,omitempty"`
+}
+
 type engineUpdateResult struct {
 	UpdateAvailable *EngineUpdateInfo `json:"updateAvailable"`
 }
@@ -63,6 +71,50 @@ func (e *Executor) UpdateEngine(ctx context.Context, engine string) error {
 		return fmt.Errorf("updates are not supported for engine %q", engine)
 	}
 	return provider.update(e, ctx)
+}
+
+var errUpdateOfferChanged = errors.New("this update offer has changed; open engine settings to see the current version")
+
+// DismissUpdateNotice acknowledges only the offer the user actually saw.
+func (e *Executor) DismissUpdateNotice(engine, version string) error {
+	st, err := e.state(engine)
+	if err != nil {
+		return err
+	}
+	st.mu.Lock()
+	if version == "" || !st.installed || st.update == nil || st.update.LatestVersion != version {
+		st.mu.Unlock()
+		return errUpdateOfferChanged
+	}
+	changed := st.dismissedUpdateVersion != version
+	if changed {
+		err = e.desired.dismissUpdate(engine, version)
+		if err == nil {
+			st.dismissedUpdateVersion = version
+		}
+	}
+	st.mu.Unlock()
+	if changed && err == nil {
+		e.mu.Lock()
+		if e.updateNoticesChanged != nil {
+			close(e.updateNoticesChanged)
+			e.updateNoticesChanged = nil
+		}
+		e.mu.Unlock()
+		e.emitState(engine)
+	}
+	return err
+}
+
+// All connected subscribers wake on the next persisted dismissal. Several
+// changes before a subscriber reads status need only one refresh.
+func (e *Executor) nextUpdateNoticeChange() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.updateNoticesChanged == nil {
+		e.updateNoticesChanged = make(chan struct{})
+	}
+	return e.updateNoticesChanged
 }
 
 // The vendor recipe determines the exact release URL and platform archive.
@@ -370,11 +422,16 @@ func (e *Executor) managedUpdateTarget(ctx context.Context, st *engineState, eli
 	st.mu.Unlock()
 	presence := e.reconcilePresence(ctx, st.manifest.Engine, st, true, port, false)
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.adopted || presence.Occupied && (st.proc == nil || !isOurEngineImage(st.proc.cmd.Path, binary)) {
-		return "", false, fmt.Errorf("%s is running under external management", st.manifest.DisplayName)
+	adopted, running, proc := st.adopted, st.running, st.proc
+	st.mu.Unlock()
+	if adopted {
+		if retainedNativeUpdate(ctx, st, binary, port) {
+			return binary, running, nil
+		}
+	} else if !presence.Occupied || proc != nil && isOurEngineImage(proc.cmd.Path, binary) {
+		return binary, running, nil
 	}
-	return binary, st.running, nil
+	return "", false, fmt.Errorf("%s is running under external management", st.manifest.DisplayName)
 }
 
 func stagedEngineBinary(st *engineState, staging, binPath string) (string, error) {

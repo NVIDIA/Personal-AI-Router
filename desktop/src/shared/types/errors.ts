@@ -19,4 +19,6 @@ export interface ServiceError {
     engineType?: string
     operation?: string
     modelName?: string
+    /** Earliest retry for a rate-limited update, in Unix milliseconds on the engine host. */
+    retryAt?: number
 }

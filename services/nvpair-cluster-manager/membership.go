@@ -42,6 +42,15 @@ const (
 // result's "reason" field.
 const reasonAlreadyClustered = "already-clustered"
 
+// reasonInvalidNodeID is the rejection reason a joiner returns when the
+// inviter's node identifier is not a canonical UUID (for example one minted by
+// an older build), so the pairing could never be pinned.
+const reasonInvalidNodeID = "invalid-node-id"
+
+// reasonInvalidPairingInfo is the rejection reason a joiner returns when the
+// inviter's PairingInfo cannot be read at all.
+const reasonInvalidPairingInfo = "invalid-pairing-info"
+
 // reasonIncorrectPIN is the failure reason stamped on both sides when a pairing
 // fails because the joiner entered the wrong PIN (an EAP-NOOB MAC verification
 // failure). It surfaces on the Invite's "reason" field so a UI can show a

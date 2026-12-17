@@ -76,10 +76,10 @@ func TestUnreportedNode_HasNoActivity(t *testing.T) {
 // recording it would only grow the map.
 func TestSelfActivity_IsDropped(t *testing.T) {
 	d := activityDaemon()
-	d.reg = newRegistry("self-uuid", "", []string{"127.0.0.1"})
+	d.reg = newRegistry("bc3b42fd-0371-4038-89ff-34eff3ef7305", "", []string{"127.0.0.1"})
 
-	d.noteActivity("self-uuid", 0)
-	_, ok := d.activitySince("self-uuid")
+	d.noteActivity("bc3b42fd-0371-4038-89ff-34eff3ef7305", 0)
+	_, ok := d.activitySince("bc3b42fd-0371-4038-89ff-34eff3ef7305")
 	require.False(t, ok, "this node's own uuid must not be recorded as peer activity")
 }
 

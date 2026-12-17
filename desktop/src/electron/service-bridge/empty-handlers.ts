@@ -243,7 +243,8 @@ function routeEngineManagerCommand(payload: WsInvokeRequest<'engine:command'>): 
     // the operation failure, nvpair-errors upserts this fallback instead of showing
     // a duplicate; admission/transport failures still get a visible error.
     const failPendingOp = (operation: 'install' | 'uninstall' | 'update') => {
-        return (error: string): void => {
+        return (error: string, _responseRejected: boolean, data?: JsonValue): void => {
+            const retryAt = objectValue(data)?.retryAt
             state.clearPendingEngineOp(payload.engineType)
             supervisor.reportError(
                 `Failed to ${operation} ${engine}: ${error}`,
@@ -254,7 +255,8 @@ function routeEngineManagerCommand(payload: WsInvokeRequest<'engine:command'>): 
                     nodeId: payload.nodeId,
                     engineType: payload.engineType,
                     operation,
-                    action: 'retry'
+                    action: 'retry',
+                    ...(operation === 'update' && typeof retryAt === 'number' ? { retryAt } : {})
                 }
             )
         }
@@ -802,6 +804,29 @@ const EMPTY_SERVICE_BRIDGE_HANDLERS: BridgeHandlerMap = {
     'cluster:abandon-if-solo': () => handleClusterAbandonIfSolo(),
 
     'engines:get-initial': () => getModularBridgeState().getEngineInitialState(),
+    'engines:dismiss-update-notice': async payload => {
+        if (!payload?.nodeId || !payload.latestVersion)
+            throw new Error('An engine update notice is required.')
+        const state = getModularBridgeState()
+        const local = payload.nodeId === state.getSelfId()
+        if (!local && !state.getClusterPeerIds().has(payload.nodeId)) {
+            throw new Error('The node offering this update is no longer in the cluster.')
+        }
+        const target = {
+            engine: engineManagerName(payload.engineType),
+            latestVersion: payload.latestVersion
+        }
+        const supervisor = getModularSupervisor()
+        if (local) {
+            await supervisor.callProcess('broker', 'engine:dismiss-update-notice', target)
+        } else {
+            await supervisor.callProcess('broker', 'engine:remote-dismiss-update-notice', {
+                ...target,
+                node: payload.nodeId
+            })
+        }
+        return null
+    },
     'engines:get-settings': async payload =>
         parseEngineSettings(
             await getModularSupervisor().callProcess(

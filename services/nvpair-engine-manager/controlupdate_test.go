@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,10 +26,10 @@ import (
 
 func TestRemoteUpdate_ChecksAndUpdatesOnlyTheSelectedPeer(t *testing.T) {
 	controllerDir, targetDir := t.TempDir(), t.TempDir()
-	clustertrusttest.Join(t, controllerDir, "cluster", "controller")
-	clustertrusttest.Join(t, targetDir, "cluster", "target")
-	writePinFromCert(t, controllerDir, "target", filepath.Join(targetDir, "node.crt"))
-	writePinFromCert(t, targetDir, "controller", filepath.Join(controllerDir, "node.crt"))
+	clustertrusttest.Join(t, controllerDir, "cluster", "594c103f-2c6e-44c3-88ab-059f031e0c1a")
+	clustertrusttest.Join(t, targetDir, "cluster", "42aefbae-01d2-4fd9-81f7-da7d823d689e")
+	writePinFromCert(t, controllerDir, "42aefbae-01d2-4fd9-81f7-da7d823d689e", filepath.Join(targetDir, "node.crt"))
+	writePinFromCert(t, targetDir, "594c103f-2c6e-44c3-88ab-059f031e0c1a", filepath.Join(controllerDir, "node.crt"))
 
 	controller, controllerBinary := ollamaUpdateFixture(t, "1.1.0", false)
 	require.NoError(t, os.WriteFile(controllerBinary+".version", []byte("0.9.0"), 0o600))
@@ -46,7 +47,7 @@ func TestRemoteUpdate_ChecksAndUpdatesOnlyTheSelectedPeer(t *testing.T) {
 	addr, err := net.ResolveTCPAddr("tcp", server.Listener.Addr().String())
 	require.NoError(t, err)
 	manager.peers.set([]noderec.DirectoryNode{{
-		HostUUID: "target-host", ClusterUUID: "target", IP: addr.IP.String(),
+		HostUUID: "target-host", ClusterUUID: "42aefbae-01d2-4fd9-81f7-da7d823d689e", IP: addr.IP.String(),
 		IdentityVerification: noderec.IdentityPinned, Trusted: true,
 		Services: map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceEngineControl: {Port: addr.Port}},
 	}})
@@ -58,7 +59,23 @@ func TestRemoteUpdate_ChecksAndUpdatesOnlyTheSelectedPeer(t *testing.T) {
 	require.Nil(t, check.Error)
 	assert.JSONEq(t, `{"updateAvailable":{"currentVersion":"1.0.0","latestVersion":"1.1.0","installType":"managed","releaseUrl":"https://github.com/ollama/ollama/releases/tag/v1.1.0"}}`, string(check.Result))
 
+	request.Method = "engine:remote-dismiss-update-notice"
+	request.Params = json.RawMessage(`{"node":"target-host","engine":"ollama","latestVersion":"1.1.0"}`)
+	manager.runRemote(t.Context(), request, remoteOrder{})
+	var dismissal Message
+	require.NoError(t, json.NewDecoder(&output).Decode(&dismissal))
+	require.Nil(t, dismissal.Error)
+	targetStatus, err := target.Status("ollama")
+	require.NoError(t, err)
+	assert.True(t, targetStatus.UpdateNoticeDismissed)
+	require.NotNil(t, targetStatus.Update)
+	assert.Equal(t, "1.1.0", targetStatus.Update.LatestVersion)
+	controllerStatus, err := controller.Status("ollama")
+	require.NoError(t, err)
+	assert.False(t, controllerStatus.UpdateNoticeDismissed)
+
 	request.Method = "engine:remote-update"
+	request.Params = json.RawMessage(`{"node":"target-host","engine":"ollama"}`)
 	manager.runRemote(t.Context(), request, remoteOrder{})
 	var progress []remoteProgress
 	var updated struct {
@@ -175,11 +192,58 @@ func TestRemoteUpdate_RelaysOnlyProgressFromItsOwnOperation(t *testing.T) {
 
 func TestControlUpdateRoutes_RejectUnpinnedRequests(t *testing.T) {
 	mux := (&controlServer{mesh: clustertrust.Open(t.TempDir())}).mux()
-	for _, path := range []string{controlCheckUpdatesPath, controlUpdatePath} {
+	for _, path := range []string{controlCheckUpdatesPath, controlDismissUpdateNoticePath, controlUpdatePath} {
 		t.Run(path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"engine":"ollama"}`)))
 			assert.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
+}
+
+func TestUpdateEngine_ReportsGitHubRetryDeadlineForLocalAndPeerUpdates(t *testing.T) {
+	for _, mode := range []string{"local update", "peer update"} {
+		t.Run(mode, func(t *testing.T) {
+			engine, _ := ollamaUpdateFixture(t, "1.1.0", false)
+			offer, err := engine.CheckEngineUpdate(t.Context(), "ollama")
+			require.NoError(t, err)
+			require.NotNil(t, offer)
+			require.Equal(t, "managed", offer.InstallType)
+			engine.githubReleases["ollama/ollama"].expires = time.Now().Add(-time.Second)
+			deadline := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+			transport := engine.client.Transport
+			engine.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() == latestOllamaReleaseURL {
+					return releaseAPIResponse(http.StatusForbidden, http.Header{"Retry-After": {deadline.Format(http.TimeFormat)}}, "")
+				}
+				return transport.RoundTrip(req)
+			})
+			if mode == "peer update" {
+				server := &controlServer{exec: engine}
+				reply := httptest.NewRecorder()
+				server.handleUpdate(reply, httptest.NewRequest(http.MethodPost, controlUpdatePath, strings.NewReader(`{"engine":"ollama","opId":"retry-test"}`)))
+				frames := decodeFrames(t, reply.Body.String())
+				require.NotEmpty(t, frames)
+				require.True(t, frames[len(frames)-1].Reported)
+				reported := engine.reporter.snapshot()
+				require.Len(t, reported, 1)
+				assert.Equal(t, deadline.UnixMilli(), reported[0].RetryAt)
+				return
+			}
+
+			var out bytes.Buffer
+			manager := &Manager{exec: engine, codec: NewCodec(&out)}
+			id := json.RawMessage("1")
+			manager.runOp(t.Context(), &Message{Method: "engine:update", ID: &id, Params: json.RawMessage(`{"engine":"ollama"}`)})
+			reply, err := NewCodec(&out).Read()
+			require.NoError(t, err)
+			require.NotNil(t, reply.Error)
+			assert.Equal(t, -32000, reply.Error.Code)
+			var data struct {
+				RetryAt int64 `json:"retryAt"`
+			}
+			require.NoError(t, json.Unmarshal(reply.Error.Data, &data))
+			assert.Equal(t, deadline.UnixMilli(), data.RetryAt)
 		})
 	}
 }

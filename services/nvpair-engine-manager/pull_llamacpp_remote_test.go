@@ -103,10 +103,10 @@ func TestE2ELlamaCPPPullRemoteDisconnect_StopsDownload(t *testing.T) {
 		assert.NoError(t, err, "write stop response")
 		close(stopped)
 	}
-	serverCert, serverKey := mintLeaf(t, "pull-server")
-	clientCert, clientKey := mintLeaf(t, "pull-client")
-	serverDir := clusterDirFor(t, serverCert, serverKey, map[string][]byte{"pull-client": clientCert})
-	clientDir := clusterDirFor(t, clientCert, clientKey, map[string][]byte{"pull-server": serverCert})
+	serverCert, serverKey := mintLeaf(t, "bae2a149-783a-4019-840f-d286ae91e87c")
+	clientCert, clientKey := mintLeaf(t, "195ecfa1-9e49-4e91-8df0-ceb56c0883d0")
+	serverDir := clusterDirFor(t, serverCert, serverKey, map[string][]byte{"195ecfa1-9e49-4e91-8df0-ceb56c0883d0": clientCert})
+	clientDir := clusterDirFor(t, clientCert, clientKey, map[string][]byte{"bae2a149-783a-4019-840f-d286ae91e87c": serverCert})
 	controlPort, err := freePort()
 	require.NoError(t, err, "allocate ec port")
 	state, err := f.ex.state("fake")
@@ -138,7 +138,7 @@ func TestE2ELlamaCPPPullRemoteDisconnect_StopsDownload(t *testing.T) {
 	require.True(t, status.Running, "fake router must be running")
 	require.Equal(t, state.port, status.Port)
 	waitPortServing(t, controlPort)
-	tlsConfig, ok := clustertrust.Open(clientDir).ClientTLSConfig("pull-server")
+	tlsConfig, ok := clustertrust.Open(clientDir).ClientTLSConfig("bae2a149-783a-4019-840f-d286ae91e87c")
 	require.True(t, ok, "client could not resolve pinned server TLS configuration")
 	transport := &http.Transport{TLSClientConfig: tlsConfig}
 	t.Cleanup(transport.CloseIdleConnections)

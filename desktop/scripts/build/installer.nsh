@@ -35,6 +35,45 @@
   Sleep 500
 !macroend
 
+; electron-builder omits these when the project supplies customCheckAppRunning.
+!include "getProcessInfo.nsh"
+Var pid
+
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  ${GetProcessInfo} 0 $pid $1 $2 $3 $4
+  ${If} $3 != "${APP_EXECUTABLE_FILENAME}"
+    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 == 0
+      ${IfNot} ${isUpdated}
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK +2
+        Quit
+      ${EndIf}
+      ; Electron's existing Exit action drains its broker and owned engines.
+      ; Launch the second instance as the desktop user, including from elevated setup.
+      ${StdUtils.ExecShellAsUser} $R0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "open" "--exit-application"
+      System::Call 'kernel32::GetTickCount() i.r8'
+      ${Do}
+        !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+        ${If} $R0 != 0
+          ${Break}
+        ${EndIf}
+        System::Call 'kernel32::GetTickCount() i.r9'
+        IntOp $9 $9 - $8
+        ${If} $9 >= 20000
+          ; Older or unresponsive apps retain the template's retry/cancel path.
+          !insertmacro _CHECK_APP_RUNNING
+          ${Break}
+        ${EndIf}
+        Sleep 200
+      ${Loop}
+    ${EndIf}
+  ${EndIf}
+  !ifndef BUILD_UNINSTALLER
+    !insertmacro pairCloseRunningProcesses
+  !endif
+!macroend
+
 ; Best-effort removal of per-user data on a genuine uninstall. Runs from
 ; customUnInstall (inside the main uninstall section, BEFORE the template's
 ; RMDir /r $INSTDIR and quitSuccess) — a one-click uninstaller Quits at the end
@@ -267,7 +306,6 @@
   ${if} $INSTDIR == "$PROGRAMFILES\${APP_FILENAME}"
     StrCpy $INSTDIR "$PROGRAMFILES64\${APP_FILENAME}"
   ${endif}
-  !insertmacro pairCloseRunningProcesses
 !macroend
 
 ; Refuse to report success when the payload's executables are not on disk.
@@ -377,6 +415,12 @@
 ; Never touch $INSTDIR here, and never Abort/Quit — see pairRemoveUserData.
 !macro customUnInstall
   !insertmacro pairCloseRunningProcesses
+  ; If the manager was already gone, close only retained PAIR engine images.
+  ; Keeping files and model data is independent of stopping these processes.
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\stop-retained-engines.ps1 "${PROJECT_DIR}\scripts\build\stop-retained-engines.ps1"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-retained-engines.ps1"'
+  Pop $0
   !insertmacro pairRemoveFirewallRules
 
   ; Skip all data handling during an auto-update reinstall.

@@ -128,6 +128,10 @@ export interface Invite {
      * Machine-readable reason for a non-successful terminal state, when the
      * backend supplies one. Known values:
      * - `'already-clustered'` — paired with `state: 'rejected'`.
+     * - `'invalid-node-id'` / `'invalid-pairing-info'` — paired with
+     *   `state: 'rejected'`; the receiving node could not pin the inviter's
+     *   identity (its node UUID is not a canonical UUID, or its pairing
+     *   details could not be read).
      * - `'pin-attempts-exhausted'` — the inviter closed the invite after three incorrect PINs.
      * - `'incorrect-pin'` — terminal PIN verification failure.
      */

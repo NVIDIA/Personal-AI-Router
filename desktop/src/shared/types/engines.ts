@@ -32,7 +32,14 @@ export type EngineManagerName = (typeof EngineManagerNames)[EngineType]
 
 export type EngineSource = (typeof EngineSources)[number]
 
+export interface EngineUpdateCheckFailure {
+    reason: 'github-rate-limit' | 'check-failed'
+    lastSuccessAt?: number
+    nextRetryAt?: number
+}
+
 export interface EngineStatusData {
+    updateCheckFailure?: EngineUpdateCheckFailure
     engineType: EngineType
     nodeId: string
     processStatus: EngineProcessStatus
@@ -89,10 +96,17 @@ export type EngineUpdateAvailable = {
     currentVersion: string
     latestVersion: string
     releaseUrl: string
+    /** Present when the owning engine manager supports cluster-wide dismissal. */
+    noticeDismissed?: boolean
 } & (
     | { installType: 'managed'; downloadUrl?: string }
     | { installType: 'external'; downloadUrl: string }
 )
+
+export type EngineUpdateNoticeTarget = Pick<
+    EngineUpdateAvailable,
+    'nodeId' | 'engineType' | 'latestVersion'
+>
 
 export interface EngineModels {
     engineType: EngineType

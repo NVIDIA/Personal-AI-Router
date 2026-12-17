@@ -276,6 +276,15 @@ func (m *Manager) handleMessage(ctx context.Context, msg *Message) {
 			m.respondOrErr(msg, engineUpdateResult{UpdateAvailable: update}, err)
 		}()
 
+	case "engine:dismiss-update-notice":
+		var p engineUpdateRequest
+		if !m.parse(msg, &p) || !m.validUpdateEngine(msg, p.Engine) {
+			return
+		}
+		go func() {
+			m.respondOrErr(msg, nil, m.exec.DismissUpdateNotice(p.Engine, p.LatestVersion))
+		}()
+
 	// Removes the engines PAIR installed. Long-running — each engine goes
 	// through the full uninstall — so it runs off the read loop like the other
 	// lifecycle operations.
@@ -375,7 +384,7 @@ func (m *Manager) handleMessage(ctx context.Context, msg *Message) {
 		go func() { m.respondOrErr(msg, nil, wait(ctx)) }()
 
 	case "engine:remote-get-installed", "engine:remote-install", "engine:remote-pull-model",
-		"engine:remote-check-updates", "engine:remote-update",
+		"engine:remote-check-updates", "engine:remote-update", "engine:remote-dismiss-update-notice",
 		"engine:remote-load-model", "engine:remote-unload-model", "engine:remote-delete-model", "engine:remote-cancel-pull",
 		"engine:remote-start", "engine:remote-stop":
 		// Place a remote pull, and a cancel chasing one, here for the same
@@ -484,6 +493,10 @@ func (m *Manager) runOp(ctx context.Context, msg *Message) {
 		err = nil
 	}
 	if err != nil {
+		if retryAt := githubUpdateRetryAt(err); msg.Method == "engine:update" && retryAt != 0 {
+			m.codec.RespondErrorData(msg.ID, -32000, err.Error(), map[string]int64{"retryAt": retryAt})
+			return
+		}
 		m.codec.RespondError(msg.ID, -32000, err.Error())
 		return
 	}

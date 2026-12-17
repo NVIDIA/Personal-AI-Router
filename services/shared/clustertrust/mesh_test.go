@@ -26,8 +26,8 @@ func writeIdentity(t *testing.T, dir string, certPEM, keyPEM []byte) {
 }
 
 func TestMesh_VerifyPeerCertificateUsesCurrentExactPin(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "22222222-2222-4222-8222-222222222222"
+	const peerUUID = "11111111-1111-4111-8111-111111111111"
 
 	selfPEM, selfKey, _ := genLeaf(t, selfUUID)
 	peerPEM, _, peerDER := genLeaf(t, peerUUID)
@@ -38,7 +38,7 @@ func TestMesh_VerifyPeerCertificateUsesCurrentExactPin(t *testing.T) {
 	replacement, err := x509.ParseCertificate(replacementDER)
 	require.NoError(t, err)
 	require.True(t, mesh.VerifyPeerCertificate(peerUUID, peer))
-	assert.False(t, mesh.VerifyPeerCertificate("another-peer", peer))
+	assert.False(t, mesh.VerifyPeerCertificate("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", peer))
 	assert.False(t, mesh.VerifyPeerCertificate(peerUUID, replacement))
 	assert.False(t, mesh.VerifyPeerCertificate(peerUUID, nil))
 	writePin(t, mesh.dir, peerUUID, string(replacementPEM))
@@ -54,8 +54,8 @@ func TestMesh_VerifyPeerCertificateUsesCurrentExactPin(t *testing.T) {
 // cached results cannot survive membership or certificate changes. Unchanged
 // authorization keeps the ID stable, and removing authorization leaves no ID.
 func TestMesh_PeerRecordIDChangesWithAuthorization(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "22222222-2222-4222-8222-222222222222"
+	const peerUUID = "11111111-1111-4111-8111-111111111111"
 	const clusterID = "cluster"
 
 	selfPEM, selfKey, _ := genLeaf(t, selfUUID)
@@ -123,8 +123,8 @@ func TestMesh_PeerRecordIDChangesWithAuthorization(t *testing.T) {
 // Existing local membership and peer record IDs must survive until a later
 // successful read can establish whether authorization changed.
 func TestMesh_PreservesAuthorizationWhenAdmissionReadFails(t *testing.T) {
-	const selfUUID = "self"
-	const peerUUID = "peer"
+	const selfUUID = "22222222-2222-4222-8222-222222222222"
+	const peerUUID = "11111111-1111-4111-8111-111111111111"
 	const clusterID = "cluster"
 
 	test := func(name, principal string, pins map[string]string) {
@@ -166,7 +166,7 @@ func TestMesh_PreservesAuthorizationWhenAdmissionReadFails(t *testing.T) {
 }
 
 func TestMesh_ClearsAdmissionWhenFileIsAbsentOrInvalid(t *testing.T) {
-	const selfUUID = "self"
+	const selfUUID = "22222222-2222-4222-8222-222222222222"
 	const clusterID = "cluster"
 
 	test := func(name string, change func(*testing.T, string)) {
@@ -237,9 +237,9 @@ func TestMeshOpen_LeavesUnclusteredNodesWithoutPeerAuthorization(t *testing.T) {
 // any-pin client works, and a node that completes the handshake but isn't
 // pinned by the server is rejected at the gate.
 func TestMeshGate_RequiresMembershipAndPinnedIdentity(t *testing.T) {
-	const selfUUID = "uuid-self"
-	const peerUUID = "uuid-peer"
-	const strangerUUID = "uuid-stranger"
+	const selfUUID = "22222222-2222-4222-8222-222222222222"
+	const peerUUID = "11111111-1111-4111-8111-111111111111"
+	const strangerUUID = "88888888-8888-4888-8888-888888888888"
 
 	selfPEM, selfKey, _ := genLeaf(t, selfUUID)
 	peerPEM, peerKey, _ := genLeaf(t, peerUUID)
@@ -316,8 +316,8 @@ func TestMeshGate_RequiresMembershipAndPinnedIdentity(t *testing.T) {
 // cluster dir is populated a peer handshake is refused; afterwards the very same
 // listener serves the pinned mTLS surface, with no rebind and no restart.
 func TestMeshServerTLSConfig_TracksMembershipOnExistingListener(t *testing.T) {
-	const selfUUID = "uuid-self"
-	const peerUUID = "uuid-peer"
+	const selfUUID = "22222222-2222-4222-8222-222222222222"
+	const peerUUID = "11111111-1111-4111-8111-111111111111"
 
 	selfDir := t.TempDir()
 	selfPEM, selfKey, _ := genLeaf(t, selfUUID)

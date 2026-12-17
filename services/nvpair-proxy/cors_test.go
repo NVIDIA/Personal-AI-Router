@@ -293,8 +293,8 @@ func TestCORSModelList_StripsCredentialsAndDoesNotRedirect(t *testing.T) {
 func TestCORSPairedIngress_PreservesPolicyAndIsTerminal(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, tc engineCase) {
 		aDir, bDir := t.TempDir(), t.TempDir()
-		clustertrusttest.Join(t, aDir, "cluster", "a")
-		clustertrusttest.Join(t, bDir, "cluster", "b")
+		clustertrusttest.Join(t, aDir, "cluster", "37b55f38-325a-407c-864b-5ecb8782d54f")
+		clustertrusttest.Join(t, bDir, "cluster", "871886d5-de9a-4cca-858e-c52a0d077362")
 		pin := func(dst, src, id string) {
 			t.Helper()
 			pem, err := os.ReadFile(filepath.Join(src, "node.crt"))
@@ -304,8 +304,8 @@ func TestCORSPairedIngress_PreservesPolicyAndIsTerminal(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(dst, "trusted"), 0700))
 			require.NoError(t, os.WriteFile(filepath.Join(dst, "trusted", id+".json"), body, 0600))
 		}
-		pin(aDir, bDir, "b")
-		pin(bDir, aDir, "a")
+		pin(aDir, bDir, "871886d5-de9a-4cca-858e-c52a0d077362")
+		pin(bDir, aDir, "37b55f38-325a-407c-864b-5ecb8782d54f")
 		local := corsEngine(t, tc, "http://app.test", 200)
 		defer local.Close()
 		var unexpected atomic.Int32
@@ -321,8 +321,8 @@ func TestCORSPairedIngress_PreservesPolicyAndIsTerminal(t *testing.T) {
 		defer ingress.Close()
 		caller := testProxy(tc.profile, NewDiscovery(), tc.profile.StandalonePort).soleFacade()
 		caller.host.mesh = clustertrust.Open(aDir)
-		n := nodeFor(t, "peer", ingress.URL)
-		n.ClusterUUID = "b"
+		n := nodeFor(t, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", ingress.URL)
+		n.ClusterUUID = "871886d5-de9a-4cca-858e-c52a0d077362"
 		caller.discovery.SetSubscribed([]Node{n})
 		for _, origin := range []string{"http://app.test", "http://denied.test"} {
 			for _, method := range []string{"OPTIONS", "GET"} {

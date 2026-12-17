@@ -20,7 +20,7 @@ import (
 // None of those claims may bypass verification to create an inference target.
 func TestSubscribedToNode_RejectsUnverifiedLoopbackClaims(t *testing.T) {
 	node := noderec.DirectoryNode{
-		HostUUID:             "self",
+		HostUUID:             "590f53e8-6998-47c6-8a49-8cc11a4cbe63",
 		IP:                   "127.0.0.1",
 		Trusted:              true,
 		IdentityVerification: noderec.IdentityUnverified,
@@ -42,7 +42,7 @@ func TestSubscribedToNode_RejectsUnverifiedOrUntrustedPeers(t *testing.T) {
 	test := func(name string, verification noderec.IdentityVerification, trusted bool) {
 		t.Run(name, func(t *testing.T) {
 			node := noderec.DirectoryNode{
-				HostUUID:             "peer",
+				HostUUID:             "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e",
 				IP:                   "192.0.2.20",
 				IdentityVerification: verification,
 				Trusted:              trusted,
@@ -64,7 +64,7 @@ func TestSubscribedToNode_RejectsUnverifiedOrUntrustedPeers(t *testing.T) {
 // The owned local record is eligible before joining a cluster, so it does not
 // need a remote peer pin or the corresponding trusted flag to remain routable.
 func TestSubscribedToNode_AcceptsLocalRecordsWithoutPeerTrust(t *testing.T) {
-	const hostUUID = "self"
+	const hostUUID = "590f53e8-6998-47c6-8a49-8cc11a4cbe63"
 	const enginePort = 11434
 	profile, ok := profileFor("ollama")
 	require.True(t, ok)

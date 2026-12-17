@@ -476,6 +476,25 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 	// Ollama-shape model API (stateful).
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		version, err := os.ReadFile(os.Args[0] + ".version")
+		if err == nil {
+			_ = json.NewEncoder(w).Encode(map[string]string{"version": strings.TrimSpace(string(version))})
+		}
+	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
+		version, err := os.ReadFile(os.Args[0] + ".version-output")
+		var build int
+		if err == nil {
+			value := strings.TrimPrefix(string(version), "version: ")
+			if _, tagged, ok := strings.Cut(value, "(build "); ok {
+				value = tagged
+			}
+			if _, err := fmt.Sscanf(value, "%d", &build); err == nil {
+				_ = json.NewEncoder(w).Encode(map[string]string{"role": "router", "build_info": fmt.Sprintf("b%d-test", build)})
+			}
+		}
+	})
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, r *http.Request) {
 		ms := make([]map[string]string, 0)
 		for _, n := range modelNames() {

@@ -32,11 +32,15 @@ func managedOllamaBinary(st *engineState, binPath string) bool {
 	if env == nil {
 		env = os.Environ()
 	}
+	return modelStoresOutsideInstall(st, ollamaBlobsDir(st), ollamaStoreForEnvironment(env))
+}
+
+func ollamaStoreForEnvironment(env []string) string {
 	configuredStore := strings.Trim(strings.TrimSpace(environmentValue(env, "OLLAMA_MODELS")), `"'`)
 	if configuredStore == "" {
 		configuredStore = filepath.Join(environmentValue(env, homeVariable()), ".ollama", "models")
 	}
-	return modelStoresOutsideInstall(st, ollamaBlobsDir(st), configuredStore)
+	return configuredStore
 }
 
 // UpdateOllama stages a checksum-verified archive before replacing the
