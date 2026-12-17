@@ -263,3 +263,32 @@ describe('enabled vLLM before model selection', () => {
         expect(html).not.toContain('Start engine to see models')
     })
 })
+
+/**
+ * The banner tells the user the engine is enabled but nothing is loaded, and points
+ * at the PAIR endpoint that loads one on request. That state is the engine's own
+ * `awaiting-model` report, which only an engine with the `startsAwaitingModel`
+ * capability can send: the others either run with nothing loaded (Ollama, LM
+ * Studio) or start on a model the launch arguments already name (Strata).
+ */
+describe('the no-model-loaded banner follows the capability', () => {
+    function bannerFor(type: EngineType): string {
+        return renderToStaticMarkup(
+            createElement(ModelManager, {
+                backend: engineInfo(type, { processStatus: 'awaiting-model' }),
+                nodeId: 'local-node'
+            })
+        )
+    }
+
+    it('warns for vLLM, which waits on the choice', () => {
+        expect(bannerFor('vllm')).toContain('No model loaded.')
+    })
+
+    it.each(['ollama', 'lm-studio', 'llama-cpp', 'strata'] as const)(
+        'stays quiet for %s, which never waits on a choice',
+        engineType => {
+            expect(bannerFor(engineType)).not.toContain('No model loaded.')
+        }
+    )
+})

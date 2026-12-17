@@ -12,6 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -547,4 +550,50 @@ func TestPullModelStream_RejectsOllamaNDJSONError(t *testing.T) {
 	t.Cleanup(cancel)
 	_, err = ex.PullModelStream(ctx, m.Engine, "missing:latest", nil)
 	require.ErrorContains(t, err, "model not found")
+}
+
+// TestPullModel_StrataNamesBothHalvesOfTheModel pins the pair a Strata pull is
+// built from. The engine's own catalog lists models as "family/quant", and one
+// quantization belongs to several families -- Q8_0 is offered by three of them,
+// and `strata launch --model Q8_0` with no family silently picks one. So a pull
+// has to carry the family the person chose and refuse a name that does not say
+// which family it means, rather than guess one and download something else.
+func TestPullModel_StrataNamesBothHalvesOfTheModel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this recorder is a POSIX shell script, as in TestCLIActions_RunTheDetectedCLI")
+	}
+	hostKey := runtime.GOOS + "/" + runtime.GOARCH
+	dir := t.TempDir()
+	managed := filepath.Join(dir, "managed", "strata")
+	userInstall := filepath.Join(dir, "user", "strata")
+	record := filepath.Join(dir, "argv.log")
+	require.NoError(t, os.MkdirAll(filepath.Dir(userInstall), 0o755))
+	require.NoError(t, os.WriteFile(userInstall,
+		[]byte(strings.Replace(recordScript, "@RECORD@", record, 1)), 0o755))
+
+	m := commandModeCLIManifest(hostKey, managed, userInstall)
+	m.Actions[pullModelAction] = Action{Cmd: []string{
+		"{cli}", "install", "--yes", "--family", "{family}", "--model", "{model}", "--no-start", "--no-browser",
+	}}
+	e := newTestExecutor(t, m)
+	found, err := e.Detect("strata")
+	require.NoError(t, err)
+	require.True(t, found, "the stand-in CLI has to be detected as an install")
+
+	t.Run("the id arrives as the two arguments the CLI takes", func(t *testing.T) {
+		_, err := e.PullModelStream(t.Context(), "strata", "unsloth/Q8_0", nil)
+		require.NoError(t, err, "pull")
+		line := loggedArgvLine(t, record)
+		assert.Contains(t, line, "--family unsloth --model Q8_0",
+			"a pull of one family's quantization must not name another's: %s", line)
+	})
+
+	t.Run("a name that does not say which family is refused", func(t *testing.T) {
+		require.NoError(t, os.Remove(record))
+		_, err := e.PullModelStream(t.Context(), "strata", "Q8_0", nil)
+		require.ErrorContains(t, err, "family", "the refusal says what is missing: %v", err)
+		_, statErr := os.Stat(record)
+		require.ErrorIs(t, statErr, os.ErrNotExist,
+			"refusing must happen before anything is fetched, not after the CLI ran")
+	})
 }

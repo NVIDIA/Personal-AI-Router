@@ -135,6 +135,10 @@ func NewManager(codec *Codec, exec *Executor, mesh *clustertrust.Mesh) *Manager 
 		defer state.mu.Unlock()
 		return modelSource(state.plat.Runtime), nil
 	}
+	// Strata's catalog is the installed engine's own answer, which is only
+	// worth anything if it comes from the executable a download would actually
+	// run -- the same CLI detection found.
+	m.catalog.strataSource = exec.strataCatalogModels
 	exec.settingsParent = m.settingsRelay.call
 	return m
 }

@@ -514,7 +514,9 @@ port it listens on.
 PAIR does not assume it installed the engine. Detection checks the manifest's
 known install locations for each engine, so an Ollama or LM Studio you installed
 yourself is found where it already is. "Installing" an engine that is already
-present downloads nothing and reports it as installed.
+present downloads nothing and reports it as installed. **Strata** is found by the
+same rule and is the one engine PAIR never installs: with no Strata on the
+machine, an install attempt fails instead of downloading one.
 
 llama.cpp uses PAIR's managed router rather than an arbitrary existing server.
 Its readiness check requires the listener to identify itself as a router, so a
@@ -543,6 +545,20 @@ the engine moves behind it. Ollama moves to `11435` and upwards, and LM Studio
 moves to `1235` and upwards. The managed llama.cpp router stays on `8081` while its facade takes
 `8080`. Existing clients keep working untouched and transparently gain the cluster.
 
+Strata is the exception, because its stock client port is `8080` too and
+llama.cpp's facade already claims it, and no two engines may share a facade port.
+So Strata's facade is a port of PAIR's own, `17830`, and a PAIR-managed Strata is
+launched with `--port` from `17832`. Both sit below every platform's dynamic-port
+range (Linux starts at `32768`, Windows and macOS at `49152`), so the address PAIR
+hands out is not one an unrelated program may be holding for a moment. They are
+deliberately not near the `47831` Strata's app uses, however natural that looked:
+the app takes `47831` for its window and `47831+1` and `47831+2` for its share and
+tunnel listeners, so a PAIR port there would move every time a person turned on
+Strata's sharing. PAIR deliberately leaves `8080` unclaimed for
+Strata rather than forcing a second listener onto it, so it never relocates a
+`strata launch` you started yourself: it finds that instance on whatever port
+Strata is serving, and PAIR's own clients still reach it through `17830`.
+
 This is also what makes the engine unreachable from outside. Engines PAIR starts
 bind to loopback, so the only network-facing listener is the proxy, which is where
 cluster authentication lives.
@@ -561,6 +577,10 @@ The rearrangement is conditional, and PAIR yields rather than fights:
   would be to kill its process. Ollama works this way. Where the engine publishes
   an official stop command, as LM Studio does with `lms server stop`, PAIR can use
   that command to stop it and bring it back on the configured port.
+- A **Strata** PAIR found already serving is declined outright. PAIR lists it as
+  running on the port it found it on, and attempts neither Stop nor a port
+  change: that launch is not PAIR's, and its model, port and reachability belong
+  to whoever started it.
 - If the engine is already running on the compatibility port, PAIR does not take
   that port. The proxy stays where it is and the takeover is reported as blocked.
 - If anything else holds the port, the outcome is the same. PAIR steers the proxy
@@ -581,6 +601,8 @@ A default installation listens on these ports:
 | `11434` | Ollama-compatible proxy (Ollama itself moves to `11435`+) |
 | `1234` | OpenAI-compatible proxy (LM Studio moves to `1235`+) |
 | `8080` | OpenAI-compatible llama.cpp proxy (managed router on `8081`) |
+| `8000` | OpenAI-compatible vLLM proxy (managed vLLM on `8001`) |
+| `17830` | OpenAI-compatible Strata proxy (a PAIR-managed Strata on `17832`; Strata's own `8080` default stays llama.cpp's, and `47831` stays Strata's app) |
 | `14318` | Public hardware displays and peer node inventory |
 | `14319` | Service-error synchronization between nodes |
 | `14320` | Workload propagation between nodes |
