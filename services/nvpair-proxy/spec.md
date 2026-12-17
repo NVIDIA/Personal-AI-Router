@@ -769,8 +769,9 @@ model can also be confirmed by engine-manager without taking its launch operatio
 lock; an overlapping lifecycle change falls back to the locked admission path.
 
 A per-facade gate allows concurrent same-model local inference and FIFO groups
-for different models. Admission spans the complete response, including streams;
-only after existing responses finish can another model be prepared. Both local
+for different models. If cancelling a queued switch puts requests for the active
+model at the front of the queue, they can start immediately. A switch waits
+for all active responses, including streams, to finish. Both local
 requests and terminal pinned-mTLS ingress use this gate. The terminal ingress
 still never routes onward. Preparation has a bounded 10-minute allowance before
 ordinary inference begins. Local and peer requests share the standard transport
