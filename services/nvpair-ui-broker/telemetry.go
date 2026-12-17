@@ -64,9 +64,8 @@ func newTelemetryCache() *telemetryCache {
 	return &telemetryCache{nodes: make(map[string]telemetrySources)}
 }
 
-// Upsert records one source's latest observation and returns the source-aware
-// projection to forward. Scanner is authoritative while present; manual
-// telemetry is the fallback for nodes without a scanner claim.
+// Upsert caches both sources and returns a sample to forward only when the
+// new observation is preferred. Scanner takes precedence over manual telemetry.
 func (c *telemetryCache) Upsert(source nodeSource, value noderec.NodeTelemetry, receivedAt, now time.Time) (noderec.NodeTelemetry, bool) {
 	if value.HostUUID == "" {
 		return noderec.NodeTelemetry{}, false
@@ -80,17 +79,18 @@ func (c *telemetryCache) Upsert(source nodeSource, value noderec.NodeTelemetry, 
 	sources := c.nodes[value.HostUUID]
 	sources.setSource(source, &observation)
 	c.nodes[value.HostUUID] = sources
-	projected, ok := sources.projected()
+	projected, _ := sources.projected()
 	c.mu.Unlock()
-	if !ok {
+	// Compare observations by identity. Two new readings with identical
+	// utilization still count as two samples in the scheduler.
+	if projected != &observation {
 		return noderec.NodeTelemetry{}, false
 	}
 	return observedTelemetryAt(*projected, now), true
 }
 
-// Remove drops one source. If another source survives, its current projection
-// is returned; otherwise an invalid observation is returned so the scheduler can
-// immediately clear the departed node instead of waiting for freshness expiry.
+// Remove drops one source. Only removing the preferred source sends the
+// scheduler a fallback sample or an invalidation if no source remains.
 func (c *telemetryCache) Remove(hostUUID string, source nodeSource, now time.Time) (noderec.NodeTelemetry, bool) {
 	if hostUUID == "" {
 		return noderec.NodeTelemetry{}, false
@@ -101,6 +101,7 @@ func (c *telemetryCache) Remove(hostUUID string, source nodeSource, now time.Tim
 		c.mu.Unlock()
 		return noderec.NodeTelemetry{}, false
 	}
+	previous, _ := sources.projected()
 	sources.setSource(source, nil)
 	projected, survives := sources.projected()
 	if survives {
@@ -109,6 +110,9 @@ func (c *telemetryCache) Remove(hostUUID string, source nodeSource, now time.Tim
 		delete(c.nodes, hostUUID)
 	}
 	c.mu.Unlock()
+	if projected == previous {
+		return noderec.NodeTelemetry{}, false
+	}
 	if !survives {
 		return noderec.NodeTelemetry{HostUUID: hostUUID}, true
 	}
