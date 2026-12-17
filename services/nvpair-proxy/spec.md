@@ -614,6 +614,9 @@ pin on a node that has left both overlays is cleared with
 A reservation is one in-flight dispatch this process has made since the last
 scheduler snapshot. Estimated load for a node is
 `pending + gpuPressure + reservations`, the first two from the scheduler.
+Among eligible candidates with the same estimated load and cooldown status,
+the proxy prefers a node already serving the requested model from memory.
+Scheduler order breaks any remaining tie.
 
 - **Taken** when a candidate is chosen, unless an eligible manual pin applies,
   and re-taken through the same path on each retry round (§5.1).
