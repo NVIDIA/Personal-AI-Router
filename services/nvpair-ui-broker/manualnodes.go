@@ -64,9 +64,18 @@ func (s manualNodeStatus) withoutVerification() manualNodeStatus {
 }
 
 type manualNodeStatusEntry struct {
-	key        string
-	status     manualNodeStatus
-	receivedAt time.Time
+	key              string
+	status           manualNodeStatus
+	receivedAt       time.Time
+	peerHostUUID     string
+	peerBindingSaved bool
+	peerHint         noderec.ManualPeerHint
+}
+
+func (e manualNodeStatusEntry) enriched() EnrichedNode {
+	node := manualToEnriched(e.status, e.receivedAt)
+	node.manualPeerHostUUID = e.peerHostUUID
+	return node
 }
 
 // manualNodeRemoveParams distinguishes a worker entry ID from a broker node key.
@@ -77,11 +86,12 @@ type manualNodeRemoveParams struct {
 }
 
 type persistedManualNode struct {
-	ID      string `json:"id,omitempty"`
-	Address string `json:"address"`
-	Name    string `json:"name,omitempty"`
-	TLSPort int    `json:"tls_port,omitempty"`
-	MTLS    bool   `json:"mtls,omitempty"`
+	ID           string `json:"id,omitempty"`
+	Address      string `json:"address"`
+	Name         string `json:"name,omitempty"`
+	TLSPort      int    `json:"tls_port,omitempty"`
+	MTLS         bool   `json:"mtls,omitempty"`
+	PeerHostUUID string `json:"peerHostUuid,omitempty"`
 }
 
 func (e persistedManualNode) key() string {
@@ -158,9 +168,16 @@ func (b *Broker) persistManualNode(entry persistedManualNode) error {
 	if err != nil {
 		return err
 	}
+	// Only the broker can set a peer binding, using an accepted proof.
+	b.manualMu.Lock()
+	entry.PeerHostUUID = b.manualNodeStatuses[entry.ID].peerHostUUID
+	b.manualMu.Unlock()
 	replaced := false
 	for i := range entries {
 		if entries[i].key() == entry.key() {
+			if entries[i].PeerHostUUID != "" {
+				entry.PeerHostUUID = entries[i].PeerHostUUID
+			}
 			entries[i] = entry
 			replaced = true
 			break
@@ -170,6 +187,54 @@ func (b *Broker) persistManualNode(entry persistedManualNode) error {
 		entries = append(entries, entry)
 	}
 	return writePersistedManualNodes(b.manualNodesConfigPath, entries)
+}
+
+// persistManualPeerBinding associates a saved alias with the first PAIR peer
+// it authenticated. Removal or a proof for a superseded address cannot create
+// or modify an entry. A proof arriving during node/add is saved by that add.
+func (b *Broker) persistManualPeerBinding(status manualNodeStatus) (bool, error) {
+	if b.manualNodesConfigPath == "" {
+		return false, nil
+	}
+	b.manualPersistMu.Lock()
+	defer b.manualPersistMu.Unlock()
+	entries, err := loadPersistedManualNodes(b.manualNodesConfigPath)
+	if err != nil {
+		return false, err
+	}
+	for i := range entries {
+		entry := &entries[i]
+		if entry.key() != status.ID || entry.Address != status.Address {
+			continue
+		}
+		if entry.PeerHostUUID == "" {
+			entry.PeerHostUUID = status.HostUUID
+			err := writePersistedManualNodes(b.manualNodesConfigPath, entries)
+			return err == nil, err
+		}
+		return entry.PeerHostUUID == status.HostUUID, nil
+	}
+	return false, nil
+}
+
+// applyManualEntryChange retires the old endpoint as soon as the worker accepts
+// an edit. If the new endpoint already reported a probe, keep that observation.
+func (b *Broker) applyManualEntryChange(worker *rpcWorker, status manualNodeStatus) {
+	if status.ID == "" || status.Address == "" || status.NodeInfoPort == 0 {
+		return
+	}
+	b.discoveryMu.Lock()
+	defer b.discoveryMu.Unlock()
+	if b.getManualNodes() != worker {
+		return
+	}
+	b.manualMu.Lock()
+	previous, exists := b.manualNodeStatuses[status.ID]
+	b.manualMu.Unlock()
+	if exists && previous.status.ID != "" &&
+		(previous.status.Address != status.Address || previous.status.NodeInfoPort != status.NodeInfoPort) {
+		b.upsertManualNode(status)
+	}
 }
 
 func (b *Broker) removePersistedManualNode(id string) error {
@@ -188,17 +253,36 @@ func (b *Broker) removePersistedManualNode(id string) error {
 	return writePersistedManualNodes(b.manualNodesConfigPath, out)
 }
 
-func (b *Broker) replayPersistedManualNodes(worker *rpcWorker) {
+// restoreManualNodes loads saved bindings before publishing the worker handle.
+// Otherwise a concurrent add could probe an already-bound alias as standalone.
+func (b *Broker) restoreManualNodes(worker *rpcWorker) {
 	b.manualMutationMu.Lock()
-	defer b.manualMutationMu.Unlock()
 	b.manualPersistMu.Lock()
 	entries, err := loadPersistedManualNodes(b.manualNodesConfigPath)
 	b.manualPersistMu.Unlock()
+
+	b.discoveryMu.Lock()
+	b.manualMu.Lock()
+	for _, entry := range entries {
+		if _, exists := b.manualNodeStatuses[entry.key()]; !exists && entry.PeerHostUUID != "" {
+			b.manualNodeStatuses[entry.key()] = manualNodeStatusEntry{peerHostUUID: entry.PeerHostUUID, peerBindingSaved: true}
+		}
+	}
+	b.manualMu.Unlock()
+	b.setManualNodes(worker)
+	b.discoveryMu.Unlock()
 	if err != nil {
+		b.manualMutationMu.Unlock()
 		slog.Warn("failed to load persisted manual nodes", "err", err)
 		return
 	}
+	go b.replayPersistedManualNodes(worker, entries)
+}
+
+func (b *Broker) replayPersistedManualNodes(worker *rpcWorker, entries []persistedManualNode) {
+	defer b.manualMutationMu.Unlock()
 	for _, entry := range entries {
+		entry.PeerHostUUID = "" // The binding belongs to broker configuration only.
 		params, err := json.Marshal(entry)
 		if err != nil {
 			continue
@@ -211,12 +295,59 @@ func (b *Broker) replayPersistedManualNodes(worker *rpcWorker) {
 	}
 }
 
+// publishManualPeerHints sends manual and roster endpoints for current pins.
+// Callers hold discoveryMu to order complete snapshots with removals
+// and scanner replacement.
+func (b *Broker) publishManualPeerHints() {
+	scanner := b.getScanner()
+	if scanner == nil {
+		return
+	}
+	mesh := b.currentDiscoveryMesh()
+	mesh.Refresh()
+	hints := make([]noderec.ManualPeerHint, 0)
+	for _, hint := range b.rosterPeerHints {
+		if hint.DiscoveryRecordID == mesh.PeerRecordID(hint.HostUUID) {
+			hints = append(hints, hint)
+		}
+	}
+	b.manualMu.Lock()
+	for _, entry := range b.manualNodeStatuses {
+		hint := entry.peerHint
+		if hint.DiscoveryRecordID != "" && hint.DiscoveryRecordID == mesh.PeerRecordID(hint.HostUUID) {
+			hints = append(hints, hint)
+		}
+		// A saved alias may use a custom node-info port outside the peer's
+		// service block. Try that port on its new roster address as well.
+		if roster, ok := b.rosterPeerHints[entry.peerHostUUID]; ok && entry.status.NodeInfoPort > 0 &&
+			roster.DiscoveryRecordID == mesh.PeerRecordID(entry.peerHostUUID) {
+			roster.NodeInfoPort = entry.status.NodeInfoPort
+			hints = append(hints, roster)
+		}
+	}
+	b.manualMu.Unlock()
+	slices.SortFunc(hints, func(a, b noderec.ManualPeerHint) int {
+		return cmp.Or(cmp.Compare(a.HostUUID, b.HostUUID), cmp.Compare(a.Address, b.Address), cmp.Compare(a.NodeInfoPort, b.NodeInfoPort))
+	})
+	scanner.queueManualPeerHints(slices.Compact(hints))
+}
+
 // manualAliasForKey resolves only broker node keys. A matching entry ID cannot
 // take precedence over another entry's node key. No match returns an empty ID.
 func (b *Broker) manualAliasForKey(key string) string {
 	b.manualMu.Lock()
 	defer b.manualMu.Unlock()
-	id, _, _ := b.survivingAliasLocked(key)
+	id, _, hasCurrentAlias := b.survivingAliasLocked(key)
+	if !hasCurrentAlias && key != "" {
+		for candidate, entry := range b.manualNodeStatuses {
+			if entry.peerHostUUID == key && (id == "" || candidate < id) {
+				id = candidate
+			}
+		}
+		if id != "" && !b.store.verifiedSource(key, sourceScanner) {
+			return ""
+		}
+	}
 	return id
 }
 
@@ -238,7 +369,7 @@ func manualNodeTelemetry(status manualNodeStatus, hostUUID string) noderec.NodeT
 // manualToEnriched projects a manual node's status onto the EnrichedNode
 // the discovery store holds, so manual nodes share the single
 // discovery:get-nodes / discovery:nodes-changed snapshot with mDNS nodes.
-// Port is the node-info HTTPS port the prober attempted; scanner uses the
+// Port is populated only for an authenticated node-info response; scanner uses the
 // advertised ni port for discovered nodes. The user-entered address
 // becomes the node's host/address so the snapshot's ipAddress projection
 // can resolve it when the address is an IP literal.
@@ -260,11 +391,11 @@ func manualToEnriched(s manualNodeStatus, receivedAt time.Time) EnrichedNode {
 		ID:                   s.ID,
 		HostUUID:             hostUUID,
 		Host:                 s.Address,
-		Port:                 s.NodeInfoPort,
 		Models:               mergeModels(s.OllamaModels, s.LMStudioModels),
 		ModelsByEngine:       manualModelsByEngine(s),
 	}
 	if s.IdentityVerification == noderec.IdentityPinned {
+		en.Port = s.NodeInfoPort
 		en.DiscoveryRecordID = s.DiscoveryRecordID
 		en.Trusted = true
 		en.Clustered = true
@@ -365,17 +496,8 @@ type manualProxyBridge struct {
 	sending  bool
 }
 
-// bridgeManualNode keeps every supervised proxy's manual-node set in step with
-// a manual node's per-engine reachability: a node whose Ollama is up is bridged
-// into ollama-proxy and one whose LM Studio is up into lmstudio-proxy
-// (idempotent — each proxy upserts on a repeat), while an engine that is not
-// (or no longer) reachable is removed from its proxy. Desired targets are kept
-// while a proxy is unavailable and replayed after its replacement starts.
-//
-// Manual nodes are, by definition, the nodes that never appear in the discovery
-// relay's snapshots — they advertise no _nvpair-node record for the scanner
-// daemon to carry — so without this explicit add the proxies can't route
-// inference to them even though both workers are broker-owned.
+// bridgeManualNode publishes explicit standalone engine targets. PAIR peers
+// reach the proxies through the scanner's authenticated service directory.
 func (b *Broker) bridgeManualNode(s manualNodeStatus, key string) {
 	b.bridgeToProxy(ollamaProxyProfile, s, key, s.OllamaUp, s.OllamaPort, s.OllamaModels)
 	b.bridgeToProxy(lmstudioProxyProfile, s, key, s.LMStudioUp, s.LMStudioPort, s.LMStudioModels)

@@ -47,11 +47,24 @@ type pairingEnvelope struct {
 	AttemptsRemaining *int `json:"attemptsRemaining,omitempty"`
 }
 
-// runHTTP starts the inter-node listener on the configured port and blocks until
-// ctx is cancelled. The single port carries two transport modes distinguished
+// Bind before accepting RPCs so the callback address in the first invitation
+// always names an active listener, even when the OS chooses the port.
+func (m *Manager) listenHTTP() (net.Listener, error) {
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", m.port))
+	if err != nil {
+		return nil, fmt.Errorf("listen on :%d: %w", m.port, err)
+	}
+	if m.port == 0 {
+		m.port = listener.Addr().(*net.TCPAddr).Port
+	}
+	return listener, nil
+}
+
+// runHTTP serves the inter-node listener until ctx is cancelled.
+// The single port carries two transport modes distinguished
 // by the first byte of each connection (§7.2): the plain-HTTP pairing channel
 // and the mTLS trusted endpoints. See serveSplit (mtls.go).
-func (m *Manager) runHTTP(ctx context.Context) error {
+func (m *Manager) runHTTP(ctx context.Context, listener net.Listener) error {
 	pairingMux := http.NewServeMux()
 	pairingMux.HandleFunc(pairingPath, m.handlePairing)
 
@@ -60,10 +73,6 @@ func (m *Manager) runHTTP(ctx context.Context) error {
 	trustedMux.HandleFunc(membersRemovePath, m.handleMembersRemove)
 	trustedMux.HandleFunc(rosterPath, m.handleRoster)
 
-	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", m.port))
-	if err != nil {
-		return fmt.Errorf("listen on :%d: %w", m.port, err)
-	}
 	log.Printf("inter-node server listening on :%d (plain pairing + mTLS trusted)", m.port)
 	return m.serveSplit(ctx, listener, pairingMux, trustedMux)
 }
@@ -680,13 +689,10 @@ func (m *Manager) onInviterPaired(inviteID string, sess *pairingSession) error {
 	}
 	// Reconcile address: take the joiner's advertised listening port but prefer
 	// the source IP we actually observed (more reliable than the joiner's own
-	// guess under NAT / multi-homing) for the host. Recording it as an observation
-	// keeps that preference standing: a later roster entry carrying the joiner's
-	// own claim, or another peer's relay of it, must not replace a verified host.
+	// guess under NAT / multi-homing) for the host saved at pairing commit.
 	host, port := splitAddr(pi.Addr, m.port)
 	if sess.peerSrcIP != "" {
 		host = sess.peerSrcIP
-		m.noteObservedPeerHost(pi.NodeUUID, host)
 	}
 	if host != "" {
 		pi.Addr = net.JoinHostPort(host, strconv.Itoa(port))

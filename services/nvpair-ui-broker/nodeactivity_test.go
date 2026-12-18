@@ -28,14 +28,35 @@ import (
 func newTestScannerRelay(t *testing.T, brokerSide io.ReadWriter) *scannerProcess {
 	t.Helper()
 	sp := &scannerProcess{
-		peer:     NewPeer(NewCodec(brokerSide)),
-		activity: make(chan nodeActivityReport, activityQueueDepth),
-		done:     make(chan struct{}),
+		peer:            NewPeer(NewCodec(brokerSide)),
+		activity:        make(chan nodeActivityReport, activityQueueDepth),
+		manualPeerHints: make(chan []noderec.ManualPeerHint, 1),
+		done:            make(chan struct{}),
 	}
 	go sp.peer.Serve(nil, nil)
 	go sp.drainNodeActivity()
 	t.Cleanup(func() { close(sp.done) })
 	return sp
+}
+
+func TestScannerRelay_RetriesPeerHintsWithoutAnotherRosterChange(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() { client.Close(); server.Close() })
+	scanner := newTestScannerRelay(t, client)
+	codec := NewCodec(server)
+	want := []noderec.ManualPeerHint{{HostUUID: "peer", Address: "192.0.2.8", NodeInfoPort: 14318, DiscoveryRecordID: "proof"}}
+	scanner.queueManualPeerHints(want)
+	require.NoError(t, server.SetDeadline(time.Now().Add(3*pushRegisterTimeout)))
+	first, err := codec.Read()
+	require.NoError(t, err)
+	require.NoError(t, codec.RespondError(first.ID, -32000, "temporarily unavailable"))
+	retry, err := codec.Read()
+	require.NoError(t, err)
+	require.Equal(t, noderec.MethodSetManualPeerHints, retry.Method)
+	var got noderec.ManualPeerHintsParams
+	require.NoError(t, json.Unmarshal(retry.Params, &got))
+	require.Equal(t, want, got.Hints)
+	require.NoError(t, codec.Respond(retry.ID, map[string]bool{"ok": true}))
 }
 
 // relayHarness wires a broker to a fake scanner over a pipe and returns the

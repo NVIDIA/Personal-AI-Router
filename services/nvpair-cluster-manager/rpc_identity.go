@@ -20,6 +20,7 @@ func (m *Manager) handleGetNodeID(msg *Message) {
 		"name":            m.identity.Name,
 		"certFingerprint": m.identity.CertFingerprint,
 		"clusterId":       id,
+		"pairingPort":     m.port,
 	})
 }
 
