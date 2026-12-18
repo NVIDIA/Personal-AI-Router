@@ -35,6 +35,33 @@ not send work to the wrong place.
 It misleads *you* when you decide which node should hold a large model, so on
 those systems judge capacity from the machine's own tools rather than from PAIR.
 
+## A GPU's Usage Can Go Unreported
+
+A node lists every GPU it finds even when it cannot read that GPU's counters.
+The node card then shows an em dash instead of a usage percentage and no used
+memory figure, because a reading PAIR never took is not the same claim as a GPU
+sitting idle.
+
+Two things cause it. On Windows, reinstalling or updating the graphics driver
+can reassign the identifier PAIR matches its counters to, which leaves the GPU
+listed while its readings go missing; PAIR re-detects the adapter once that GPU
+sees activity, and the figures come back on their own. Anywhere, a GPU whose
+counters PAIR cannot read — commonly integrated or non-NVIDIA graphics on Linux
+— simply has no usage to report.
+
+**Routing treats the gap as unknown rather than idle.** A node whose GPUs report
+nothing counts as middling load, not as the cluster's most free, so one
+unmeasured GPU cannot quietly take all the traffic. If a node you expect to be
+busy keeps showing an em dash, restart PAIR on that machine and confirm its own
+GPU tools can see the card.
+
+A node running an older PAIR reports no readings in this form at all, so its
+GPUs count as unmeasured and it lands on middling load too. Middling is not the
+same as neutral, though: while the two versions differ, a heavily loaded older
+node counts as middling and a heavily loaded current node counts as busy, so the
+older node wins the comparison and gets work first. It never ranks as the
+cluster's most free. Updating that node restores its GPU-aware ranking.
+
 ## Scheduling Sees Load, Not Capacity
 
 The single scheduling policy ranks nodes by how much work is already queued on

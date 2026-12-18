@@ -185,9 +185,10 @@ func TestRank_CombinesPendingAndGPUPressure(t *testing.T) {
 		"d": 75,
 	} {
 		m.applyTelemetryAt(noderec.NodeTelemetry{
-			HostUUID:          id,
-			GPUUtilizationPct: utilization,
-			TelemetryValid:    true,
+			HostUUID:            id,
+			GPUUtilizationPct:   utilization,
+			GPUUtilizationKnown: true,
+			TelemetryValid:      true,
 		}, now)
 	}
 
@@ -203,14 +204,17 @@ func TestRank_UnknownAndStaleTelemetryUseNeutralPressure(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	m := mgrWith(nopRW{}, []string{"a", "b", "c"})
 	m.applyTelemetryAt(noderec.NodeTelemetry{
-		HostUUID:       "a",
-		TelemetryValid: true,
+		HostUUID:            "a",
+		GPUUtilizationPct:   0,
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
 	}, now)
 	m.applyTelemetryAt(noderec.NodeTelemetry{
-		HostUUID:          "c",
-		GPUUtilizationPct: 100,
-		TelemetryValid:    true,
-		MSSince:           gpuTelemetryFreshness.Milliseconds() + 1,
+		HostUUID:            "c",
+		GPUUtilizationPct:   100,
+		GPUUtilizationKnown: true,
+		TelemetryValid:      true,
+		MSSince:             gpuTelemetryFreshness.Milliseconds() + 1,
 	}, now)
 
 	order, ranks := m.rankAt(now)

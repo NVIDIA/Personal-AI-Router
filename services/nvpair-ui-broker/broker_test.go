@@ -688,7 +688,7 @@ func TestManualNodes_RecordReplacementDiscardsTelemetryBeforeDiscovery(t *testin
 			status := manualNodeStatus{
 				ID: "configured", HostUUID: peerUUID, Address: "192.0.2.20",
 				DiscoveryRecordID: mesh.PeerRecordID(peerUUID), IdentityVerification: noderec.IdentityPinned,
-				TelemetryValid: true, GPUs: []GPUInfo{{UtilizationPercent: oldUtilization}},
+				TelemetryValid: true, GPUs: []GPUInfo{{UtilizationPercent: oldUtilization, UtilizationKnown: true}},
 			}
 			broker.upsertManualNode(status)
 
@@ -697,7 +697,7 @@ func TestManualNodes_RecordReplacementDiscardsTelemetryBeforeDiscovery(t *testin
 			clustertrusttest.WriteAdmission(t, broker.clusterDir, clusterID, admissionEpoch)
 			mesh.Refresh()
 			status.DiscoveryRecordID = mesh.PeerRecordID(peerUUID)
-			status.GPUs = []GPUInfo{{UtilizationPercent: newUtilization}}
+			status.GPUs = []GPUInfo{{UtilizationPercent: newUtilization, UtilizationKnown: true}}
 			params, err := json.Marshal(status)
 			require.NoError(t, err)
 
