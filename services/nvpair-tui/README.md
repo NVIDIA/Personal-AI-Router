@@ -149,8 +149,21 @@ those hardware details.
 GPU utilization includes the sample's age, for example `73% (10m ago)`. Age
 includes time spent cached in services and in the TUI and advances on UI ticks.
 A failed read keeps the last accepted snapshot with its increasing age. A GPU
-without a valid utilization sample shows `--%`; its name and memory capacity
-remain visible. GPU sample age does not describe CPU or system-memory freshness.
+without a valid utilization sample shows `--%`; its name stays visible, and so
+does the memory capacity its line reports — a device line keeps its own
+capacity, while a unified line's capacity is the pool's, reported on the
+system line. GPU sample age does not describe CPU or system-memory freshness.
+
+A memory figure the node did not report shows `--`, with the capacity it did
+report kept beside it. The wire cannot tell an omitted figure from a measured
+zero, so a device genuinely idle at zero reads `--` too. A GPU that draws on the
+same memory the host is using is marked `unified`: its line carries the budget
+the producer publishes for it (`limit 56.0 GiB`) instead of a used / total pair,
+because the pool is measured once, on the system line — and where no budget is
+published, as on a Linux unified host, the line ends after the utilization.
+The system line reads `RAM (shared pool)` whenever any GPU draws on it, so one
+pool never reads as two, and it ends with the host pool's published headroom
+(`29.7 GiB free for a model`) when the producer reports one.
 
 ## Keys
 

@@ -16,11 +16,15 @@ import NodeLabel from './NodeLabel'
 import NodeActive from '@/ui/components/NodeActive/NodeActive'
 import { hasFirstMetrics } from '@/ui/utils/has-first-metrics'
 import type { CpuFallbackInfo, GpuInfo } from '@/ui/types/node-hardware'
-import { formatBytes } from '@/ui/utils/formatters'
 import { CHART_COLORS } from '@/ui/constants/colors'
 import NodePerformance from './NodePerformance'
 import NodeChartLegend from './NodeChartLegend'
 import { buildRadialChartMetrics } from '@/ui/utils/build-radial-chart-metrics'
+import {
+    buildRoutingMemoryMeters,
+    hostPoolPublishedBytes,
+    isGpuOnUnifiedPool
+} from '@/ui/utils/memory-meters'
 import { hasInferenceReadyGpu, isGpuInferenceReady } from '@/ui/utils/gpu-inference'
 import NodeEnginesInline from './NodeEnginesInline'
 import NodeEngineSettings from './NodeEngineSettings'
@@ -64,9 +68,27 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
 
     const metricsReady = hasFirstMetrics(node, nodeMetrics)
 
+    // The node's memory meters: one per inference-ready GPU with a published
+    // ceiling — its own VRAM on a device pool, the pool-derived ceiling on a
+    // pool published `unified` — plus at most one host meter. The legend and
+    // the rings both key off these; the `%→bytes` reconstructions they replace
+    // inferred figures the node never published.
+    const memoryMeters = useMemo(
+        () => buildRoutingMemoryMeters(node.topology, nodeMetrics),
+        [node.topology, nodeMetrics]
+    )
+    const hostMeter = memoryMeters.find(meter => meter.id === 'host')
+
+    // The unified tooltip's capacity source: the host pool's published
+    // `totalBytes`, never the host meter's ceiling — the meter can be absent
+    // because usage was unreported while the pool's capacity is published in
+    // the same payload, and the tooltip must not then claim the capacity is
+    // unreported.
+    const sharedPoolBytes = useMemo(() => hostPoolPublishedBytes(node.topology), [node.topology])
+
     const getLatestValue = (data: { timestamp: number; value: number }[]) => {
         if (data.length === 0) return 0
-        return data[data.length - 1].value ?? 0
+        return data[data.length - 1].value
     }
 
     const gpuInfo: GpuInfo[] = useMemo(() => {
@@ -78,27 +100,25 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
         return node.topology.gpus.flatMap((gpu, index) => {
             if (!isGpuInferenceReady(gpu, node.topology.inferenceHardwareIds)) return []
             const gpuUtilData = nodeMetrics?.gpuUtilization[index]
-            const gpuVramData = nodeMetrics?.gpuVramUsage[index]
 
             return [
                 {
                     id: gpu.id,
                     name: gpu.name,
-                    vramTotal: gpu.vramTotal,
-                    vramTotalFormatted: formatBytes(gpu.vramTotal, 1),
-                    vramUsageFormatted: formatBytes(
-                        (gpu.vramTotal * (gpuVramData ? getLatestValue(gpuVramData.data) : 0)) /
-                            100,
-                        1
-                    ),
-                    vramUsage: gpuVramData ? getLatestValue(gpuVramData.data) : 0,
                     usage: gpuUtilData ? getLatestValue(gpuUtilData.data) : 0,
                     usageColor: getGpuColor(index),
+                    memoryMeter: memoryMeters.find(meter => meter.gpuId === gpu.id),
+                    // The producer's published classification of the pool this
+                    // adapter draws on. The card's legend renders every
+                    // adapter's meter and does not read it; the field exists
+                    // because the shared type carries it, and the panel sets
+                    // its own copy to scope its `vram-<id>` selection check.
+                    onUnifiedPool: isGpuOnUnifiedPool(gpu, node.topology),
                     vramColor: getVramColor(index)
                 }
             ]
         })
-    }, [hasGpu, node, nodeMetrics])
+    }, [hasGpu, node, nodeMetrics, memoryMeters])
 
     // Memoized so the label's segment list keeps a stable identity across
     // renders; NodeLabel observes its segments and would otherwise rebuild the
@@ -107,19 +127,14 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
 
     const cpuFallbackInfo: CpuFallbackInfo | null = useMemo(() => {
         if (hasGpu) return null
-        const ramTotal = node.topology.ram
         const cpuUsage = nodeMetrics ? getLatestValue(nodeMetrics.cpuUtilization) : 0
-        const memUsage = nodeMetrics ? getLatestValue(nodeMetrics.memoryUsage) : 0
         return {
             model: node.topology.cpu.model,
             usage: Math.round(cpuUsage),
             usageColor: CHART_COLORS.CPU,
-            memoryUsage: memUsage,
-            memoryUsageFormatted: formatBytes((ramTotal * memUsage) / 100, 1),
-            memoryTotalFormatted: formatBytes(ramTotal, 1),
-            memoryColor: CHART_COLORS.MEMORY
+            memoryMeter: hostMeter
         }
-    }, [hasGpu, node, nodeMetrics])
+    }, [hasGpu, node, nodeMetrics, hostMeter])
 
     const jobCount = useNodeActiveJobCount(node.id)
 
@@ -240,6 +255,8 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
                                     <NodeChartLegend
                                         gpuInfo={gpuInfo}
                                         cpuFallbackInfo={cpuFallbackInfo}
+                                        memoryMeter={hostMeter}
+                                        sharedPoolBytes={sharedPoolBytes}
                                     />
                                 </Stack>
                             }

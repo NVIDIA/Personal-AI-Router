@@ -104,7 +104,7 @@ function SvgLineChart({
 
             const pts = recent.map((p, i) => ({
                 x: PADDING + i * step,
-                y: PADDING + chartH - (Math.min(p.value ?? 0, yAxisMax) / yAxisMax) * chartH
+                y: PADDING + chartH - (Math.min(p.value, yAxisMax) / yAxisMax) * chartH
             }))
 
             if (pts.length === 0) return { key: ds.key, color: ds.color, line: '', fill: '' }

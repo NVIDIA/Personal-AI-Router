@@ -361,3 +361,66 @@ func TestDirectoryNode_JSONRoundTripPreservesIdentityFields(t *testing.T) {
 	test("authenticated peer record", "peer:host-a", "pinned")
 	test("unverified discovery record", "observation:candidate-a", "unverified")
 }
+
+func TestDecodeNodeInfo_PreservesMemoryPoolsAndPoolIDs(t *testing.T) {
+	// Apple Silicon shape: one unified pool shared with the host carries the
+	// GPU budget, and a dedicated device pool reports only its total.
+	payload := `{
+		"GPUs": [{"name": "Apple M3 Max", "pool_id": "host"}],
+		"memory": {
+			"total_bytes": 68719476736,
+			"used_bytes": 46552981504,
+			"pools": [
+				{"id": "host", "kind": "unified", "total_bytes": 68719476736, "used_bytes": 46552981504, "gpu_budget_bytes": 60129542144},
+				{"id": "device:0", "kind": "device", "total_bytes": 25757220864}
+			]
+		},
+		"telemetryValid": true,
+		"msSince": 0
+	}`
+	info, err := DecodeNodeInfo(strings.NewReader(payload))
+	require.NoError(t, err)
+	require.NotNil(t, info.Memory)
+	assert.Equal(t, []MemoryPool{
+		{ID: "host", Kind: MemoryPoolUnified, TotalBytes: 68719476736, UsedBytes: 46552981504, GPUBudgetBytes: 60129542144},
+		{ID: "device:0", Kind: MemoryPoolDevice, TotalBytes: 25757220864},
+	}, info.Memory.Pools)
+	require.Len(t, info.GPUs, 1)
+	assert.Equal(t, "host", info.GPUs[0].PoolID)
+
+	// gpu_budget_bytes is optional: a pool that does not report one decodes
+	// to a zero budget, whether it is the pool labeled "host" or one of kind
+	// "host".
+	t.Run("host pool without gpu budget", func(t *testing.T) {
+		info, err := DecodeNodeInfo(strings.NewReader(`{"memory": {"pools": [
+			{"id": "host", "kind": "unified", "total_bytes": 10},
+			{"id": "sys", "kind": "host", "total_bytes": 10}
+		]}}`))
+		require.NoError(t, err)
+		require.NotNil(t, info.Memory)
+		require.Len(t, info.Memory.Pools, 2)
+		assert.Equal(t, uint64(0), info.Memory.Pools[0].GPUBudgetBytes)
+		assert.Equal(t, uint64(0), info.Memory.Pools[1].GPUBudgetBytes)
+		// The three kind values are part of the wire contract, so each one is
+		// pinned against its JSON spelling here.
+		assert.Equal(t, MemoryPoolUnified, info.Memory.Pools[0].Kind)
+		assert.Equal(t, MemoryPoolHost, info.Memory.Pools[1].Kind)
+	})
+}
+
+func TestMemoryInfo_OmitsPoolsWhenEmpty(t *testing.T) {
+	body, err := json.Marshal(MemoryInfo{TotalBytes: 1, UsedBytes: 1})
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), `"pools"`)
+}
+
+// A pool with no GPU budget must omit the key rather than encode zero: absence is
+// "the producer does not publish a budget", zero would claim a budget of nothing.
+func TestMemoryPool_OmitsGPUBudgetWhenUnset(t *testing.T) {
+	body, err := json.Marshal(MemoryInfo{Pools: []MemoryPool{
+		{ID: "host", Kind: MemoryPoolHost, TotalBytes: 10, UsedBytes: 5},
+	}})
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"pools"`)
+	assert.NotContains(t, string(body), `"gpu_budget_bytes"`)
+}

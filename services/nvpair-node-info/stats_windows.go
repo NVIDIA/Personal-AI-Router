@@ -109,7 +109,7 @@ var (
 	procPdhGetFormattedCounterArrayW = modPDH.NewProc("PdhGetFormattedCounterArrayW")
 	procPdhCloseQuery                = modPDH.NewProc("PdhCloseQuery")
 
-	modKernel32             = windows.NewLazySystemDLL("kernel32.dll")
+	modKernel32              = windows.NewLazySystemDLL("kernel32.dll")
 	procGlobalMemoryStatusEx = modKernel32.NewProc("GlobalMemoryStatusEx")
 
 	// Per-counter "unavailable" latches. Set once on first
@@ -341,6 +341,7 @@ func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 
 	if used, ok := readMemoryUsed(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedSampled = true
 	}
 
 	return snap
@@ -362,6 +363,13 @@ func (c *statsCollector) decodeGPU() (map[string]gpuStat, bool) {
 			}
 			s := out[lname]
 			s.VRAMUsed = uint64(v)
+			// Every value assigned here passed readCounterLarge's valid-data
+			// gate and the non-negative check above: it is a reading, a
+			// measured zero included. Entries created by the engine loop
+			// alone — or by a VRAM instance PDH reported in an error state —
+			// never reach this line and keep the bit false, which is what
+			// keeps an absent counter from publishing headroom.
+			s.VRAMUsedSampled = true
 			out[lname] = s
 		}
 	}

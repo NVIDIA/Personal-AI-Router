@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"nvpair-shared/noderec"
 )
 
 // TestParseProcStat pins the /proc/stat aggregate-line parse. The collector
@@ -57,16 +59,20 @@ func TestCPUUtilization_ComputesUsageBetweenSamples(t *testing.T) {
 
 // TestInitialMemorySnapshot verifies that startup publishes a usable memory
 // sample before the first ticker event while preserving omission semantics
-// when /proc/meminfo cannot be read.
+// when /proc/meminfo cannot be read: the wire's omitempty cannot tell an
+// absent figure from a measured zero, so the sampled bit is the only
+// distinction, and headroom must not be computed from a failed read.
 func TestMemorySnapshot_ReportsInitialSystemUsage(t *testing.T) {
-	test := func(name string, used uint64, ok bool, wantUsed uint64) {
+	test := func(name string, used uint64, ok bool, wantUsed uint64, wantSampled bool) {
 		t.Run(name, func(t *testing.T) {
 			snap := initialMemorySnapshot(func() (uint64, bool) { return used, ok })
 			require.Equal(t, wantUsed, snap.MemUsedBytes)
+			require.Equal(t, wantSampled, snap.MemUsedSampled)
 		})
 	}
-	test("successful startup read", 48<<30, true, 48<<30)
-	test("failed startup read remains unknown", 123, false, 0)
+	test("successful startup read", 48<<30, true, 48<<30, true)
+	test("measured zero is a reading, not an absence", 0, true, 0, true)
+	test("failed startup read remains unknown", 123, false, 0, false)
 }
 
 // TestParseMeminfoUsed pins the MemTotal-MemAvailable computation, the
@@ -89,14 +95,14 @@ func TestParseMeminfoUsed_ComputesUsedMemoryFromAvailableMemory(t *testing.T) {
 }
 
 // TestParseNvidiaStatic pins the static enumeration parse: name + total VRAM
-// (MiB->bytes) keyed by UUID, with skips for malformed rows, plus UMA [N/A]
-// detection.
+// (MiB->bytes) keyed by UUID, pool-kind classification (device rows with a
+// derived total, unified rows unconditionally, rows with neither left
+// unclassified), with skips for malformed rows, plus UMA [N/A] detection.
 func TestParseNvidiaStatic_ExtractsGPUInventory(t *testing.T) {
 	cases := []struct {
-		name    string
-		in      string
-		want    []GPUInfo
-		wantUMA bool
+		name string
+		in   string
+		want []GPUInfo
 	}{
 		{
 			name: "discrete VRAM",
@@ -104,10 +110,10 @@ func TestParseNvidiaStatic_ExtractsGPUInventory(t *testing.T) {
 				"GPU-bbb, NVIDIA A100, 81920\n" +
 				", MissingUUID, 4096\n" + // skipped: empty uuid
 				"GPU-ccc, , 4096\n" + // skipped: empty name
-				"GPU-ddd, Bad VRAM, notanumber\n", // kept, vram 0
+				"GPU-ddd, Bad VRAM, notanumber\n", // kept, vram 0, no pool kind
 			want: []GPUInfo{
-				{Name: "NVIDIA GeForce RTX 4090", VramBytes: 24564 * 1024 * 1024, statsKey: "GPU-aaa"},
-				{Name: "NVIDIA A100", VramBytes: 81920 * 1024 * 1024, statsKey: "GPU-bbb"},
+				{Name: "NVIDIA GeForce RTX 4090", VramBytes: 24564 * 1024 * 1024, statsKey: "GPU-aaa", poolKind: noderec.MemoryPoolDevice},
+				{Name: "NVIDIA A100", VramBytes: 81920 * 1024 * 1024, statsKey: "GPU-bbb", poolKind: noderec.MemoryPoolDevice},
 				{Name: "Bad VRAM", VramBytes: 0, statsKey: "GPU-ddd"},
 			},
 		},
@@ -115,33 +121,40 @@ func TestParseNvidiaStatic_ExtractsGPUInventory(t *testing.T) {
 			name: "unified memory [N/A]",
 			in:   "GPU-spark, NVIDIA GB10, [N/A]\n",
 			want: []GPUInfo{
-				{Name: "NVIDIA GB10", VramBytes: 0, statsKey: "GPU-spark", usesSystemMemoryUsage: true},
+				{Name: "NVIDIA GB10", VramBytes: 0, statsKey: "GPU-spark", usesSystemMemoryUsage: true, poolKind: noderec.MemoryPoolUnified},
 			},
-			wantUMA: true,
 		},
 		{
 			name: "unified memory Not Supported",
 			in:   "GPU-spark, NVIDIA GB10, [Not Supported]\n",
 			want: []GPUInfo{
-				{Name: "NVIDIA GB10", VramBytes: 0, statsKey: "GPU-spark", usesSystemMemoryUsage: true},
+				{Name: "NVIDIA GB10", VramBytes: 0, statsKey: "GPU-spark", usesSystemMemoryUsage: true, poolKind: noderec.MemoryPoolUnified},
 			},
-			wantUMA: true,
+		},
+		{
+			// A driver that reports a real zero rather than [N/A] is unknown, not
+			// unified: [N/A] is the documented unified signal, and a zero total
+			// gives nothing to claim. Reporting nothing beats guessing that this
+			// GPU shares host memory.
+			name: "zero VRAM total stays unclassified",
+			in:   "GPU-eee, Zero VRAM Adapter, 0\n",
+			want: []GPUInfo{
+				{Name: "Zero VRAM Adapter", VramBytes: 0, statsKey: "GPU-eee"},
+			},
 		},
 		{
 			name: "mixed discrete and unified memory",
 			in: "GPU-aaa, NVIDIA GeForce RTX 4090, 24564\n" +
 				"GPU-spark, NVIDIA GB10, [N/A]\n",
 			want: []GPUInfo{
-				{Name: "NVIDIA GeForce RTX 4090", VramBytes: 24564 * 1024 * 1024, statsKey: "GPU-aaa"},
-				{Name: "NVIDIA GB10", VramBytes: 0, statsKey: "GPU-spark", usesSystemMemoryUsage: true},
+				{Name: "NVIDIA GeForce RTX 4090", VramBytes: 24564 * 1024 * 1024, statsKey: "GPU-aaa", poolKind: noderec.MemoryPoolDevice},
+				{Name: "NVIDIA GB10", VramBytes: 0, statsKey: "GPU-spark", usesSystemMemoryUsage: true, poolKind: noderec.MemoryPoolUnified},
 			},
-			wantUMA: true,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, uma := parseNvidiaStatic(c.in)
-			require.Equal(t, c.wantUMA, uma, "unifiedMemory (%v)", uma)
+			got := parseNvidiaStatic(c.in)
 			require.Equal(t, c.want, got, "parseNvidiaStatic()")
 		})
 	}
@@ -151,7 +164,9 @@ func TestParseNvidiaStatic_ExtractsGPUInventory(t *testing.T) {
 // utilization clamped to 100 and memory.used converted MiB->bytes, plus a
 // separate count of successfully parsed utilization samples. A numeric 0 is a
 // valid idle sample; [N/A] and malformed values leave display data intact but
-// must not make node-wide telemetry valid.
+// must not make node-wide telemetry valid. VRAMUsedSampled follows the memory
+// figure alone: a parsed value is sampled even at zero, an unreadable one is
+// not, whatever the utilization column did.
 func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -166,8 +181,8 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 				", 50, 2048\n" + // skipped: empty uuid
 				"GPU-ccc, bad, alsobad\n", // kept, both zero
 			want: map[string]gpuStat{
-				"GPU-aaa": {UtilizationPct: 37, VRAMUsed: 8192 * 1024 * 1024},
-				"GPU-bbb": {UtilizationPct: 100, VRAMUsed: 1024 * 1024 * 1024},
+				"GPU-aaa": {UtilizationPct: 37, VRAMUsed: 8192 * 1024 * 1024, VRAMUsedSampled: true},
+				"GPU-bbb": {UtilizationPct: 100, VRAMUsed: 1024 * 1024 * 1024, VRAMUsedSampled: true},
 				"GPU-ccc": {UtilizationPct: 0, VRAMUsed: 0},
 			},
 			wantSamples: 2,
@@ -186,7 +201,7 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 				"GPU-memory, N/A, 2048\n",
 			want: map[string]gpuStat{
 				"GPU-spark":  {},
-				"GPU-memory": {VRAMUsed: 2048 * 1024 * 1024},
+				"GPU-memory": {VRAMUsed: 2048 * 1024 * 1024, VRAMUsedSampled: true},
 			},
 			wantSamples: 0,
 		},
@@ -196,7 +211,7 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 				"GPU-unknown, [N/A], 1024\n",
 			want: map[string]gpuStat{
 				"GPU-idle":    {UtilizationPct: 0},
-				"GPU-unknown": {VRAMUsed: 1024 * 1024 * 1024},
+				"GPU-unknown": {VRAMUsed: 1024 * 1024 * 1024, VRAMUsedSampled: true},
 			},
 			wantSamples: 1,
 		},
@@ -208,6 +223,25 @@ func TestParseNvidiaDynamic_ExtractsGPUUsage(t *testing.T) {
 			require.Equal(t, c.wantSamples, samples, "parseNvidiaDynamic() samples (%v)", samples)
 		})
 	}
+}
+
+// TestParseNvidiaDynamic_LeavesVRAMProvenanceFalseForAnUnreadableMemoryRow
+// pins the defect the per-adapter provenance bit exists to remove: a
+// uuid-bearing row whose memory.used is [N/A] still creates a GPU map entry
+// with VRAMUsed left at zero. Read as "measured zero", that entry would let
+// the adapter's whole VRAM publish as free headroom. The entry must carry
+// VRAMUsedSampled false; a parseable figure — a measured zero included — sets
+// it true.
+func TestParseNvidiaDynamic_LeavesVRAMProvenanceFalseForAnUnreadableMemoryRow(t *testing.T) {
+	got, _ := parseNvidiaDynamic("GPU-uma, 42, [N/A]\nGPU-idle, 7, 0\n")
+
+	require.Contains(t, got, "GPU-uma", "the uuid-bearing row must still create an entry")
+	require.Equal(t, uint64(0), got["GPU-uma"].VRAMUsed)
+	require.False(t, got["GPU-uma"].VRAMUsedSampled,
+		"[N/A] memory.used is an unread figure, not a measured zero")
+	require.Equal(t, uint64(0), got["GPU-idle"].VRAMUsed)
+	require.True(t, got["GPU-idle"].VRAMUsedSampled,
+		"a parseable measured zero is a reading")
 }
 
 // TestIsNvidiaSmiNA pins recognition of nvidia-smi not-applicable sentinels.

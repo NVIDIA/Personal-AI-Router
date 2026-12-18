@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"nvpair-shared/noderec"
 )
 
 func TestDarwinCPUUtilization_ComputesUsageBetweenSamples(t *testing.T) {
@@ -36,11 +38,50 @@ func TestDarwinMemorySnapshot_ReportsInitialSystemUsage(t *testing.T) {
 		return 12 << 30, true
 	})
 	require.Equal(t, uint64(12<<30), snap.MemUsedBytes, "MemUsedBytes")
+	require.True(t, snap.MemUsedSampled, "MemUsedSampled")
 
 	snap = initialDarwinMemorySnapshot(func() (uint64, bool) {
 		return 0, false
 	})
 	require.Equal(t, uint64(0), snap.MemUsedBytes, "failed read published")
+	require.False(t, snap.MemUsedSampled, "failed read published")
+}
+
+// The wire publishes MemUsedBytes with omitempty, so a snapshot zero cannot
+// distinguish "the host is idle" from "the reader failed" on its own. Headroom
+// (total - used) must never be computed from a failed read, so a failed reader
+// has to leave the sampled bit false.
+func TestStatsCollector_DoesNotClaimMemorySampledWhenTheReaderFailed(t *testing.T) {
+	c := &statsCollector{
+		prevCPU: darwinCPUTimes{idle: 20, total: 100, valid: true},
+		readCPU: func() darwinCPUTimes {
+			return darwinCPUTimes{idle: 40, total: 200, valid: true}
+		},
+		readMemory: func() (uint64, bool) {
+			return 0, false
+		},
+	}
+	snap := c.decodeSystemSnapshot()
+	require.Equal(t, uint64(0), snap.MemUsedBytes, "failed read (%v)", snap)
+	require.False(t, snap.MemUsedSampled, "failed read (%v)", snap)
+}
+
+// A measured zero is a reading: an idle host really does have 0 bytes in use,
+// and "fully free" is the useful answer downstream. The tick must record that
+// reading as sampled rather than dropping it into the failed-read ambiguity.
+func TestStatsCollector_RecordsAMeasuredZeroAsSampled(t *testing.T) {
+	c := &statsCollector{
+		prevCPU: darwinCPUTimes{idle: 20, total: 100, valid: true},
+		readCPU: func() darwinCPUTimes {
+			return darwinCPUTimes{idle: 40, total: 200, valid: true}
+		},
+		readMemory: func() (uint64, bool) {
+			return 0, true
+		},
+	}
+	snap := c.decodeSystemSnapshot()
+	require.Equal(t, uint64(0), snap.MemUsedBytes, "measured zero (%v)", snap)
+	require.True(t, snap.MemUsedSampled, "measured zero (%v)", snap)
 }
 
 func TestDarwinCollector_PublishesAndStops(t *testing.T) {
@@ -206,14 +247,58 @@ func TestDarwinCollector_PublishesSystemStatsWhileGPUBlocks(t *testing.T) {
 }
 
 func TestDynamicGPUReading_ExtractsIORegistryMetrics(t *testing.T) {
-	reading, err := dynamicGPUReadingFromIORegistry([]byte(ioRegistryGPUFixture), 36<<30)
+	const gpuBudget = uint64(30 << 30)
+	reading, err := dynamicGPUReadingFromIORegistry([]byte(ioRegistryGPUFixture), gpuBudget)
 	require.NoError(t, err, "dynamicGPUReadingFromIORegistry() error")
 	apple := reading.stats["ioreg:2a"]
-	require.Equal(t, uint64(4<<30), apple.VRAMUsed, "unexpected Apple stats (%v)", apple)
+	// Usage is the "Alloc system memory" commitment (8 GiB in the fixture),
+	// not "In use system memory" (4 GiB).
+	require.Equal(t, uint64(8<<30), apple.VRAMUsed, "unexpected Apple stats (%v)", apple)
 	require.Equal(t, uint32(100), apple.UtilizationPct, "unexpected Apple stats (%v)", apple)
+	require.True(t, apple.VRAMUsedSampled, "the fixture's Alloc ledger was read (%v)", apple)
 	discrete := reading.stats["ioreg:63"]
 	require.Equal(t, uint64(2<<30), discrete.VRAMUsed, "unexpected discrete stats (%v)", discrete)
 	require.Equal(t, uint32(25), discrete.UtilizationPct, "unexpected discrete stats (%v)", discrete)
-	require.Equal(t, uint64(36<<30), reading.inventory[0].VramBytes, "unexpected Apple inventory")
+	require.True(t, discrete.VRAMUsedSampled, "the fixture's vramUsedBytes counter was read (%v)", discrete)
+	// This inventory is what recovers a failed startup enumeration: it must
+	// carry the budget as capacity and the pool classification, or the
+	// recovered GPUs come back unclassified with no memory pools derived.
+	require.Equal(t, gpuBudget, reading.inventory[0].VramBytes, "unexpected Apple inventory")
+	require.Equal(t, noderec.MemoryPoolUnified, reading.inventory[0].poolKind, "unexpected Apple inventory")
+	require.Equal(t, uint64(8<<30), reading.inventory[1].VramBytes, "unexpected discrete inventory")
+	require.Equal(t, noderec.MemoryPoolDevice, reading.inventory[1].poolKind, "unexpected discrete inventory")
 	require.Equal(t, 2, reading.utilizationSamples, "utilization samples")
+}
+
+// TestReadDarwinGPUStats_SizesRecoveredUnifiedGPUFromTheMemoizedBudget pins
+// the collector's call site: the per-sample GPU read must size a recovered
+// unified GPU's capacity from the memoized gpuPoolBudgetBytes figure, never a
+// literal zero. Passing zero here is the flip the memoization exists to
+// prevent: startup GPUs keep the wired-limit capacity while every recovered
+// GPU reports none, and one process publishes both figures.
+//
+// Live by necessity: the call site's argument is only observable by running
+// readDarwinGPUStats, which shells out to ioreg. Like
+// TestGPUPoolBudgetBytes_ReadsTheWiredLimit it degrades to a skip where the
+// read fails or the host has no Apple GPU, and — like every darwin-tagged
+// test — it runs on macOS hosts only, never in CI.
+func TestReadDarwinGPUStats_SizesRecoveredUnifiedGPUFromTheMemoizedBudget(t *testing.T) {
+	withWiredLimitMemo(t, func() (uint32, error) { return 57344, nil })
+
+	reading, err := readDarwinGPUStats(context.Background())
+	if err != nil {
+		t.Skipf("ioreg unavailable on this host: %v", err)
+	}
+	var unified *GPUInfo
+	for i := range reading.inventory {
+		if reading.inventory[i].poolKind == noderec.MemoryPoolUnified {
+			unified = &reading.inventory[i]
+			break
+		}
+	}
+	if unified == nil {
+		t.Skip("host IORegistry publishes no Apple unified GPU")
+	}
+	require.Equal(t, uint64(57344*1024*1024), unified.VramBytes,
+		"the recovered inventory must carry the memoized budget, not zero")
 }
