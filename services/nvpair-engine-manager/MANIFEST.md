@@ -286,8 +286,10 @@ Exactly one of `http`, `cmd`, `remove_path`, `hf_cache`, or `launch_model`:
   refusing when it cannot tell, and holds the engine's operation lock until the
   removal and any rollback of the launch settings are done.
 - **`launch_model`** — switch the model an engine serves, for an engine with no
-  load call because the model is a launch argument (vLLM). `launch_model.flag`
-  names the flag (`"--model"`). The action takes `{"model": "<id>"}` (a
+  load call because the model is a launch argument. Set `launch_model.flag`
+  to the model option (vLLM uses `"--model"`), or set `launch_model.positional`
+  to `true` to place the model after the fixed startup arguments and before the
+  managed flags (Rapid-MLX). The action takes `{"model": "<id>"}` (a
   Hugging Face id such as `org/name`; anything that could be read as a flag, a
   path or a shell fragment is refused), writes it into the saved launch
   settings exactly as the settings editor would, and restarts a running engine
@@ -296,8 +298,7 @@ Exactly one of `http`, `cmd`, `remove_path`, `hf_cache`, or `launch_model`:
   for the model already in the launch arguments restarts nothing. The engine's
   operation lock is held from reading the launch to the last restore. An engine
   with a `launch_model` action will not start while its launch arguments lack
-  the flag: it has no model selected, and refusing beats letting the engine
-  pick and download a default of its own. The refusal is reported as a failed
+  a model unless `runtime.wait_for_model` is set. The refusal is reported as a failed
   start, like the other refusals before launch, so a client that does not wait
   for the reply still learns of it. Requires `runtime.editable_launch`
   and `runtime.ready` on every platform.
