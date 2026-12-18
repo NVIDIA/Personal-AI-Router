@@ -354,6 +354,7 @@ func TestNodeAdd_RejectsInvalidParameters(t *testing.T) {
 	}
 	test("malformed params", requestMessageRaw(t, 1, "node/add", json.RawMessage(`"bad"`)))
 	test("missing address", requestMessage(t, 2, "node/add", ManualEntry{}))
+	test("whitespace-only address", requestMessage(t, 3, "node/add", ManualEntry{Address: " \t "}))
 
 	require.Empty(t, m.listNodes(), "validation errors added nodes")
 }
