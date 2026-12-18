@@ -112,6 +112,12 @@ type facade struct {
 	// separates them. A shared counter would hand the second facade "2" and
 	// leave that guarantee untested.
 	nextRequestID atomic.Uint64
+
+	// jobsMu guards jobs, the cancel function of every job this facade is
+	// handling, keyed by request id. workload/cancel looks a job up here; the
+	// handler registers it at admission and removes it when it returns.
+	jobsMu sync.Mutex
+	jobs   map[string]context.CancelCauseFunc
 }
 
 func newFacade(host *Proxy, profile engineProfile, discovery *Discovery, port int) *facade {
