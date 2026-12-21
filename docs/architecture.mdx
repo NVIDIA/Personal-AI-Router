@@ -666,6 +666,11 @@ Linux deliberately omits `SO_REUSEPORT`. On Linux it can load-balance incoming
 unicast datagrams into a short-lived send socket and steal replies from the
 long-lived receiver.
 
+On shutdown, the responder wakes its blocked read and keeps the receive
+socket open until it has tried to withdraw its records on each interface.
+Closing it earlier can prevent the macOS senders from binding UDP 5353
+alongside Bonjour.
+
 ### Node Enrichment
 
 Announcements supply discovery candidates and advertised service ports. Scanner
