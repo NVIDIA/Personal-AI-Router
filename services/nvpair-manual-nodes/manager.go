@@ -16,6 +16,7 @@ import (
 	"net/http/httptrace"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -911,7 +912,7 @@ func (m *Manager) handleMessage(msg *Message) {
 			m.codec.RespondError(msg.ID, -32602, "invalid params: expected {\"address\": \"...\"}")
 			return
 		}
-		if entry.Address == "" {
+		if strings.TrimSpace(entry.Address) == "" {
 			m.codec.RespondError(msg.ID, -32602, "address is required")
 			return
 		}
