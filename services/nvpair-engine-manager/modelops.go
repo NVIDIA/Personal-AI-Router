@@ -80,3 +80,37 @@ func marshalModelAction(action string, params any) (string, json.RawMessage, err
 	}
 	return action, b, nil
 }
+
+// llamaModelUnloaded requires an explicit terminal state from the router. A
+// model missing from the loaded inventory could still be starting or stopping.
+func (e *Executor) llamaModelUnloaded(ctx context.Context, model string) (bool, error) {
+	data, err := e.Action(ctx, "llamacpp", "list_models", nil)
+	if err != nil {
+		return false, err
+	}
+	var inventory struct {
+		Data []struct {
+			ID     string `json:"id"`
+			Status struct {
+				Value string `json:"value"`
+			} `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &inventory); err != nil {
+		return false, fmt.Errorf("decode llama.cpp model status: %w", err)
+	}
+	for _, item := range inventory.Data {
+		if item.ID != model {
+			continue
+		}
+		switch item.Status.Value {
+		case "unloaded", "downloaded":
+			return true, nil
+		case "loaded", "loading", "sleeping":
+			return false, nil
+		default:
+			return false, fmt.Errorf("llama.cpp did not report a usable status for model %q", model)
+		}
+	}
+	return false, fmt.Errorf("llama.cpp did not report model %q", model)
+}

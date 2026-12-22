@@ -8,16 +8,21 @@ package main
 // action result as JSON.
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"time"
 )
 
 const (
-	controlCancelPullPath = "/v1/models/cancel-pull"
-	controlLoadPath       = "/v1/models/load"
-	controlUnloadPath     = "/v1/models/unload"
-	controlDeletePath     = "/v1/models/delete"
+	modelEvictionTimeout      = 30 * time.Second
+	modelEvictionPollInterval = 100 * time.Millisecond
+	controlCancelPullPath     = "/v1/models/cancel-pull"
+	controlLoadPath           = "/v1/models/load"
+	controlUnloadPath         = "/v1/models/unload"
+	controlDeletePath         = "/v1/models/delete"
 )
 
 func (s *controlServer) handleLoad(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +60,32 @@ func (s *controlServer) handleModelAction(w http.ResponseWriter, r *http.Request
 		http.Error(w, `"model" is required`, http.StatusBadRequest)
 		return
 	}
+	ctx := r.Context()
+	waitForEviction := false
+	if op == "unload" {
+		switch r.URL.Query().Get("wait") {
+		case "", "false":
+		case "true":
+			waitForEviction = true
+		default:
+			http.Error(w, "wait must be true or false", http.StatusBadRequest)
+			return
+		}
+	}
+	if waitForEviction {
+		if req.Engine != "llamacpp" {
+			http.Error(w, "waiting for eviction is supported only for llama.cpp", http.StatusBadRequest)
+			return
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, modelEvictionTimeout)
+		defer cancel()
+		if _, err := s.exec.llamaModelUnloaded(ctx, req.Model); err != nil {
+			writeEvictionError(w, ctx, err)
+			return
+		}
+	}
+
 	var (
 		res json.RawMessage
 		err error
@@ -65,7 +96,7 @@ func (s *controlServer) handleModelAction(w http.ResponseWriter, r *http.Request
 	case "load":
 		res, err = s.exec.ModelLoad(r.Context(), req.Engine, req.Model)
 	case "unload":
-		res, err = s.exec.ModelUnload(r.Context(), req.Engine, req.Model)
+		res, err = s.exec.ModelUnload(ctx, req.Engine, req.Model)
 	case "delete":
 		res, err = s.exec.ModelDelete(r.Context(), req.Engine, req.Model)
 	default:
@@ -73,8 +104,18 @@ func (s *controlServer) handleModelAction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
+		if waitForEviction && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			http.Error(w, "timed out requesting model eviction", http.StatusGatewayTimeout)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if waitForEviction {
+		if err := s.exec.waitForLlamaEviction(ctx, req.Model); err != nil {
+			writeEvictionError(w, ctx, err)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if len(res) == 0 {
@@ -82,4 +123,34 @@ func (s *controlServer) handleModelAction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_, _ = w.Write(res)
+}
+
+func writeEvictionError(w http.ResponseWriter, ctx context.Context, err error) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		http.Error(w, "timed out waiting for model eviction", http.StatusGatewayTimeout)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusBadGateway)
+}
+
+func (e *Executor) waitForLlamaEviction(ctx context.Context, model string) error {
+	ticker := time.NewTicker(modelEvictionPollInterval)
+	defer ticker.Stop()
+	for {
+		unloaded, err := e.llamaModelUnloaded(ctx, model)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if unloaded {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
