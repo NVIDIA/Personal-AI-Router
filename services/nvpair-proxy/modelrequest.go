@@ -34,10 +34,11 @@ type modelWaiter struct {
 }
 
 func (g *modelRequestGate) schedule() {
-	if g.active != 0 || len(g.queue) == 0 {
-		return
+	// Cancelling a queued switch can put requests for the active model
+	// back at the front. Only change models once all responses finish.
+	if g.active == 0 && len(g.queue) > 0 {
+		g.model = g.queue[0].model
 	}
-	g.model = g.queue[0].model
 	for len(g.queue) > 0 && g.queue[0].model == g.model {
 		waiter := g.queue[0]
 		g.queue = g.queue[1:]
