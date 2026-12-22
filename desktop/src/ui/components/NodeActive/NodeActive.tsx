@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMemo } from 'react'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import './NodeActive.css'
 
 export default function NodeActive({ show, color }: { show: boolean; color: string }) {
+    // Static rings still signal "this node is running jobs" — performance mode
+    // removes only the motion, never the indicator.
+    const performanceMode = usePerformanceModeStore(state => state.enabled)
     const borderColor = useMemo(() => {
         const first = `${color}87`
         const second = `${color}30`
@@ -38,6 +42,13 @@ export default function NodeActive({ show, color }: { show: boolean; color: stri
             boxShadow: activeShadow
         }
     }, [activeShadow])
+
+    // Performance mode takes the rings off screen entirely: an arc frozen at
+    // its base angle is a wedge of dead art, and a hidden spinner is the
+    // honest still state. The card's own styling keeps the node legible.
+    if (performanceMode) {
+        return null
+    }
 
     return (
         <div
