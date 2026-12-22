@@ -1,0 +1,43 @@
+{
+  "$schema": "../manifest.schema.json",
+  "engine": "rapidmlx",
+  "display_name": "Rapid-MLX",
+  "manifest_version": 1,
+  "advertised_models": "loaded",
+  "platforms": {
+    "darwin/arm64": {
+      "detect": ["/opt/homebrew/bin/rapid-mlx", "~/.local/bin/rapid-mlx"],
+      "models_dir": "~/.cache/huggingface",
+      "runtime": {
+        "bin": "/opt/homebrew/bin/rapid-mlx",
+        "editable_launch": {
+          "fixed_args": ["serve"],
+          "controls": [
+            { "flags": ["--host"], "value": "{server.host}" },
+            { "flags": ["--port"], "value": "{server.port}" }
+          ]
+        },
+        "wait_for_model": true,
+        "args": ["serve", "--host", "{host}", "--port", "{port}"],
+        "bind": "127.0.0.1",
+        "port": 8011,
+        "ready": { "http": "http://127.0.0.1:{port}/v1/models", "status": 200, "timeout_s": 1800 },
+        "health": { "http": "http://127.0.0.1:{port}/health", "status": 200, "interval_s": 5 },
+        "stop": { "signal": "term", "grace_s": 15 }
+      }
+    }
+  },
+  "actions": {
+    "list_models": {
+      "hf_cache": { "dir": "{hf_hub_cache}" },
+      "result": { "array": "data", "field": "id" }
+    },
+    "loaded_models": {
+      "http": { "method": "GET", "path": "/v1/models" },
+      "result": { "array": "data", "field": "id", "match": { "field": "owned_by", "in": ["rapid-mlx"] } }
+    },
+    "load_model": {
+      "launch_model": { "positional": true }
+    }
+  }
+}

@@ -46,15 +46,20 @@ func launchArguments(rt Runtime, defaults []string, vars map[string]string) []st
 		return defaults
 	}
 	var args []string
+	userArgs := rt.LaunchArgs
 	if p := rt.EditableLaunch; p != nil {
 		args = slices.Clone(p.FixedArgs)
+		if rt.positionalModel && positionalModel(userArgs) != "" {
+			args = append(args, userArgs[0])
+			userArgs = userArgs[1:]
+		}
 		for _, control := range p.Controls {
 			if value, managed := control.managedValue(vars["host"], vars["port"]); managed && control.flag() != "" {
 				args = append(args, control.flag(), value)
 			}
 		}
 	}
-	return append(args, rt.LaunchArgs...)
+	return append(args, userArgs...)
 }
 
 func validEnvironmentKey(key string) bool {
