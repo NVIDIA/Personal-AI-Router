@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/mem"
 )
 
 const statsTickInterval = time.Second
@@ -36,8 +35,12 @@ type statsCollector struct {
 	latest    atomic.Pointer[statsSnapshot]
 	latestGPU atomic.Pointer[darwinGPUReading]
 
-	prevCPU    darwinCPUTimes
-	readCPU    func() darwinCPUTimes
+	prevCPU darwinCPUTimes
+	readCPU func() darwinCPUTimes
+	// readMemory yields the node's system memory usage in bytes, or false when the
+	// host cannot report it. What the figure means is defined next to the reader:
+	// readDarwinMemoryUsed in memory_used_darwin.go on macOS, and the per-OS
+	// equivalents beside it.
 	readMemory func() (uint64, bool)
 	readGPU    func(context.Context) (darwinGPUReading, error)
 	interval   time.Duration
@@ -82,6 +85,7 @@ func initialDarwinMemorySnapshot(readMemory func() (uint64, bool)) *statsSnapsho
 	snap := &statsSnapshot{}
 	if used, ok := readMemory(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedSampled = true
 	}
 	return snap
 }
@@ -145,6 +149,7 @@ func (c *statsCollector) decodeSystemSnapshot() *statsSnapshot {
 	}
 	if used, ok := c.readMemory(); ok {
 		snap.MemUsedBytes = used
+		snap.MemUsedSampled = true
 	}
 	return snap
 }
@@ -196,29 +201,16 @@ func darwinCPUUtilization(prev, cur darwinCPUTimes) uint32 {
 	return uint32(math.Round((totalDelta - idleDelta) * 100 / totalDelta))
 }
 
-func readDarwinMemoryUsed() (uint64, bool) {
-	memory, err := mem.VirtualMemory()
-	if err != nil {
-		slog.Debug("read Darwin memory failed", "err", err)
-		return 0, false
-	}
-	return memory.Used, true
-}
-
 func readDarwinGPUStats(ctx context.Context) (darwinGPUReading, error) {
 	data, err := readDarwinIORegistryContext(ctx)
 	if err != nil {
 		return darwinGPUReading{}, err
 	}
-	var systemMemory uint64
-	if memory, memoryErr := mem.VirtualMemory(); memoryErr == nil {
-		systemMemory = memory.Total
-	}
-	return dynamicGPUReadingFromIORegistry(data, systemMemory)
+	return dynamicGPUReadingFromIORegistry(data, gpuPoolBudgetBytes())
 }
 
-func dynamicGPUReadingFromIORegistry(data []byte, systemMemory uint64) (darwinGPUReading, error) {
-	records, err := parseIORegistryGPUs(data, systemMemory)
+func dynamicGPUReadingFromIORegistry(data []byte, gpuBudget uint64) (darwinGPUReading, error) {
+	records, err := parseIORegistryGPUs(data, gpuBudget)
 	if err != nil {
 		return darwinGPUReading{}, err
 	}
@@ -231,13 +223,15 @@ func dynamicGPUReadingFromIORegistry(data []byte, systemMemory uint64) (darwinGP
 			Name:      record.name,
 			VramBytes: record.vramTotal,
 			statsKey:  record.statsKey,
+			poolKind:  record.poolKind,
 		})
 		if record.utilizationValid {
 			reading.utilizationSamples++
 		}
 		reading.stats[record.statsKey] = gpuStat{
-			VRAMUsed:       record.vramUsed,
-			UtilizationPct: record.utilizationPct,
+			VRAMUsed:        record.vramUsed,
+			VRAMUsedSampled: record.vramUsedSampled,
+			UtilizationPct:  record.utilizationPct,
 		}
 	}
 	return reading, nil

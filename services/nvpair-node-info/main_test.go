@@ -239,7 +239,7 @@ func TestInfoUpdates_PublishesStartupAndPeriodicSnapshots(t *testing.T) {
 		if calls == 2 {
 			cancel()
 		}
-		return buildResponse(nil, nil, 0, statsSnapshot{}, "owned-host", nil)
+		return buildResponse(nil, nil, 0, 0, statsSnapshot{}, "owned-host", nil)
 	}
 	publishInfoUpdates(ctx, applog.NewNotifier(&output), snapshot, ticks)
 	decoder := json.NewDecoder(&output)
@@ -489,7 +489,7 @@ func TestNodeInfoHandler_RejectsInventoryIfTrustChangesDuringCollection(t *testi
 	principal := "39d19921-e31d-4cf9-8361-266223440d30"
 	snapshot := func() NodeInfoResponse {
 		require.NoError(t, os.Remove(filepath.Join(serverDir, "trusted", "59c1d4b3-d293-4def-8dde-e5e32d1a3151.json")))
-		return buildResponse(nil, nil, 0, statsSnapshot{}, principal, &principal)
+		return buildResponse(nil, nil, 0, 0, statsSnapshot{}, principal, &principal)
 	}
 	response := httptest.NewRecorder()
 	nodeInfoHandler(mesh, metadata, snapshot)(response, request)

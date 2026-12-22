@@ -393,9 +393,16 @@ func TestBroker_DeliversAuthenticatedManualHardwareInDiscovery(t *testing.T) {
 	cluster := newInterNodeCluster(t)
 	info := noderec.NodeInfo{
 		HostUUID: cluster.peerUUID, ClusterUUID: &cluster.peerUUID,
-		GPUs:   []noderec.GPUInfo{{Name: "paired test GPU", VramBytes: 8192}},
-		CPU:    &noderec.CPUInfo{Name: "paired test CPU", Cores: 8},
-		Memory: &noderec.MemoryInfo{TotalBytes: 16384}, TelemetryValid: true, MSSince: 137,
+		GPUs: []noderec.GPUInfo{{Name: "paired test GPU", VramBytes: 8192, VramUsedBytes: 2048, PoolID: "device:0"}},
+		CPU:  &noderec.CPUInfo{Name: "paired test CPU", Cores: 8},
+		// The producer always appends the host pool, so a response carrying a
+		// device pool has at least two; the device pool's used bytes equal the
+		// GPU's vram_used_bytes, and the host pool carries the memory totals.
+		Memory: &noderec.MemoryInfo{TotalBytes: 16384, UsedBytes: 4096, Pools: []noderec.MemoryPool{
+			{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 2048},
+			{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 16384, UsedBytes: 4096},
+		}},
+		TelemetryValid: true, MSSince: 137,
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := cluster.peer.VerifyClientPin(r); !ok {
@@ -448,6 +455,100 @@ func TestBroker_DeliversAuthenticatedManualHardwareInDiscovery(t *testing.T) {
 			}
 		case <-timeout.C:
 			require.FailNow(t, "broker did not deliver pinned manual hardware")
+		}
+	}
+}
+
+// A pinned peer's memory pools and each GPU's pool reference must survive the
+// manual worker's decode and the broker's projection into a
+// discovery:nodes-changed snapshot. Pool ids are response-local, so every
+// comparison here reads back one delivered snapshot; ids are never compared
+// across two pushes.
+func TestDiscoveryNodesChanged_PreservesMemoryPools(t *testing.T) {
+	cluster := newInterNodeCluster(t)
+	info := noderec.NodeInfo{
+		HostUUID: cluster.peerUUID, ClusterUUID: &cluster.peerUUID,
+		// A mixed inventory the producer can emit: the discrete GPU keeps its
+		// own device pool, and the second GPU draws on the host pool, so the
+		// one host pool is unified and carries the budget. A response never
+		// holds a host-kind pool beside a separate unified pool, and the
+		// unified GPU names "host" — pool ids are response-local labels.
+		GPUs: []noderec.GPUInfo{
+			{Name: "paired test GPU", VramBytes: 8192, VramUsedBytes: 2048, PoolID: "device:0"},
+			{Name: "paired unified GPU", PoolID: "host"},
+		},
+		Memory: &noderec.MemoryInfo{
+			TotalBytes: 16384,
+			UsedBytes:  4096,
+			// Two pools, so a hop that rebuilds memory field-by-field cannot
+			// hide a missing or reordered pool. The device pool's used bytes
+			// equal the discrete GPU's vram_used_bytes; gpu_budget_bytes
+			// belongs to the unified pool only.
+			Pools: []noderec.MemoryPool{
+				{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 2048},
+				{ID: "host", Kind: noderec.MemoryPoolUnified, TotalBytes: 16384, UsedBytes: 4096, GPUBudgetBytes: 3072},
+			},
+		},
+		TelemetryValid: true, MSSince: 137,
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := cluster.peer.VerifyClientPin(r); !ok {
+			http.Error(w, "not a pinned peer", http.StatusForbidden)
+			return
+		}
+		assert.NoError(t, json.NewEncoder(w).Encode(info))
+	}))
+	server.TLS = cluster.peer.ServerTLSConfig()
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	stdin, messages, _, cleanup := startBrokerWithDirs(t, t.TempDir(), cluster.nodeDir, "--manual-nodes-path", manualNodesBin)
+	t.Cleanup(cleanup)
+	waitForMethod(t, messages, "app:ready", 10*time.Second)
+	sendReq(t, stdin, 100, "discovery:subscribe")
+	_, err := fmt.Fprintf(stdin, `{"jsonrpc":"2.0","id":101,"method":"node/add","params":{"address":"127.0.0.1","name":"pool-target","tls_port":%d}}`+"\n", port)
+	require.NoError(t, err)
+	timeout := time.NewTimer(20 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case message, ok := <-messages:
+			require.True(t, ok)
+			if message.Method != "discovery:nodes-changed" {
+				continue
+			}
+			var nodes []availableNode
+			require.NoError(t, json.Unmarshal(message.Params, &nodes))
+			for _, node := range nodes {
+				if node.HostUUID != cluster.peerUUID || node.Info == nil {
+					continue
+				}
+				assert.Equal(t, noderec.IdentityPinned, node.IdentityVerification,
+					"only the pinned branch projects hardware into Info")
+				require.NotNil(t, node.Info.Memory, "the delivered snapshot must carry the peer's memory")
+				require.Len(t, node.Info.Memory.Pools, 2)
+				assert.Equal(t, "device:0", node.Info.Memory.Pools[0].ID)
+				assert.Equal(t, noderec.MemoryPoolDevice, node.Info.Memory.Pools[0].Kind)
+				assert.Equal(t, uint64(8192), node.Info.Memory.Pools[0].TotalBytes)
+				assert.Equal(t, uint64(2048), node.Info.Memory.Pools[0].UsedBytes)
+				assert.Equal(t, uint64(0), node.Info.Memory.Pools[0].GPUBudgetBytes,
+					"a device pool never carries a budget")
+				assert.Equal(t, "host", node.Info.Memory.Pools[1].ID)
+				assert.Equal(t, noderec.MemoryPoolUnified, node.Info.Memory.Pools[1].Kind)
+				assert.Equal(t, uint64(16384), node.Info.Memory.Pools[1].TotalBytes)
+				assert.Equal(t, uint64(4096), node.Info.Memory.Pools[1].UsedBytes)
+				assert.Equal(t, uint64(3072), node.Info.Memory.Pools[1].GPUBudgetBytes)
+				require.Len(t, node.Info.GPUs, 2)
+				assert.Equal(t, "device:0", node.Info.GPUs[0].PoolID)
+				assert.Equal(t, node.Info.GPUs[0].PoolID, node.Info.Memory.Pools[0].ID,
+					"the discrete GPU names the device pool of the same delivered response")
+				assert.Equal(t, "host", node.Info.GPUs[1].PoolID)
+				assert.Equal(t, node.Info.GPUs[1].PoolID, node.Info.Memory.Pools[1].ID,
+					"the unified GPU names the host pool of the same delivered response")
+				return
+			}
+		case <-timeout.C:
+			require.FailNow(t, "broker did not deliver pinned manual hardware with its pools")
 		}
 	}
 }

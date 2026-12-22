@@ -15,6 +15,7 @@ import type {
 import type { LogEntry, LogPage } from '@/shared/types/log'
 import type { NodeItemMetrics } from '@/shared/types/metrics'
 import type { NodeItem } from '@/shared/types/nodes'
+import type { MemoryPoolInfo, MemoryPoolKind } from '@/shared/types/hardware'
 import type { ServiceError, ServiceErrorAction, ServiceErrorSeverity } from '@/shared/types/errors'
 import type { Workload, WorkloadState } from '@/shared/types/workloads'
 import type { ClusterNode, Invite, NodeIdentityVerification } from '@/shared/types/cluster'
@@ -265,8 +266,17 @@ function anyEngineUp(node: ModularNode): boolean {
 interface ModularGpu {
     name: string
     vramBytes: number
-    vramUsedBytes: number
+    // Usage as published; `undefined` when the node never sampled this
+    // adapter — the wire omits the field (nvpair-node-info sets
+    // `VramUsedBytes` only from a stats snapshot entry), and a ceiling with
+    // no sampled usage is a real shape, not a malformed frame.
+    vramUsedBytes: number | undefined
     utilizationPercent: number
+    // Response-local id of the memory pool this GPU draws from (wire
+    // `pool_id`); empty when the producer names none. The label itself is never
+    // compared — a renumbering alone must not repaint — but whether the GPU is
+    // attached to a pool at all is: see {@link sameGpuAttachment}.
+    poolId: string
 }
 
 interface ModularCpu {
@@ -275,9 +285,28 @@ interface ModularCpu {
     utilizationPercent: number
 }
 
+/**
+ * One memory pool as the producer published it. `id` is a response-local label
+ * — unique within one published topology, never an identity, never a key across
+ * ticks — so it is parsed but never compared for change detection.
+ */
+interface ModularMemoryPool {
+    id: string
+    kind: MemoryPoolKind
+    totalBytes: number
+    // Usage as published; `undefined` when the producer omitted the field.
+    usedBytes: number | undefined
+    // Published no-swap headroom; `undefined` when the producer omitted the
+    // field, never a computed 0.
+    availableBytes: number | undefined
+    gpuBudgetBytes: number
+}
+
 interface ModularMemory {
     totalBytes: number
-    usedBytes: number
+    // Usage as published; `undefined` when the producer omitted the field.
+    usedBytes: number | undefined
+    pools: ModularMemoryPool[]
 }
 
 const appStartTime = new Date().toISOString()
@@ -300,6 +329,23 @@ function updateLink(value: JsonValue | undefined): string | undefined {
 
 function numberValue(value: JsonValue | undefined): number {
     return typeof value === 'number' ? value : 0
+}
+
+/**
+ * A usage figure that preserves absence: `undefined` when the wire omits the
+ * field, so a figure the node never measured never becomes a `0` sample.
+ * Ceilings and utilization keep {@link numberValue}. For ceilings that is
+ * honest downstream: an absent ceiling is "no ceiling", gated by `> 0`.
+ * For utilization it is a coercion, not a measurement: the bridge always
+ * emits a number, but the wire omits `utilization_percent` when it is 0
+ * (`GPUInfo.UtilizationPercent` is `omitempty`, and `decodeCPU` documents
+ * that a disabled counter propagates 0 as an absent field), so an emitted
+ * `0` can stand for "not reported" and the meters do not refuse it.
+ * Utilization is outside the memory-figure rule's scope — that coercion is
+ * not fixed here, only named.
+ */
+function numberOrUndefinedValue(value: JsonValue | undefined): number | undefined {
+    return typeof value === 'number' ? value : undefined
 }
 
 /**
@@ -568,6 +614,17 @@ function nvidiaGpuRank(gpu: ModularGpu): number {
     return gpu.name.toLowerCase().includes('nvidia') ? 0 : 1
 }
 
+/**
+ * Narrow the wire `kind` string to the pool kinds this build knows, the way
+ * {@link identityVerificationValue} narrows verification strings. Returns
+ * `undefined` for anything else — a producer newer than this build — so the
+ * caller keeps the pool's measurements visible under `'unknown'` instead of
+ * dropping them or asserting a relationship the producer never claimed.
+ */
+function poolKindValue(value: JsonValue | undefined): MemoryPoolKind | undefined {
+    return value === 'device' || value === 'host' || value === 'unified' ? value : undefined
+}
+
 function gpuArrayValue(value: JsonValue | undefined): ModularGpu[] {
     if (!Array.isArray(value)) return []
     const gpus: ModularGpu[] = []
@@ -577,11 +634,39 @@ function gpuArrayValue(value: JsonValue | undefined): ModularGpu[] {
         gpus.push({
             name: stringValue(obj.name),
             vramBytes: numberValue(obj.vram_bytes),
-            vramUsedBytes: numberValue(obj.vram_used_bytes),
-            utilizationPercent: numberValue(obj.utilization_percent)
+            vramUsedBytes: numberOrUndefinedValue(obj.vram_used_bytes),
+            utilizationPercent: numberValue(obj.utilization_percent),
+            poolId: stringValue(obj.pool_id)
         })
     }
     return gpus.sort((left, right) => nvidiaGpuRank(left) - nvidiaGpuRank(right))
+}
+
+/**
+ * Parse `memory.pools[]` in response order. Pools are never sorted or
+ * reclassified here: the producer owns the inventory, and an unrecognized kind
+ * keeps the pool with its real byte figures via the `?? 'unknown'` fallback
+ * visible at this call site.
+ */
+function poolArrayValue(value: JsonValue | undefined): ModularMemoryPool[] {
+    if (!Array.isArray(value)) return []
+    const pools: ModularMemoryPool[] = []
+    for (const entry of value) {
+        const obj = objectValue(entry)
+        if (!obj) continue
+        pools.push({
+            id: stringValue(obj.id),
+            kind: poolKindValue(obj.kind) ?? 'unknown',
+            totalBytes: numberValue(obj.total_bytes),
+            usedBytes: numberOrUndefinedValue(obj.used_bytes),
+            // The same absence-preserving reader: an omitted `available_bytes`
+            // (unsampled usage, unknown ceiling, or usage at/above it) stays
+            // `undefined` instead of becoming a fabricated `0`.
+            availableBytes: numberOrUndefinedValue(obj.available_bytes),
+            gpuBudgetBytes: numberValue(obj.gpu_budget_bytes)
+        })
+    }
+    return pools
 }
 
 function cpuValue(value: JsonValue | undefined): ModularCpu | null {
@@ -599,7 +684,8 @@ function memoryValue(value: JsonValue | undefined): ModularMemory | null {
     if (!obj) return null
     return {
         totalBytes: numberValue(obj.total_bytes),
-        usedBytes: numberValue(obj.used_bytes)
+        usedBytes: numberOrUndefinedValue(obj.used_bytes),
+        pools: poolArrayValue(obj.pools)
     }
 }
 
@@ -608,8 +694,26 @@ function normalizeLastSeen(value: number): number {
     return value < 10_000_000_000 ? value * 1000 : value
 }
 
+/**
+ * Whether both frames agree on whether the GPU names a pool at all.
+ * Attachment *presence* is a relationship change worth repainting on; the label
+ * itself never is. device:0 -> device:1 must stay silent, or a late-appended
+ * recovered adapter renumbers every pool id and repaints every card. Presence
+ * catches the Linux unclassified -> unified transition, where no capacity
+ * figure changes — GPU capacity is unpublished there and the host pool keeps
+ * its kind and figures while the sibling still draws on it — so only the
+ * attachment tells the card's story.
+ */
+function sameGpuAttachment(left: string, right: string): boolean {
+    return (left === '') === (right === '')
+}
+
 function sameGpu(left: ModularGpu, right: ModularGpu): boolean {
-    return left.name === right.name && left.vramBytes === right.vramBytes
+    return (
+        left.name === right.name &&
+        left.vramBytes === right.vramBytes &&
+        sameGpuAttachment(left.poolId, right.poolId)
+    )
 }
 
 function sameGpuList(left: ModularGpu[], right: ModularGpu[]): boolean {
@@ -625,9 +729,41 @@ function sameCpu(left: ModularCpu | null, right: ModularCpu | null): boolean {
     return left.name === right.name && left.cores === right.cores
 }
 
+/**
+ * Pool capacity comparison. `usedBytes` and `availableBytes` are measurement
+ * churn — excluded for the same reason {@link sameGpu} ignores `vramUsedBytes` —
+ * and `id` is a response-local label whose `device:N` ordinals renumber when
+ * the collector appends a recovered adapter. Neither change alters the node's
+ * memory inventory, so neither may repaint a card on its own.
+ *
+ * The budget is the one figure this gate compares that {@link metricsSignature}
+ * deliberately omits: a budget change moves the unified meter's ceiling, so
+ * the card must repaint even though no retained series becomes incomparable.
+ */
+function sameMemoryPool(left: ModularMemoryPool, right: ModularMemoryPool): boolean {
+    // `availableBytes` is headroom that moves every tick; watching it would
+    // re-push topology and reset retained history on a healthy node.
+    return (
+        left.kind === right.kind &&
+        left.totalBytes === right.totalBytes &&
+        left.gpuBudgetBytes === right.gpuBudgetBytes
+    )
+}
+
+function sameMemoryPoolList(left: ModularMemoryPool[], right: ModularMemoryPool[]): boolean {
+    if (left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1) {
+        if (!sameMemoryPool(left[index], right[index])) return false
+    }
+    return true
+}
+
 function sameMemory(left: ModularMemory | null, right: ModularMemory | null): boolean {
     if (!left || !right) return left === right
-    return left.totalBytes === right.totalBytes
+    // The top-level total can stay absent while the pools carry the capacity —
+    // a device-only report has no `total_bytes` at all — so the pool set must
+    // gate the repaint on its own, or the card would never update.
+    return left.totalBytes === right.totalBytes && sameMemoryPoolList(left.pools, right.pools)
 }
 
 function sameInferenceHardwareIds(left?: string[], right?: string[]): boolean {
@@ -693,11 +829,24 @@ function toNodeItem(node: ModularNode, selfId: string | null): NodeItem {
                 threads: node.cpu?.cores ?? 0
             },
             gpus: node.gpus.map((gpu, index) => ({
+                // Topology ids stay positional: pool ids are response-local and
+                // must never become identities.
                 id: `${node.id}:gpu:${index}`,
                 name: gpu.name,
-                vramTotal: gpu.vramBytes
+                vramTotal: gpu.vramBytes,
+                poolId: gpu.poolId
             })),
             ram: node.memory?.totalBytes ?? 0,
+            pools: (node.memory?.pools ?? []).map(
+                (pool): MemoryPoolInfo => ({
+                    id: pool.id,
+                    kind: pool.kind,
+                    totalBytes: pool.totalBytes,
+                    usedBytes: pool.usedBytes,
+                    availableBytes: pool.availableBytes,
+                    gpuBudgetBytes: pool.gpuBudgetBytes
+                })
+            ),
             storage: [],
             inferenceHardwareIds: node.inferenceHardwareIds
         },
@@ -709,11 +858,62 @@ function toNodeItem(node: ModularNode, selfId: string | null): NodeItem {
     }
 }
 
+/**
+ * The metric definition, not a measurement: per GPU the positional metric id
+ * with its ceiling, then the memory section — the top-level total with each
+ * pool's kind and capacity. The top-level total is in the definition because
+ * it is the denominator {@link toMetrics} divides `memoryUsage` by: a plotted
+ * series' ceiling belongs in its own definition. Today that term duplicates
+ * the host pool's capacity — the producer appends a host pool whenever host
+ * RAM is known, carrying the same figure — but leaning on that would be a
+ * silent cross-module dependency: the bridge parses `total_bytes` and `pools`
+ * independently from the wire, and a producer publishing the total without a
+ * host pool would mix ceilings in the RAM percent series with no reset and no
+ * failing test. Pool ids stay out — they are response-local ordinals, and
+ * `device:N` renumbers when the collector appends a recovered adapter, which
+ * would restart history for a change that altered no measurement. Wire order
+ * is kept without sorting: the GPU part is already positional-id-based, so a
+ * reorder changes it regardless.
+ *
+ * The GPU budget stays out, unlike {@link sameMemoryPool}, which compares
+ * `gpuBudgetBytes`, and the two may legitimately differ: the repaint gate
+ * must notice a budget change because the unified meter's ceiling changes
+ * with it, while no retained series becomes incomparable here — the producer
+ * mirrors the budget into a unified GPU's `vram_bytes` (pinned by
+ * services/nvpair-node-info/gpu_darwin_test.go:27), so a budget change
+ * arrives as a GPU-ceiling change, which is in the signature. Off darwin no
+ * share is published at all (`gpu_budget_other.go` returns 0 and the wire
+ * omits it). If a GPU budget ever gets its own history series, the budget
+ * must enter the signature.
+ *
+ * Usage figures stay out, presence included: a stats snapshot filling in a
+ * usage figure must not restart history — the series starts empty and
+ * receives points instead (see the bridge's usage-presence tests). Published
+ * headroom (`available_bytes`) stays out too: it is derived from usage and
+ * moves every tick, so a signature watching it would reset retained history
+ * on every frame.
+ */
+function metricsSignature(node: ModularNode): string {
+    const gpuDefinitions = node.gpus
+        .map((gpu, index) => `${node.id}:gpu:${index}:${gpu.vramBytes}`)
+        .join('|')
+    const totalBytes = node.memory?.totalBytes ?? 0
+    // Kind and capacity only: per-tick headroom (`availableBytes`) must not
+    // churn the definition — see the doc above.
+    const poolDefinitions = (node.memory?.pools ?? [])
+        .map(pool => `${pool.kind}:${pool.totalBytes}`)
+        .join('|')
+    return `gpu:${gpuDefinitions};memory:${totalBytes}|${poolDefinitions}`
+}
+
 function toMetrics(node: ModularNode, timestamp: number): NodeItemMetrics {
+    // A percentage needs both figures: no published usage or no ceiling means
+    // no percentage, and the store keeps the series empty rather than
+    // recording a 0 nothing measured.
     const memoryUsage =
-        node.memory && node.memory.totalBytes > 0
+        node.memory && node.memory.totalBytes > 0 && node.memory.usedBytes !== undefined
             ? (node.memory.usedBytes / node.memory.totalBytes) * 100
-            : 0
+            : undefined
     const current = {
         timestamp,
         cpuUtilization: node.cpu?.utilizationPercent ?? 0,
@@ -722,10 +922,39 @@ function toMetrics(node: ModularNode, timestamp: number): NodeItemMetrics {
             id: `${node.id}:gpu:${index}`,
             value: gpu.utilizationPercent
         })),
-        gpuVramUsage: node.gpus.map((gpu, index) => ({
+        gpuVramUsage: node.gpus.map((gpu, index) => {
+            // A percent of an unmeasured numerator is the same fabrication as
+            // a 0-byte sample in a different unit: absent usage travels as
+            // absent. With a usage figure and no ceiling there is no
+            // denominator, so that path keeps the ceiling gate's 0.
+            if (gpu.vramUsedBytes === undefined) {
+                return { id: `${node.id}:gpu:${index}`, value: undefined }
+            }
+            return {
+                id: `${node.id}:gpu:${index}`,
+                value: gpu.vramBytes > 0 ? (gpu.vramUsedBytes / gpu.vramBytes) * 100 : 0
+            }
+        }),
+        gpuVramUsedBytes: node.gpus.map((gpu, index) => ({
             id: `${node.id}:gpu:${index}`,
-            value: gpu.vramBytes > 0 ? (gpu.vramUsedBytes / gpu.vramBytes) * 100 : 0
-        }))
+            value: gpu.vramUsedBytes
+        })),
+        // Absence of a *ceiling* is what suppresses the meter. The byte figure
+        // travels as absence too: a node that published no usage figure leaves
+        // the sample undefined instead of a 0 it never measured. Never invent
+        // a total.
+        memoryUsedBytes: node.memory?.usedBytes,
+        // The host pool's published headroom, sourced from the host pool alone
+        // (the same 'host' label the meter surfaces look up). A pool with no
+        // figure keeps it absent — never a 0, and never "all of it free"
+        // inferred from the published ceiling. No PAIR surface prints it: the
+        // memory rows show each pool's used and ceiling and no capacity
+        // sentence, since a free figure beside a row measured against the
+        // GPU's bound reads as a sum (docs/known-issues.mdx). It is mirrored
+        // because the store mirrors what the node publishes, not what is
+        // drawn.
+        memoryAvailableBytes: node.memory?.pools.find(pool => pool.id === 'host')?.availableBytes,
+        signature: metricsSignature(node)
     }
     return { id: node.id, current, historical: [current] }
 }

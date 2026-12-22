@@ -15,8 +15,14 @@ import {
     donutSegmentPath,
     effectiveCornerRadius
 } from '@/ui/utils/donut-segment-path'
+import { syncAnimatedRings } from '@/ui/utils/ring-animation'
 
 export interface RadialMetric {
+    // Stable per-ring id: the animation carries each ring's in-flight value
+    // under this key across renders, so an inserted or withdrawn ring (a VRAM
+    // ring appears when the first figure arrives, a lost meter withdraws one)
+    // cannot leave a surviving ring painting a departed neighbour's value.
+    id: string
     value: number
     color: string
     shown: boolean
@@ -46,30 +52,31 @@ export default function GpuRadialChartSvg({
 }: GpuRadialChartSvgProps) {
     const baseId = `glow-${useId().replace(/:/g, '')}`
 
-    const currentRef = useRef<number[]>(metrics.map(m => m.value))
-    const [animatedValues, setAnimatedValues] = useState<number[]>(() => metrics.map(m => m.value))
+    const currentRef = useRef<Map<string, number>>(new Map(metrics.map(m => [m.id, m.value])))
+    const [animatedValues, setAnimatedValues] = useState<Map<string, number>>(
+        () => new Map(metrics.map(m => [m.id, m.value]))
+    )
 
     useEffect(() => {
-        const targets = metrics.map(m => m.value)
         const curr = currentRef.current
-        while (curr.length < targets.length) curr.push(targets[curr.length])
-        curr.length = targets.length
+        syncAnimatedRings(metrics, curr)
 
         let cancelled = false
         let rafId: number | undefined
         const tick = () => {
             if (cancelled) return
             let settled = true
-            for (let i = 0; i < curr.length; i++) {
-                const diff = targets[i] - curr[i]
+            for (const metric of metrics) {
+                const from = curr.get(metric.id) ?? metric.value
+                const diff = metric.value - from
                 if (Math.abs(diff) > 0.5) {
-                    curr[i] += diff * 0.3
+                    curr.set(metric.id, from + diff * 0.3)
                     settled = false
                 } else {
-                    curr[i] = targets[i]
+                    curr.set(metric.id, metric.value)
                 }
             }
-            setAnimatedValues([...curr])
+            setAnimatedValues(new Map(curr))
             if (!settled) rafId = requestAnimationFrame(tick)
         }
 
@@ -83,7 +90,7 @@ export default function GpuRadialChartSvg({
     const visible = useMemo(
         () =>
             metrics
-                .map((m, i) => ({ ...m, value: animatedValues[i] ?? m.value }))
+                .map(m => ({ ...m, value: animatedValues.get(m.id) ?? m.value }))
                 .filter(m => m.shown),
         [metrics, animatedValues]
     )

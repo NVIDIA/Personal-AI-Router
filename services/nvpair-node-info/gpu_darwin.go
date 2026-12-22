@@ -9,8 +9,11 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os/exec"
 	"time"
+
+	"nvpair-shared/noderec"
 )
 
 const (
@@ -24,10 +27,27 @@ func detectGPUs() []GPUInfo {
 		log.Printf("GPU detection error: %v", err)
 		return nil
 	}
-	gpus, err := staticGPUsFromIORegistry(data, detectMemoryTotal())
+	budget := gpuPoolBudgetBytes()
+	gpus, err := staticGPUsFromIORegistry(data, budget)
 	if err != nil {
 		log.Printf("GPU detection error: %v", err)
 		return nil
+	}
+	// A missing wired limit is a capability loss rather than a transient read:
+	// every unified GPU on this host reports no capacity until it is fixed. It
+	// is reported once here, at startup enumeration, because the figure is
+	// memoized for the process lifetime — the collector's per-sample calls
+	// reuse this read's result rather than performing another one — so this one
+	// report covers every response the process will ever publish. Warn because
+	// the default log level does not render Debug. This matches how the other
+	// platforms report losing a figure they would otherwise publish.
+	if budget == 0 {
+		for _, gpu := range gpus {
+			if gpu.poolKind == noderec.MemoryPoolUnified {
+				slog.Warn("iogpu.wired_limit_mb unavailable; unified GPUs will report no capacity")
+				break
+			}
+		}
 	}
 	return gpus
 }
@@ -65,8 +85,8 @@ func readDarwinIORegistryWithRunner(
 	return data, nil
 }
 
-func staticGPUsFromIORegistry(data []byte, systemMemory uint64) ([]GPUInfo, error) {
-	records, err := parseIORegistryGPUs(data, systemMemory)
+func staticGPUsFromIORegistry(data []byte, gpuBudget uint64) ([]GPUInfo, error) {
+	records, err := parseIORegistryGPUs(data, gpuBudget)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +96,7 @@ func staticGPUsFromIORegistry(data []byte, systemMemory uint64) ([]GPUInfo, erro
 			Name:      record.name,
 			VramBytes: record.vramTotal,
 			statsKey:  record.statsKey,
+			poolKind:  record.poolKind,
 		})
 	}
 	return gpus, nil

@@ -434,6 +434,9 @@ type GPUInfo struct {
 	VramBytes          uint64 `json:"vram_bytes,omitempty"`
 	VramUsedBytes      uint64 `json:"vram_used_bytes,omitempty"`
 	UtilizationPercent uint32 `json:"utilization_percent,omitempty"`
+	// PoolID labels the MemoryPool in the same response this GPU's memory
+	// comes from. It is response-local; never join or compare across responses.
+	PoolID string `json:"pool_id,omitempty"`
 }
 
 type CPUInfo struct {
@@ -445,6 +448,51 @@ type CPUInfo struct {
 type MemoryInfo struct {
 	TotalBytes uint64 `json:"total_bytes,omitempty"`
 	UsedBytes  uint64 `json:"used_bytes,omitempty"`
+	// Pools enumerates the node's memory pools, each the thing whose total a
+	// workload cannot exceed. Omitted when the producer reports no pools.
+	Pools []MemoryPool `json:"pools,omitempty"`
+}
+
+// MemoryPoolKind describes what a memory pool is. A memory pool is the thing
+// whose total you cannot exceed:
+//
+//   - "unified": shared with the host by one or more GPUs.
+//   - "device": dedicated to exactly one GPU.
+//   - "host": system RAM with no GPU attached.
+type MemoryPoolKind string
+
+const (
+	MemoryPoolUnified MemoryPoolKind = "unified"
+	MemoryPoolDevice  MemoryPoolKind = "device"
+	MemoryPoolHost    MemoryPoolKind = "host"
+)
+
+// MemoryPool is one pool of memory: the thing whose total you cannot exceed.
+//
+// ID is a response-local label, unique within one response only. It is never
+// a join key across responses, never a metric-history key, and never compared
+// for equality across responses: a later response may reuse or retire any id.
+// Within one response it is exactly how a GPU names the pool it draws on, so
+// GPU and pool ids are matched against each other there and nowhere else.
+type MemoryPool struct {
+	ID         string         `json:"id"`
+	Kind       MemoryPoolKind `json:"kind"`
+	TotalBytes uint64         `json:"total_bytes,omitempty"`
+	UsedBytes  uint64         `json:"used_bytes,omitempty"`
+	// AvailableBytes is the pool's no-swap headroom: total_bytes − used_bytes
+	// of the pool's own two published figures. On Linux and Windows that
+	// agrees with the OS's own available figure up to the difference between
+	// the physical total and the OS-visible usable total, which makes the
+	// published figure the larger of the two; on macOS there is no OS counter
+	// to agree with and the figure is PAIR's own definition (node-info spec
+	// §4). Absence means unmeasured, not empty: 0 is omitted, so a pool
+	// saturated at zero and a pool whose usage was never read are
+	// indistinguishable on this wire, and that cost is documented rather
+	// than hidden.
+	AvailableBytes uint64 `json:"available_bytes,omitempty"`
+	// GPUBudgetBytes is the share of a unified pool GPUs may draw, reported
+	// only when the producer publishes one.
+	GPUBudgetBytes uint64 `json:"gpu_budget_bytes,omitempty"`
 }
 
 // NodeInfo is a hardware snapshot. Its identity fields do not establish source
