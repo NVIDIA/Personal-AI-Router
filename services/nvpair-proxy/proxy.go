@@ -1693,6 +1693,11 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			round = f.resolveCandidates(routingModel)
+			// Backoff or lookup can use the remaining time. Keep the fresh
+			// owners for the 503 reason, but stop before reserving a node.
+			if !time.Now().Before(deadline) || r.Context().Err() != nil {
+				break
+			}
 			if isInf && model != "" {
 				round = takeHeld(round)
 			}
