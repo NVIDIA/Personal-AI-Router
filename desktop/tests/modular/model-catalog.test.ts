@@ -325,8 +325,9 @@ describe('model catalog relay', () => {
         })
     })
 
-    // Ollama's list is compiled into the engine manager, so warming it would
-    // cost a multi-megabyte reply for nothing.
+    // Ollama's library and Strata's family x quantization matrix are both
+    // `//go:embed`ed into the engine manager, so warming them costs a large reply
+    // for a list that is already compiled in and cannot fail to arrive.
     it('warms only the live-fetched catalogs', () => {
         warmEngineHubs()
         expect(mocks.supervisor.callProcess).toHaveBeenCalledTimes(3)
@@ -338,5 +339,11 @@ describe('model catalog relay', () => {
                 MODULAR_CATALOG_CALL_TIMEOUT_MS
             )
         }
+        expect(mocks.supervisor.callProcess).not.toHaveBeenCalledWith(
+            'broker',
+            'engine:catalog',
+            { engine: 'strata' },
+            MODULAR_CATALOG_CALL_TIMEOUT_MS
+        )
     })
 })

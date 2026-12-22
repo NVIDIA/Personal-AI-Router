@@ -201,7 +201,11 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
 
     return (
         <Stack gap="4">
-            {backend.type === 'vllm' &&
+            {/* Only an engine that stays enabled with nothing chosen reports
+                `awaiting-model`, and this copy is that state's: it points at the
+                PAIR endpoint that loads a model on request. vLLM is the only such
+                engine; one that always starts on a model never gets here. */}
+            {caps?.startsAwaitingModel &&
                 backend.processStatus === 'awaiting-model' &&
                 !modelLoadPending &&
                 !models.some(model => model.status === 'loading') && (

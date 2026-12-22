@@ -29,6 +29,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"nvpair-shared/engines"
 	"strconv"
 	"strings"
 	"time"
@@ -138,6 +139,24 @@ func (e *Executor) pullModelStream(ctx context.Context, engine, model string, pa
 	}
 	if len(params) == 0 || string(params) == "null" {
 		params, _ = json.Marshal(map[string]string{"name": model, "model": model})
+	}
+	// Strata's install CLI fetches a model as a family and quant pair while the
+	// fleet names one model by a single "family/quant" string, so the pair is
+	// derived here for every pull path (local, remote, engine:action). A name
+	// without both halves is refused rather than assigned a family: one
+	// quantization belongs to several families, and a family chosen here would
+	// not necessarily be the one a later `strata launch --model <quant>` picks,
+	// so the person would end up with a model they did not ask for.
+	if engine == engines.NameStrata {
+		var pm map[string]any
+		_ = json.Unmarshal(params, &pm)
+		if pm["family"] == nil {
+			family, quant, err := splitFamilyModel(model)
+			if err != nil {
+				return nil, err
+			}
+			params, _ = json.Marshal(map[string]string{"name": model, "model": quant, "family": family})
+		}
 	}
 
 	if act.ModelResolution == modelResolutionLMSGet {

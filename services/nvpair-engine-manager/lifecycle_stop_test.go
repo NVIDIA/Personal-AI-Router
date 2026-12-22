@@ -4,6 +4,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -232,6 +233,70 @@ func TestStop_KeepsAdoptedProcessRunningWhileEndpointIsUnhealthy(t *testing.T) {
 	st, err = ex.Status("fake")
 	require.NoError(t, err)
 	require.True(t, st.Running, "an unhealthy but reachable endpoint must not report stopped (%v)", st)
+}
+
+// A command-mode engine adopted on a port PAIR does not own belongs to whoever
+// started it, so PAIR must not run its own stop command against it. Strata the
+// user launched themselves, which PAIR finds on whatever port its ready files
+// name, is the case this guards.
+func TestCommandStop_RefusesAdoptedInstanceOnAnotherPort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// A port PAIR owns for this engine that nothing else is serving, so the only
+	// live instance is the adopted one on srv's port.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	managedPort := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+
+	marker := filepath.Join(t.TempDir(), "stop-attempted")
+	ex := commandStopTestExecutor(t, srv.URL, []string{fakeEngineBin, "touch", marker}, 1, true)
+	st, err := ex.state("command")
+	require.NoError(t, err)
+	require.NotNil(t, st)
+	st.plat.Runtime.Port = managedPort
+
+	require.ErrorContains(t, ex.Stop("command"), "external management", "stop error")
+	require.NoFileExists(t, marker, "PAIR must not run its stop command against an instance it never started")
+	status, err := ex.Status("command")
+	require.NoError(t, err)
+	require.True(t, status.Running, "a refused stop must keep the adopted engine reported running (%v)", status)
+	require.True(t, portServing(portOf(t, srv.URL)), "a refused stop must leave the adopted listener serving")
+}
+
+// An adopted command-mode engine on PAIR's own port is stopped through the
+// engine's official stop command, which is how PAIR can stop an adopted LM
+// Studio and bring it back on the port the user chose.
+func TestCommandStop_StopsAdoptedInstanceOnTheManagedPort(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "stop-attempted")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	closed := make(chan struct{})
+	go func() {
+		for !fileExists(marker) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		srv.Close()
+		close(closed)
+	}()
+
+	ex := commandStopTestExecutor(t, srv.URL, []string{fakeEngineBin, "touch", marker}, 2, true)
+
+	require.NoError(t, ex.Stop("command"), "stop of an adopted engine serving PAIR's own port")
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		require.FailNow(t, "test endpoint did not close")
+	}
+	require.FileExists(t, marker, "the engine's own stop command must run")
+	status, err := ex.Status("command")
+	require.NoError(t, err)
+	require.False(t, status.Running, "an adopted engine whose endpoint closed must report stopped (%v)", status)
 }
 
 func TestCommandStopFailure_KeepsLiveEngineRunning(t *testing.T) {

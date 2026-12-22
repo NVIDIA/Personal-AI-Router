@@ -159,8 +159,10 @@ export async function getEngineHubModels(
 
 /**
  * Warm the backend's catalog cache so the first modal open is instant. Only the
- * live-fetched sources benefit; the committed one is compiled in and costs
- * nothing. Fire-and-forget: failures are logged by the call itself and the modal
+ * live-fetched sources benefit; the committed ones — Ollama's library and Strata's
+ * family x quantization matrix, both `//go:embed`ed by nvpair-engine-manager —
+ * serve from the binary, so they need no warming and would only cost a large reply.
+ * Fire-and-forget: failures are logged by the call itself and the modal
  * will simply fetch again.
  *
  * Called once the Overview renderer reports ready, deliberately not on service

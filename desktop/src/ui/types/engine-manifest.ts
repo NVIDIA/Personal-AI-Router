@@ -37,9 +37,21 @@ export interface EngineCaps {
     /**
      * When true, Load serves a model by restarting the engine on it (one model
      * per process), so while a Load is in flight the engine passes through
-     * stopped and is shown as starting.
+     * stopped and is shown as starting, the app waits on the Load for as long as
+     * a switch may take, and the pending Load covers the engine's card too.
+     *
+     * The engines this is true for are declared once in
+     * `EnginesLoadRestartsEngine`, which the main process's load path reads
+     * directly; a new engine states it here as well.
      */
-    loadRestartsEngine?: boolean
+    loadRestartsEngine: boolean
+    /**
+     * When true, the engine can be enabled with no model chosen and reports
+     * `awaiting-model` until the user picks one, so turning it on offers the model
+     * picker and the model list warns while it waits. An engine that always starts
+     * on a model never reports that state and leaves both false.
+     */
+    startsAwaitingModel: boolean
     /**
      * When true, the engine restarts as part of deleting a model, so Delete asks
      * for confirmation first. The engine manager owns the restart; this flag only
