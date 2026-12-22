@@ -775,14 +775,13 @@ func (d *daemon) publishPeerInfo(candidateID string, sample peerInfoSample) {
 		default:
 		}
 	}
-	var utilization uint32
-	for _, gpu := range info.GPUs {
-		if gpu.UtilizationPercent > utilization {
-			utilization = gpu.UtilizationPercent
-		}
-	}
+	utilization, utilizationKnown := noderec.PeakGPUUtilization(info.GPUs)
 	info = sample.info.Aged(time.Since(sample.receivedAt))
-	d.emitTelemetry(noderec.NodeTelemetry{HostUUID: info.HostUUID, GPUUtilizationPct: utilization, TelemetryValid: info.TelemetryValid, MSSince: info.MSSince})
+	d.emitTelemetry(noderec.NodeTelemetry{
+		HostUUID: info.HostUUID, GPUUtilizationPct: utilization,
+		GPUUtilizationKnown: utilizationKnown,
+		TelemetryValid:      info.TelemetryValid, MSSince: info.MSSince,
+	})
 	d.emitNodeInfo(node, sample.info.Aged(time.Since(sample.receivedAt)))
 }
 
@@ -1172,16 +1171,12 @@ func (d *daemon) acceptLocalNodeInfo(info noderec.NodeInfo) {
 		// Build from the registry; publishSelfLocked takes peerMu for publication.
 		d.publishSelfLocked()
 	}
-	var utilization uint32
-	for _, gpu := range info.GPUs {
-		if gpu.UtilizationPercent > utilization {
-			utilization = gpu.UtilizationPercent
-		}
-	}
+	utilization, utilizationKnown := noderec.PeakGPUUtilization(info.GPUs)
 	aged := info.Aged(time.Since(receivedAt))
 	d.emitTelemetry(noderec.NodeTelemetry{
 		HostUUID: self, GPUUtilizationPct: utilization,
-		TelemetryValid: aged.TelemetryValid, MSSince: aged.MSSince,
+		GPUUtilizationKnown: utilizationKnown,
+		TelemetryValid:      aged.TelemetryValid, MSSince: aged.MSSince,
 	})
 	if current, ok := d.dir.get(self); ok {
 		d.emitNodeInfo(current, info.Aged(time.Since(receivedAt)))

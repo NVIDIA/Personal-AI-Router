@@ -434,6 +434,12 @@ type GPUInfo struct {
 	VramBytes          uint64 `json:"vram_bytes,omitempty"`
 	VramUsedBytes      uint64 `json:"vram_used_bytes,omitempty"`
 	UtilizationPercent uint32 `json:"utilization_percent,omitempty"`
+	// VramUsedKnown and UtilizationKnown report whether the node actually
+	// measured the paired field. Absent means not measured, which is not the
+	// same claim as a measured zero: a GPU whose counters went unreadable must
+	// not be scheduled as though it were idle.
+	VramUsedKnown    bool `json:"vram_used_known,omitempty"`
+	UtilizationKnown bool `json:"utilization_known,omitempty"`
 }
 
 type CPUInfo struct {
@@ -799,8 +805,13 @@ type NodeEvent struct {
 type NodeTelemetry struct {
 	HostUUID          string `json:"hostUuid"`
 	GPUUtilizationPct uint32 `json:"gpuUtilizationPercent"`
-	TelemetryValid    bool   `json:"telemetryValid"`
-	MSSince           int64  `json:"msSince"`
+	// GPUUtilizationKnown reports whether any adapter on the node supplied a
+	// utilization reading. Unlike the per-GPU flags this is deliberately not
+	// omitempty: a frame from a peer that predates the field decodes as false, so
+	// an unmeasured node arrives as unknown rather than as a measured zero.
+	GPUUtilizationKnown bool  `json:"gpuUtilizationKnown"`
+	TelemetryValid      bool  `json:"telemetryValid"`
+	MSSince             int64 `json:"msSince"`
 }
 
 // Aged advances the sample age without changing its identity or measurements.
