@@ -167,6 +167,7 @@ func TestHandleHTTP_EmitsOneTerminalEventAfterClientDisconnect(t *testing.T) {
 
 	require.Equal(t, 1, rec.count("workload:errored"), "workload:errored emitted")
 	require.NotContains(t, rec.String(), "workload:completed", "workload:completed emitted for a cancelled request")
+	require.NotContains(t, rec.String(), errCancelledByUser.Error(), "a client disconnect must not be reported as a user cancel")
 }
 
 // deadlineRW records SetWriteDeadline calls and can force a Write error, so the

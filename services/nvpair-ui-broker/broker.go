@@ -3505,6 +3505,11 @@ func (b *Broker) handleMessage(msg *Message) {
 			log.Printf("failed to respond to workloads:get-initial: %v", err)
 		}
 
+	case "workloads:cancel":
+		// Off the dispatch loop: the proxy may take up to proxyCallTimeout to
+		// answer, and nothing else should wait behind a cancel.
+		go b.handleWorkloadsCancel(msg)
+
 	case "node/add", "node/remove", "nodes/list":
 		b.relayToManualNodes(msg)
 

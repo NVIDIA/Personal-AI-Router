@@ -20,6 +20,7 @@ export function ConfirmModal({
     message,
     confirmLabel,
     confirmColor = 'brand',
+    dismissLabel = 'Cancel',
     onConfirm
 }: {
     open: boolean
@@ -28,6 +29,8 @@ export function ConfirmModal({
     message: ReactNode
     confirmLabel: string
     confirmColor?: 'brand' | 'danger'
+    /** Label for the button that closes without confirming. */
+    dismissLabel?: string
     onConfirm: () => void
 }) {
     const handleClose = () => onOpenChange(false)
@@ -43,7 +46,7 @@ export function ConfirmModal({
                         </Text>
                         <Flex justify="end" gap="2">
                             <Button kind="secondary" size="small" onClick={handleClose}>
-                                Cancel
+                                {dismissLabel}
                             </Button>
                             <Button
                                 kind="primary"
