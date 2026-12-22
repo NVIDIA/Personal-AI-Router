@@ -849,6 +849,7 @@ func (p *Proxy) emitWorkload(method string, w Workload) {
 type candidate struct {
 	localInventoryKnown bool
 	availableModels     []string
+	modelLoaded         bool
 
 	id       string
 	url      *url.URL
@@ -2169,6 +2170,7 @@ func (f *facade) resolveCandidates(model string) []candidate {
 		out = append(out, candidate{
 			localInventoryKnown: n.Local && f.profile.LoadOnRequest,
 			availableModels:     availableModels,
+			modelLoaded:         engineModelsContain(f.profile, n.loadedModels, model),
 			id:                  n.ID,
 			url:                 u,
 			peerUUID:            peerUUID,
@@ -2277,10 +2279,15 @@ func (p *Proxy) reserveCandidate(f *facade, candidates []candidate) ([]candidate
 	// because demotion must not become exclusion — when every listed candidate is
 	// cooling there is nothing to prefer, and leaving the round unreserved would be
 	// worse than dispatching to one of them.
-	bestIndex, bestOrder := -1, len(p.priority)
-	coolIndex, coolOrder := -1, len(p.priority)
+	bestIndex, coolIndex := -1, -1
 	var bestLoad, coolLoad uint64
-	for order, id := range p.priority {
+	// Iteration order preserves scheduler priority for nodes of equal load
+	// and residency.
+	prefer := func(index, current int, load, currentLoad uint64) bool {
+		return current < 0 || load < currentLoad ||
+			(load == currentLoad && candidates[index].modelLoaded && !candidates[current].modelLoaded)
+	}
+	for _, id := range p.priority {
 		index, ok := candidateIndex[id]
 		if !ok {
 			continue
@@ -2289,11 +2296,11 @@ func (p *Proxy) reserveCandidate(f *facade, candidates []candidate) ([]candidate
 			uint64(p.priorityGPUPressure[id]) +
 			uint64(p.priorityReservations[id])
 		if cooling[id] {
-			if coolIndex < 0 || load < coolLoad || (load == coolLoad && order < coolOrder) {
-				coolIndex, coolOrder, coolLoad = index, order, load
+			if prefer(index, coolIndex, load, coolLoad) {
+				coolIndex, coolLoad = index, load
 			}
-		} else if bestIndex < 0 || load < bestLoad || (load == bestLoad && order < bestOrder) {
-			bestIndex, bestOrder, bestLoad = index, order, load
+		} else if prefer(index, bestIndex, load, bestLoad) {
+			bestIndex, bestLoad = index, load
 		}
 	}
 	if bestIndex < 0 {
@@ -2461,11 +2468,15 @@ func (p *Proxy) moveReservation(r reservation, nodeID string) reservation {
 // Kept a free function taking the profile so the match is testable without a
 // Proxy.
 func nodeAdvertisesModel(p engineProfile, n Node, model string) bool {
+	return engineModelsContain(p, n.Models, model)
+}
+
+func engineModelsContain(p engineProfile, models []string, model string) bool {
 	requested := p.normalizeModel(model)
 	if requested == "" {
 		return false
 	}
-	for _, available := range n.Models {
+	for _, available := range models {
 		if p.normalizeModel(available) == requested {
 			return true
 		}
@@ -2787,7 +2798,8 @@ func subscribedToNode(p engineProfile, n noderec.DirectoryNode) (Node, bool) {
 		// a model that a dual-engine node serves solely via LM Studio isn't
 		// accepted as an Ollama owner here (falls back to the union for a peer
 		// that sends no attribution — see DirectoryNode.EngineModels).
-		Models: append([]string(nil), n.EngineModels(p.Name)...),
+		Models:       append([]string(nil), n.EngineModels(p.Name)...),
+		loadedModels: append([]string(nil), n.LoadedByEngine[p.Name]...),
 	}, true
 }
 
