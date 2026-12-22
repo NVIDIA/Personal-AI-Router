@@ -56,7 +56,9 @@ var (
 // which reports it once at startup enumeration.
 //
 // The conversion lives in the untagged gpu_budget.go so its pin runs in CI;
-// only the sysctl read is Darwin-only, and no CI job executes tests on macOS.
+// only the sysctl read is Darwin-only, and the one test that reads the live
+// OID skips hosts whose Metal driver publishes no wired limit — including the
+// virtualized Apple silicon of CI's macOS runners.
 func gpuPoolBudgetBytes() uint64 {
 	wiredLimitOnce.Do(func() {
 		mb, err := readWiredLimitMB()

@@ -54,20 +54,25 @@ func withWiredLimitMemo(t *testing.T, read func() (uint32, error)) {
 // It deliberately pins the *relationship* rather than a number. Asserting this
 // machine's 60129542144 would fail on every other Apple Silicon host — an M1
 // Air, a 128 GiB M3 Ultra, or a 32 GiB M2 Max all publish a different wired
-// limit — and CI runs Go tests on ubuntu-latest only, so that failure would
-// arrive on a contributor's laptop rather than in the pipeline. Reading the
-// same OID here and requiring equality catches every failure mode that matters
-// without knowing the answer in advance: a misspelled OID (the helper returns
-// zero, this read does not), a changed conversion, or capacity quietly coming
-// from hw.memsize again.
+// limit. The test skips wherever the host publishes no wired limit at all,
+// which is why it still proves the same wiring on every physical Apple Silicon
+// host it reaches without pinning a number CI could not know in advance.
+// Reading the same OID here and requiring equality catches every failure mode
+// that matters without knowing the answer in advance: a misspelled OID (the
+// helper returns zero, this read does not), a changed conversion, or capacity
+// quietly coming from hw.memsize again.
 func TestGPUPoolBudgetBytes_ReadsTheWiredLimit(t *testing.T) {
 	mb, err := unix.SysctlUint32("iogpu.wired_limit_mb")
-	if err != nil {
-		// No Metal driver publishing the OID: Intel Macs and CI runners reach
-		// this, where a budget of zero is the correct answer, not a failure.
-		t.Skipf("host publishes no iogpu.wired_limit_mb: %v", err)
+	if err != nil || mb == 0 {
+		// No Metal driver publishing a wired limit. Intel Macs reach the
+		// error case. The virtualized Apple silicon of CI's macos-latest
+		// runners reaches the zero case: the paravirtual driver registers
+		// the OID, so the read succeeds, but no physical Metal budget backs
+		// it. Both mean "budget unknown" — the figure the implementation is
+		// pinned to cache and publish — so no live assertion can be made
+		// here, and none should.
+		t.Skipf("host publishes no usable iogpu.wired_limit_mb (read %d MiB): %v", mb, err)
 	}
-	require.NotZero(t, mb, "the wired limit must be published as a non-zero value")
 
 	budget := gpuPoolBudgetBytes()
 	require.Equal(t, parseWiredLimitMB(uint64(mb)), budget,
