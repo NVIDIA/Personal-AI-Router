@@ -156,8 +156,15 @@ func (b *Broker) finishOllamaProxyTerminal() {
 // waiting on LM Studio's gate must not be held by Ollama's state.
 func (b *Broker) configureProxySupervisorCallbacks(sup *supervisor) {
 	sup.onCrash, sup.onRecovered = b.supervisedWorkerCallbacks(engines.ProxyComponent, func() {
+		var runID string
 		for _, profile := range engineProxyProfiles {
+			if p := b.engineProxyHandle(profile); p != nil {
+				runID = p.workloadRunID
+			}
 			b.setEngineProxyHandle(profile, nil)
+		}
+		if runID != "" {
+			b.failProxyWorkloads(runID)
 		}
 	})
 	sup.onExhausted = func(attempt int) {

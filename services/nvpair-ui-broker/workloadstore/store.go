@@ -385,6 +385,20 @@ func snapshotRecords(recs []Record) []json.RawMessage {
 	return out
 }
 
+// UnfinishedForRun returns jobs for which the originating proxy never sent
+// a terminal event. A local guess about a lost peer is not a final outcome.
+func (s *Store) UnfinishedForRun(origin, runID string) []Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Record
+	for key, r := range s.records {
+		if key.Origin == origin && key.RunID == runID && (!r.Terminal || r.Inferred) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // ActiveForNode returns copies of the non-terminal records whose origin or
 // executor is node — the set a node-loss sweep must transition to failed when
 // node drops out of discovery.
