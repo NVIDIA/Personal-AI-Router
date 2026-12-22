@@ -123,8 +123,10 @@ require the corresponding direction to have been negotiated.
 
 PAIR's PIN flow instead supplies the same 16-byte `Noob` locally through
 `Server.OOBOutputWith` and `Peer.OOBInputNoob`, without constructing an OOB
-envelope or computing Hoob. The Completion MACs authenticate the secret and
-transcript. See the [cluster-manager specification](../nvpair-cluster-manager/spec.md)
+envelope or computing Hoob. A peer in `Waiting` moves to `OOBReceived`
+when it accepts this input. In `OOBReceived`, it can replace the input for a
+PIN retry until it verifies the server's Completion MAC. The Completion MACs
+authenticate the secret and transcript. See the [cluster-manager specification](../nvpair-cluster-manager/spec.md)
 for PIN encoding.
 
 ### Shared application secrets and storage

@@ -104,17 +104,6 @@ func (v vllmVersions) olderPackage(target string, metal bool) (string, error) {
 	return older, nil
 }
 
-// The bundled recipe passes its release as the installer's third positional
-// argument. The Linux package and both macOS wheels use that same value.
-func vllmRecipeVersion(inst *Install) (string, error) {
-	if inst == nil || inst.Fetch == nil || inst.Fetch.SHA256 == "" || len(inst.Run) < 2 || inst.Run[len(inst.Run)-2] != "{install_dir}" {
-		return "", errors.New("vLLM has no pinned installer for this platform")
-	}
-	target := inst.Run[len(inst.Run)-1]
-	_, err := vllmVersionKey(target)
-	return target, err
-}
-
 func vllmReleaseProject(metal bool) (repo, download string) {
 	if metal {
 		return "vllm-project/vllm-metal", "https://github.com/vllm-project/vllm-metal#installation"
@@ -152,13 +141,24 @@ func (e *Executor) checkVLLMRelease(ctx context.Context, st *engineState, snapsh
 			return nil, err
 		}
 	}
+	var plan *vllmPlan
 	target, installType := "", "external"
 	if !snapshot.adopted && managedVLLMBinary(st, snapshot.binPath) {
+		var reason string
 		var err error
-		target, err = vllmRecipeVersion(st.bundledInstall)
+		plan, reason, err = e.managedVLLMPlan(ctx, st, snapshot.binPath, installed)
 		if err != nil {
 			return nil, err
 		}
+		if reason != "" {
+			e.reporter.report(serviceError{ID: vllmCompatibilityID, EngineType: "vllm", Severity: "warning", Action: "dismiss", Message: reason})
+		} else {
+			e.reporter.clear(vllmCompatibilityID)
+		}
+		if plan == nil {
+			return nil, nil
+		}
+		target = plan.version
 		installType = "managed"
 		download = ""
 	} else {
@@ -183,6 +183,6 @@ func (e *Executor) checkVLLMRelease(ctx context.Context, st *engineState, snapsh
 	return &EngineUpdateInfo{
 		CurrentVersion: current, LatestVersion: target, InstallType: installType,
 		ReleaseURL:  "https://github.com/" + repo + "/releases/tag/v" + target,
-		DownloadURL: download,
+		DownloadURL: download, vllmPlan: plan,
 	}, nil
 }

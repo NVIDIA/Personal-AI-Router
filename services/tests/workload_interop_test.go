@@ -222,15 +222,17 @@ func TestWorkloadRelay_SuppressesOutOfOrderStateUpdates(t *testing.T) {
 	t.Log("reordering OK: stale running suppressed; get-initial reports failed")
 }
 
-// TestWorkloadFailedOnNodeLoss covers the node-offline cleanup: a peer's
-// running workload that the broker is tracking must transition to "failed"
-// once that peer drops out of discovery, instead of lingering as a stale "in
-// progress" line forever. The workload is marked failed, not removed — it
-// stays in the client's history. It drives the full path: a peer workload
-// POSTed to the manager's inter-node endpoint surfaces as a tracked
-// workloads:upsert; the peer's mDNS record is then withdrawn, the scanner
-// evicts it (miss threshold + liveness probe), and the broker synthesizes the
-// terminal workloads:upsert(state=failed).
+// TestWorkloadRelay_FailsActiveWorkWhenNodeDisappears covers the node-offline
+// cleanup: a peer's running workload that the broker is tracking must
+// transition to "failed" once the scanner removes that peer, instead of
+// lingering as a stale "in progress" line forever. The workload is marked
+// failed, not removed — it stays in the client's history. It drives the full
+// path: a peer workload POSTed to the manager's inter-node endpoint surfaces as
+// a tracked workloads:upsert; the peer's mDNS record is then withdrawn and its
+// server stopped, the scanner removes the peer at a failed authenticated read
+// once its discovery has expired and a minute has passed without an accepted
+// node-info response or observed inference from it, and the broker synthesizes
+// the terminal workloads:upsert(state=failed).
 func TestWorkloadRelay_FailsActiveWorkWhenNodeDisappears(t *testing.T) {
 	requireMulticastLoopback(t)
 	// The peer's mDNS instance name and its stable HostUUID differ on purpose:
@@ -275,14 +277,19 @@ func TestWorkloadRelay_FailsActiveWorkWhenNodeDisappears(t *testing.T) {
 	require.Equal(t, "running", running.WorkloadInfo.State, "initial upsert state")
 	t.Log("peer workload tracked as running")
 
-	// Pull the peer off the network. The scanner holds a node through
-	// shared/discovery's full miss threshold (12 scans at 5s, a full minute) with
-	// a failed liveness probe on every scan from ~15s in, and only then evicts it,
-	// at which point the broker marks the workload it can no longer hear about.
-	// The window is deliberately long enough to outlast a node saturated by its
-	// own inference load, so this deadline has to clear it with room for the
-	// probes and scan jitter.
-	stopPeer()
+	// Pull the peer off the network. The scanner keeps an authenticated peer
+	// until shared/discovery's full miss threshold (12 scans at 5s, a full
+	// minute) expires its discovery, and removes it at the first failed
+	// authenticated read after that once a minute has also passed in which the
+	// scanner accepted no node-info response from the peer and this node's
+	// proxies saw no inference from it. Both minutes run from the stop, so the
+	// peer goes at the first failed read after about a minute, and the broker
+	// then marks the workload it can no longer hear about. The miss threshold is
+	// deliberately long enough to outlast a node saturated by its own inference
+	// load, so this deadline has to clear it with room for the read retries and
+	// scan jitter.
+	require.True(t, stopPeer(),
+		"the peer's advertisement never finished unregistering, so grandcat may still be answering for it and the scanner may keep a peer it can still discover")
 	t.Log("peer advertisement and listener stopped; awaiting node eviction + workload failure")
 
 	failed := waitForWorkloadEvent(t, msgs, "workloads:upsert", "wl-nodeloss-1", 2*time.Minute)

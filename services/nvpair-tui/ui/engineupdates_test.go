@@ -21,6 +21,48 @@ var managedOffer = &engineUpdateOffer{
 	CurrentVersion: "0.9.5", LatestVersion: "0.10.0", InstallType: "managed",
 }
 
+func TestEngineUpdates_ShowCheckFailureAlongsideConfirmedOffer(t *testing.T) {
+	d := localDetail()
+	nodes := newNodesView(nil)
+	nodes.detail = d
+	terminal := newTestModel(nodes)
+	last := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
+	retry := last.Add(30 * time.Minute)
+	push := func(status map[string]any) {
+		d.update(progressPush(t, "engine:state-changed", status))
+	}
+	status := map[string]any{"engine": "ollama", "installed": true, "update": managedOffer,
+		"updateCheckFailure": map[string]any{"reason": "github-rate-limit", "lastSuccessAt": last.UnixMilli(), "nextRetryAt": retry.UnixMilli()}}
+	push(status)
+	frame := terminal.View()
+	assert.Contains(t, frame, "GitHub rate limit")
+	assert.Contains(t, frame, "09:15")
+	assert.Contains(t, frame, "09:45")
+	assert.Contains(t, frame, "0.10.0 is available")
+
+	delete(status, "updateCheckFailure")
+	push(status)
+	assert.NotContains(t, terminal.View(), "GitHub rate limit")
+	assert.Contains(t, terminal.View(), "0.10.0 is available")
+}
+
+func TestEngineUpdates_ShowPeerCheckFailureAtMinimumTerminalSize(t *testing.T) {
+	client, broker := engineUpdateBroker(t)
+	d := remoteDetail()
+	d.client, d.node.membership = client, membershipMember
+	result := rpc.Message{Result: json.RawMessage(`{"engines":[{"engine":"ollama","installed":true,"updateCheckFailure":{"reason":"check-failed"}}]}`)}
+	d.update(answerUpdateCall(t, d.enginesCmd(), broker, "engine:remote-get-installed", map[string]string{"node": d.node.key}, result))
+
+	nodes := newNodesView(nil)
+	nodes.detail = d
+	terminal := newTestModel(nodes)
+	terminal.width, terminal.height = minTerminalWidth, minTerminalHeight
+	frame := terminal.View()
+	assert.Contains(t, frame, "yes !")
+	assert.Contains(t, frame, "Update check failed.")
+	assert.NotContains(t, frame, "Next retry")
+}
+
 func ollamaWithOffer(offer *engineUpdateOffer) detailEnginesMsg {
 	return detailEnginesMsg{engines: []engineStatus{{Engine: "ollama", DisplayName: "Ollama", Installed: true, Update: offer}}}
 }

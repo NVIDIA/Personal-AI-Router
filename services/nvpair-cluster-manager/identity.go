@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"nvpair-shared/clustertrust"
 	"nvpair-shared/nodeid"
 )
 
@@ -63,7 +64,7 @@ func loadOrMintIdentity(clusterDir string) (*NodeIdentity, error) {
 	idData, idErr := os.ReadFile(idPath)
 	if idErr == nil {
 		var idf identityFile
-		if err := json.Unmarshal(idData, &idf); err != nil || idf.NodeUUID == "" {
+		if err := json.Unmarshal(idData, &idf); err != nil || !nodeid.IsCanonicalUUID(idf.NodeUUID) {
 			return nil, fmt.Errorf("identity.json is present but unreadable (%v); refusing to mint a new UUID — restore the file or remove the cluster dir to re-pair", err)
 		}
 		certPEM, keyPEM, kerr := readKeypair(crtPath, keyPath)
@@ -200,18 +201,10 @@ func certFingerprintFromDER(der []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// uuidFromCert extracts the claimed node UUID from a parsed certificate's URI
-// SAN (preferred) or subject CN. Returns "" if neither carries a UUID.
+// uuidFromCert delegates to the shared implementation so the cluster manager
+// and every trust reader accept exactly the same principals.
 func uuidFromCert(cert *x509.Certificate) string {
-	for _, u := range cert.URIs {
-		if u != nil {
-			s := u.String()
-			if len(s) > len(nodeURISANPrefix) && s[:len(nodeURISANPrefix)] == nodeURISANPrefix {
-				return s[len(nodeURISANPrefix):]
-			}
-		}
-	}
-	return cert.Subject.CommonName
+	return clustertrust.UUIDFromCert(cert)
 }
 
 // newUUIDv4 generates a random RFC 4122 version-4 UUID string without pulling

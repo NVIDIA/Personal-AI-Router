@@ -20,7 +20,8 @@ const (
 )
 
 type desiredStateFile struct {
-	Engines map[string]bool `json:"engines"`
+	Engines                 map[string]bool   `json:"engines"`
+	DismissedUpdateVersions map[string]string `json:"dismissedUpdateVersions,omitempty"`
 }
 
 // desiredStateStore records explicit user intent. A missing engine key is a
@@ -60,6 +61,30 @@ func (s *desiredStateStore) set(engine string, enabled bool) error {
 		return err
 	}
 	state.Engines[engine] = enabled
+	return s.save(state)
+}
+
+func (s *desiredStateStore) dismissedUpdate(engine string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.load()
+	return state.DismissedUpdateVersions[engine], err
+}
+
+func (s *desiredStateStore) dismissUpdate(engine, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path == "" {
+		return errors.New("no user data directory is available")
+	}
+	state, err := s.load()
+	if err != nil {
+		return err
+	}
+	if state.DismissedUpdateVersions == nil {
+		state.DismissedUpdateVersions = make(map[string]string)
+	}
+	state.DismissedUpdateVersions[engine] = version
 	return s.save(state)
 }
 

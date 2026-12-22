@@ -265,6 +265,19 @@ implementation is used.
 - Fully testable end-to-end with no real engines, network, or installers in the test path.
 - Small, readable, minimal-dependency.
 
+Managed vLLM discovery and installation use the same resolved package set. The
+resolver selects a stable release with compatible Python wheels, verifies the
+published CUDA variant on Linux or the matching Metal release on macOS, and
+locks the binary dependencies and hashes. When Metal requires build metadata
+from commit-pinned MLX projects, explicit Update completes the dependency lock
+before stopping the engine. Background checks never run source builds. Compatibility
+warnings use the existing service error stream. The bundled recipe supplies
+the version for a fresh installation. A Linux offer retains the CUDA requirement
+of its selected wheel. Update compares it with the current driver's reported
+support before stopping the engine. If the driver reports a lower capability,
+the service withdraws the offer, publishes the updated engine state, and
+resets the discovery schedule.
+
 ## 6. Inputs and Outputs
 
 **Inputs** — from the orchestrator (`nvpair-ui-broker`) over stdio / `--ipc`, plus engine manifests from disk. Newline-delimited JSON-RPC 2.0 `engine:*` requests; manifest JSON (`engine`, `display_name`, `manifest_version`, `platforms{<os/arch>{detect, install, runtime}}`, `actions`). Every manifest is validated on load and rejected with a specific, human-readable error if malformed; manifests are read-only to this service.
@@ -281,10 +294,24 @@ implementation is used.
   healthy: boolean
   port: number
   update?: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? }
+  updateNoticeDismissed: boolean
+  updateCheckFailure?: { reason, lastSuccessAt?, nextRetryAt? }
 }
 ```
 
 `update` is the newer release the engine manager's own update watcher last found for an installed engine, and is absent when none is known. The watcher checks the vendor shortly after startup and then about every six hours, with jitter, and publishes any change through `engine:state-changed`. Clients render `update` and do not schedule checks. Setting `NVPAIR_NO_UPDATE_CHECK` to a non-empty value turns the watcher off.
+
+When the LM Studio host or detected CLI path changes, the manager refreshes the update action for the same product and installed version. It publishes a changed offer even if the engine is still running at the same port. If it cannot read the host, it keeps the last confirmed offer and schedules a fresh check for the next watcher sweep. A confirmed change of product or version clears the previous offer.
+
+For llama.cpp, the manager reads `/props` from a running server or runs `llama-server --version` for a stopped installation. The command has up to 30 seconds on macOS and five seconds on Windows and Linux. On macOS the complete discovery request has 50 seconds for the local checks and release lookup. A controller allows up to one minute for a peer’s llama.cpp check, since the peer may be a Mac. An earlier caller deadline still applies.
+
+For a GitHub rate limit that blocks a requested update, `engine:update` includes the earliest retry time in `error.data.retryAt` (Unix milliseconds). For a peer update, the target publishes the same `retryAt` on its `errors:report`.
+
+A failed check publishes `updateCheckFailure` and keeps the last confirmed offer. The reason is `github-rate-limit` or `check-failed`. Times are Unix milliseconds. `lastSuccessAt` is present after a successful check for this installation in the current service session. `nextRetryAt` is the scheduled retry when automatic checks are enabled. The next successful check clears the failure. GitHub limits with a server deadline are retried around that deadline. Without a usable deadline, the shared cooldown starts at 30 minutes. Repeated secondary limits without a deadline double it up to six hours. Other lookup failures are retried in about 30 minutes. If a lifecycle operation prevents or invalidates the check, the next sweep retries without publishing a new failure.
+
+When the hourly GitHub REST quota is exhausted, llama.cpp, Ollama and managed vLLM on Apple Silicon can use the selected release’s public GitHub metadata. External vLLM installations use the public latest-release redirect. Managed Linux vLLM and LM Studio use their own upstream sources. Managed offers still require matching platform archives and their published SHA-256 digests. A missing or unreadable list fails the check.
+
+The GitHub API request has up to 10 seconds. If the hourly quota is exhausted, the public release lookup gets up to 10 seconds of its own for all requests combined. Each release lookup has a 20-second limit including time spent waiting for another lookup of the same repository. Cancellation or an earlier caller deadline stops the lookup sooner.
 
 `LogLine` object (entry in `engine:logs`):
 ```json
@@ -334,8 +361,10 @@ Requests (caller → service):
 | `engine:describe` | `{ engine }` | the engine's manifest |
 | `engine:status` | `{ engine, port? }` | `EngineStatus`; an error for an engine this host cannot run |
 | `engine:install` | `{ engine }` | `EngineStatus` (after install) |
-| `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` when the engine is absent or no applicable update is available. A newer release yields `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }`. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include `downloadUrl` for the vendor's update page. Failed lookups return an RPC error. The result also refreshes `EngineStatus.update`, so this is the "check now" path; scheduled checks are the watcher's. |
+| `engine:check-updates` | `{ engine }` | `{ updateAvailable: null }` when the engine is absent or no applicable update is available. A newer release yields `{ updateAvailable: { currentVersion, latestVersion, releaseUrl, installType, downloadUrl? } }`. `releaseUrl` links to release information. `installType` is `managed` or `external`. External offers include `downloadUrl` for the vendor's update page. Failed release lookups return an RPC error and publish `EngineStatus.updateCheckFailure` while retaining the last confirmed offer. A successful result refreshes `EngineStatus.update` and clears the failure, so this is the "check now" path; scheduled checks are the watcher's. |
 | `engine:update` | `{ engine }` | `EngineStatus` after updating a local managed installation. Checks ownership and preserves the running or stopped state. External installs are refused. |
+| `engine:dismiss-update-notice` | `{ engine, latestVersion }` | `null` after recording the current offer's version in `engine-state.json`. Repeated requests for the same current offer succeed. A superseded offer or a persistence failure returns an error. |
+| `engine:remote-dismiss-update-notice` | `{ node, engine, latestVersion }` | Forwards the acknowledgment to the selected pinned peer. Its engine status carries `updateNoticeDismissed` and retains the update offer. Older peers omit the field. |
 | `engine:uninstall` | `{ engine }` | `EngineStatus` (after removal) |
 | `engine:uninstall-managed` | — | `{ engines: [{ engine, removed, error? }] }` — removes the engines this service installed, selected by their install marker, each through the `engine:uninstall` path. Backs both clients' "reset all data"; the platform uninstallers reach the same code through `--uninstall-managed` because they have no broker. Neither `removed` nor `error` means the engine was left alone as not ours. |
 | `engine:start` | `{ engine, port?, bind? }` | `EngineStatus` (after readiness); a non-loopback `bind` is rejected with `-32602` (`bind must be a loopback address`) unless the `engine_allow_lan_bind` node setting is on |
@@ -350,7 +379,7 @@ Requests (caller → service):
 | `engine:catalog` | `{ engine, platform?, arch?, query?, modelSource? }` | `{ models: [CatalogModel], source, platform?, arch?, fetchedAt?, searchable?, query? }` — the models an engine can **download**. Ollama, LM Studio, vLLM, and Colibri have fixed sources; llama.cpp uses its selected source. Ollama's is compiled in (`catalog/ollama-models.json`, no network), LM Studio's is the `lmstudio-community` Hugging Face org fetched live and cached, and llama.cpp's Hugging Face browse list is the GGUF repos of `ggml-org`, `bartowski`, and `unsloth`, fetched live and cached, offered as `repo:Q4_K_M`. vLLM offers open, text-generating safetensors repos from Hugging Face. Colibri offers the repositories its manifest `catalog` lists (v2.2.0's own `coli setup` list, vendors' original checkpoints among them) first, then every open Hugging Face repository tagged `colibri` with a root `config.json` whose `model_type` the manifest's `model_types` lists (the SpeedyColibri and peng ports' builds excluded), offered as `owner/repo`; a listed repository appears once, and one that is gated or unreadable is left out. llama.cpp, vLLM and Colibri are `searchable`: a `query` searches llama.cpp's selected source for GGUF repos, Hugging Face for vLLM safetensors repos, or within the `colibri` tag and Colibri's listed models, each query cached on its own, and is echoed back; a query over 100 characters is an error rather than being shortened; other sources ignore it and return their whole list. `platform` and `arch` are the GOOS and GOARCH the models will be installed on; omitting both means this host, and naming a platform without an arch leaves the arch unknown rather than borrowing this host's. `appleOnly` rows (MLX) are kept only for a `darwin`/`arm64` target. An engine with no curated source is an error, not an empty list. The Ollama reply is a single multi-megabyte frame — every hop on its path must allow `jsonrpc.WorkerFrameBytes`. |
 | `engine:remote-get-installed` | `{ node }` | `{ engines: [EngineStatus] }` from the remote node |
 | `engine:remote-install` | `{ node, engine, start? }` | `{ opId, status }` after the remote install. Error `-32001` means the peer reported a terminal failure. |
-| `engine:remote-check-updates` | `{ node, engine }` | The target's `engine:check-updates` result, including its vendor URL for an external installation. A failed check returns an error. |
+| `engine:remote-check-updates` | `{ node, engine }` | The target's `engine:check-updates` result, including its vendor URL for an external installation. A failed release lookup returns an error and updates the target's `updateCheckFailure`. |
 | `engine:remote-update` | `{ node, engine }` | `{ opId, status: EngineStatus }` after the target updates its managed installation. Progress is published as `engine:remote-progress` with `op: "update"`. Error `-32001` identifies a peer-reported terminal failure. Transport failures use `-32000`. |
 | `engine:remote-pull-model` | `{ node, engine, model?, params?, opId? }` | `{ opId, result }` after the remote pull; `opId` is the caller's, or one minted for it (§14) |
 | `engine:remote-load-model` | `{ node, engine, model }` | the remote action result |
@@ -378,6 +407,13 @@ queries. If that time expires or a status check cannot complete, this RPC can
 return a partial list. `GET /v1/models` instead returns 503 in those cases, so
 peers keep their previous model list. If only one engine's model-list action
 fails, the HTTP response still includes results from engines that succeeded.
+
+Pinned peers can subscribe to `GET /v1/engine-settings/events?include=update-notices`.
+In addition to the settings snapshots and heartbeats, the stream sends
+`{"updateNoticesChanged":true}` on connection and after a new dismissal is saved.
+The observer emits `engine:remote-update-notices-changed {nodeId}` using the
+authenticated stream's owner. Clients fetch that node's current engine status.
+Subscribers omitting the query continue to receive only settings snapshots and heartbeats.
 
 Notifications (service → caller): `ready{version}`, `engine:state-changed{EngineStatus}`, `engine:models-changed{engine, models}` (pushed when an engine's served, loaded-in-memory or downloaded model list changes; `models` is the full `engine:models` shape), `engine:install-progress{engine, stage, percent?, error?}` (`error` on the terminal `failed` frame), `engine:pull-progress{engine, model, op, stage, percent?, message, opIds?}` (live progress for a local model pull driven via `engine:action{action:"pull_model"}` — the local counterpart of `engine:remote-progress`; `opIds` names the requests the frame speaks for by the `opId` each was sent with, and is absent when none named one), `engine:remote-progress{opId, node, engine, model, op, stage, percent?, message, opIds?}` (live progress relayed from a remote install, update, or pull; `opId` is the one an `engine:remote-pull-model` was sent with, or else one minted for the operation, and `opIds`, on the frame a pull's download ends on, names the download's other pulls that ended here before that pull did; `model` is set for a pull and absent for an install or update), and `errors:report` / `errors:clear` (consumed by `nvpair-errors` via the Broker). `install` / `update` / `start` / `stop` / `restart` / `action` / `remote-*` each run in their own goroutine so the read loop never blocks; their responses arrive when the op completes.
 
@@ -488,6 +524,12 @@ fails it with the peer's error message.
 The operator opens the UI; the Broker calls `engine:get-installed`, which returns each manifest's `EngineStatus` (e.g. Ollama `installed:true, running:false`). To set up a missing engine, the Broker sends `engine:install {engine:"ollama"}`: the service downloads the per-OS user-scoped package, checksum-verifies it, runs it user-mode, and re-detects — progress streaming as `engine:install-progress` notifications.
 
 The operator starts it: `engine:start {engine:"ollama"}` resolves the manifest runtime (`OLLAMA_HOST` = `{host}:{port}`, `{host}` from `runtime.bind` defaulting to `127.0.0.1`; per-call `port`/`bind` override either, but a non-loopback `bind` is honored only when the `engine_allow_lan_bind` node setting is on, otherwise the start is rejected with `-32602`), spawns the process, and waits for the readiness probe before reporting `running:true, healthy:true` in the response and an `engine:state-changed` notification. A periodic health probe keeps the state current; an unexpected exit emits `engine:state-changed` + `errors:report`. If something is already serving the port, `start` **adopts** it instead of spawning a duplicate.
+
+On Windows, update discovery and execution may reclaim a retained Ollama or
+llama.cpp listener after a reinstall. Both require the standard marked
+installation, the matching executable on its port, and model locations outside
+the installation for the running and configured engines. If PAIR cannot verify
+the listener or its model locations, the managed updater declines it.
 
 The operator stops it: `engine:stop {engine:"ollama"}` signals a process the service owns. For an **adopted** engine (no owned process), it resolves the PID bound to the port and terminates it only when that process is running the binary we manage — reclaiming an orphan a prior run left on our own managed port; a genuinely foreign listener (a different image on a different port) is declined with an error naming its PID and image. A user-initiated `stop` records the OFF intent regardless (even when the RPC returns an error), so the health loop and restore-on-restart don't flip the engine back on — clients must not treat a stop error as proof the OFF choice was discarded. The cluster `ec` stop endpoint shares this semantics and may return HTTP 500 while OFF is persisted.
 

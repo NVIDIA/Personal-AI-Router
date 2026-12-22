@@ -207,6 +207,11 @@ available versions.
   user-installed copy or an installation whose ownership PAIR cannot confirm.
   Follow those instructions on the machine where the engine is installed.
 
+For LM Studio, PAIR refreshes the update button when it detects a different
+host or CLI path. If PAIR temporarily cannot read the host status, the last
+confirmed offer stays visible while PAIR schedules another check. Switching
+between the desktop app and the headless daemon requires a fresh release check.
+
 When PAIR replaces a managed engine from an archive, it keeps the previous
 installation until the replacement passes its readiness check. If the engine
 was stopped, installing the verified files completes the update. If PAIR
@@ -214,16 +219,53 @@ exits before that point, it restores the previous installation and honors the
 saved ON or OFF setting. If a listener still occupies the replacement's port,
 PAIR keeps both copies until the port is free.
 
-If GitHub rate-limits a release lookup, wait until the time in the error
-message, then select **Retry** in the desktop app or press **Shift+U** in
-the TUI's engine list.
+On macOS, PAIR allows up to 30 seconds for llama.cpp to report its build
+while macOS checks the executable and its libraries on first launch. This
+applies both when PAIR checks a stopped engine for updates and when it verifies
+a downloaded build. A paired node allows time for the Mac to finish the build
+check and look up the release. If the downloaded build times out, the current
+installation stays available and you can retry the update.
+
+If a background check fails, the affected engine row shows **Couldn’t check for
+updates**. It identifies a GitHub rate limit when applicable, shows the last
+successful check if one is known, and gives the next scheduled retry in your
+local time. A previously confirmed update can still appear alongside the
+warning. The warning clears after a successful check.
+
+If GitHub rate-limits an engine update and PAIR cannot obtain verified release
+metadata, the desktop error dialog shows when you can retry in your local time
+zone, including when you update another node. **Retry** becomes available at
+that time. In the TUI, press **Shift+U** after the cooldown.
 
 | Engine | Release PAIR checks |
 | --- | --- |
 | Ollama | The latest stable Ollama release. PAIR updates a managed copy in its standard install folder when the official package is available for this platform. |
-| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation when it controls the daemon or the daemon is stopped. |
+| LM Studio | The stable release for the installed product and platform. LM Studio's desktop app and its headless daemon (`llmster`) have separate releases. PAIR can update its own headless installation. If the daemon is still running after a PAIR reinstall, PAIR verifies that the running executable belongs to the retained installation before offering **Update**. |
 | llama.cpp | The latest stable upstream build. For managed installs, PAIR needs matching archives and checksums for your platform and CUDA variant. A CUDA build can move to a newer CUDA release with the same major version, such as 13.4 to 13.5, when both the server and CUDA runtime archives are published for it. When those files are unavailable, it can offer the bundled build if that build is newer than yours. |
-| vLLM | For a managed install, the version pinned by PAIR for Linux or the matching vLLM and vLLM-Metal versions for Apple Silicon. For an external install, the upstream release for that platform. |
+| vLLM | For a managed install, the newest stable release with compatible packages. Linux needs a wheel supported by the installed NVIDIA driver. Apple Silicon needs matching vLLM and vLLM-Metal wheels. For an external install, PAIR checks the upstream release for that platform. |
+
+On Windows, uninstalling PAIR and answering **No** to removing data retains installed engine files
+and models. Setup asks PAIR to exit and waits for its engines to stop. If a
+previous session left Ollama or llama.cpp running, PAIR checks the installation
+record, the executable listening on the configured port, and its model paths
+before offering an in-app update. A separately installed engine keeps its
+vendor update action.
+
+If you change the NVIDIA driver after PAIR offers a vLLM update, **Update**
+checks whether the driver can still run the offered wheel. If it can, the
+update proceeds. If the driver reports insufficient CUDA support, PAIR
+withdraws the offer, keeps the installed engine, and checks again for a
+compatible release on its next update check.
+
+In the desktop update notice, **Dismiss across cluster** acknowledges that
+engine and release on the node offering it. Connected desktops close the same
+notice when that node signals the dismissal. A desktop that was offline catches
+up when it reconnects.
+Use the **×** to close it on this device. **Open engine settings** also closes
+it locally. You can still update from engine settings, and a newer release
+gets its own notice. Standalone devices and offers from an older engine
+manager show **Dismiss** for local dismissal. A desktop running an older
+PAIR version can still show its own copy of a dismissed notice.
 
 An update notice requires an identifiable installed version. For a portable
 LM Studio AppImage, open LM Studio if its version is only available while it
@@ -245,6 +287,11 @@ uninstalling PAIR leaves that engine in place and finishes. To reclaim that
 space, use **Delete** on individual models, or remove the engine's storage
 directory yourself.
 
+On Debian, `apt remove nvpair` keeps the engines and their ownership records.
+`apt purge nvpair` removes the recognized LM Studio runtime files and leaves
+model folders elsewhere in the LM Studio home intact.
+
+For in-app engine removal, data reset, and the macOS and Windows uninstallers,
 PAIR keeps the model folder at the engine's default location. If you moved LM
 Studio's models folder somewhere else inside `~/.lmstudio`, removing an LM
 Studio that PAIR installed (by uninstalling it, or by removing PAIR's data)

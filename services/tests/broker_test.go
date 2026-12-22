@@ -41,8 +41,6 @@ import (
 
 	"nvpair-shared/jsonrpc"
 	"nvpair-shared/noderec"
-
-	"github.com/grandcat/zeroconf"
 )
 
 // availableNode mirrors the broker's external camelCase wire shape (see
@@ -105,16 +103,15 @@ func sendReq(t *testing.T, w io.Writer, id int, method string) {
 	require.NoError(t, err, "write %s request", method)
 }
 
-func registerNodeInfo(t *testing.T, instance, hostLabel string, port int) *zeroconf.Server {
+func registerNodeInfo(t *testing.T, instance, hostLabel string, port int) {
 	t.Helper()
 	// One consolidated _nvpair-node record carrying ni=<port> (the node-info
 	// service). A distinct uuid keeps each stub from colliding with this node's
 	// own record or the others. The daemon browses this, folds it into its
 	// directory, and pushes it to the broker store.
 	txt := []string{"v=1", "uuid=" + instance + "-uuid", fmt.Sprintf("ni=%d", port)}
-	srv := registerTestAdvertisement(t, instance, nodeRecordService, hostLabel, port, txt)
+	registerTestAdvertisement(t, instance, nodeRecordService, hostLabel, port, txt)
 	t.Logf("advertising %s @ %s (ni=%d, host=%s)", instance, nodeRecordService, port, hostLabel)
-	return srv
 }
 
 func containsNode(nodes []availableNode, id string) bool {

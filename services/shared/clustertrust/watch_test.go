@@ -59,7 +59,7 @@ func TestWatch_ReportsTransitionAConcurrentCallerAlreadyObserved(t *testing.T) {
 	}()
 
 	// The cluster-manager lands a join while both are running.
-	certPEM, keyPEM, _ := genLeaf(t, "uuid-self")
+	certPEM, keyPEM, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 	writeIdentity(t, dir, certPEM, keyPEM)
 	writeAdmission(t, dir, "cluster-abc", 1)
 

@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -15,11 +16,15 @@ import (
 	"time"
 
 	"eapnoob"
+	"nvpair-shared/nodeid"
 )
 
 // pairingInfoVersion is the schema version of the PairingInfo object embedded in
 // EAP-NOOB ServerInfo/PeerInfo (§7.2).
 const pairingInfoVersion = 2
+
+// A new budget requires a new, locally initiated invite.
+const maxIncorrectPINs = 3
 
 // legacyAdmissionEpoch is the deterministic incarnation assigned to peers from
 // the v1 protocol and pre-admission on-disk state. Those peers had no admission
@@ -53,6 +58,11 @@ func (m *Manager) localPairingInfo(addr string, admissionEpoch ...uint64) eapnoo
 	}
 }
 
+// errNonCanonicalNodeUUID is returned for a PairingInfo whose nodeUuid is not a
+// canonical UUID. The joiner reports it to the inviter as a rejection so the
+// inviter can show the failure at once instead of waiting for the invite to expire.
+var errNonCanonicalNodeUUID = errors.New("PairingInfo nodeUuid is not a canonical UUID")
+
 // parsePairingInfo decodes a peer's PairingInfo from the authenticated EAP-NOOB
 // transcript and validates that the embedded cert's principal matches its
 // nodeUuid (§7.2: a PairingInfo whose cert CN/URI != nodeUuid is rejected).
@@ -63,6 +73,9 @@ func parsePairingInfo(raw []byte) (*eapnoob.PairingInfo, *x509.Certificate, erro
 	}
 	if pi.NodeUUID == "" {
 		return nil, nil, fmt.Errorf("PairingInfo missing nodeUuid")
+	}
+	if !nodeid.IsCanonicalUUID(pi.NodeUUID) {
+		return nil, nil, errNonCanonicalNodeUUID
 	}
 	block, _ := pem.Decode([]byte(pi.Cert))
 	if block == nil || block.Type != "CERTIFICATE" {
@@ -120,12 +133,13 @@ const (
 // kept alive across the separate HTTP requests of the Initial and Completion
 // exchanges and the human PIN step in between (§7.2). Keyed by inviteId.
 type pairingSession struct {
-	inviteID  string
-	role      pairingRole
-	createdAt int64
-	server    *eapnoob.Server // set for roleInviter
-	peer      *eapnoob.Peer   // set for roleJoiner
-	addr      string          // inviter listening host:port (joiner drives Completion here)
+	incorrectPINs int // inviter only, guarded by mu
+	inviteID      string
+	role          pairingRole
+	createdAt     int64
+	server        *eapnoob.Server // set for roleInviter
+	peer          *eapnoob.Peer   // set for roleJoiner
+	addr          string          // inviter listening host:port (joiner drives Completion here)
 	// joinerAddr is the target host:port the inviter POSTed the Initial Exchange
 	// to (set for roleInviter). It lets the inviter best-effort notify the joiner
 	// on cancel so the joiner's pending prompt clears.

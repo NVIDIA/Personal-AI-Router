@@ -715,7 +715,7 @@ func (v *nodesView) forgetPIN() {
 	}
 }
 
-// inboundPrompt is the standing line for a pairing request someone sent us,
+// inboundPrompt is the standing prompt for a pairing request someone sent us,
 // or empty when there is none.
 //
 // It follows the request through its states rather than describing only the
@@ -740,6 +740,13 @@ func (v *nodesView) inboundPrompt() string {
 	}
 	if n := len(v.queued); n > 0 {
 		line += fmt.Sprintf(" (%d more waiting)", n)
+	}
+	if remaining := v.inbound.AttemptsRemaining; remaining > 0 {
+		word := "attempts"
+		if remaining == 1 {
+			word = "attempt"
+		}
+		line += fmt.Sprintf("\nincorrect PIN, %d %s remaining", remaining, word)
 	}
 	return statusOKStyle.Render(line)
 }
@@ -780,7 +787,11 @@ func (v *nodesView) retireInvite(params []byte, outcome inviteResolution) {
 
 	if ref.InviteID == v.outboundInviteID {
 		v.clearOutboundInvite()
-		v.status.set(outcome.kind, "invite %s", outcome.label)
+		if ref.Reason == reasonPINAttemptsExhausted {
+			v.status.error("too many incorrect PIN attempts on the other node - send a new invite")
+		} else {
+			v.status.set(outcome.kind, "invite %s", outcome.label)
+		}
 	}
 	if v.dropInbound(ref.InviteID) {
 		v.status.set(outcome.kind, "pairing request %s", outcome.label)
@@ -961,6 +972,7 @@ func (v *nodesView) submitInput() tea.Cmd {
 		return v.inviteAddress(val)
 
 	case nodesInputPin:
+		v.input.SetValue("")
 		return v.respondToInvite(true, val)
 	}
 	return nil
@@ -1054,10 +1066,11 @@ type inviteNodeResult struct {
 	// InviteID identifies this pairing session. The manager mints one per
 	// invite and stamps it on every terminal notification, so it is what lets a
 	// view tell its own invite's outcome from a concurrent one's.
-	InviteID string  `json:"inviteId"`
-	State    string  `json:"state"`
-	Pin      *string `json:"pin"`
-	Reason   string  `json:"reason"`
+	InviteID          string  `json:"inviteId"`
+	State             string  `json:"state"`
+	Pin               *string `json:"pin"`
+	Reason            string  `json:"reason"`
+	AttemptsRemaining int     `json:"attemptsRemaining"`
 }
 
 // inviteResolution is how the UI reports an invite that is no longer pending.
@@ -1071,6 +1084,7 @@ type inviteResolution struct {
 // session it belongs to.
 type inviteRef struct {
 	InviteID string `json:"inviteId"`
+	Reason   string `json:"reason"`
 }
 
 // inviteOutcome maps a cluster-manager terminal invite event to its report.
@@ -1158,14 +1172,11 @@ func (v *nodesView) respondToInvite(accept bool, pin string) tea.Cmd {
 			if err != nil {
 				return pairingResultMsg{inviteID: id, from: from, err: err}
 			}
-			// A wrong PIN is NOT a JSON-RPC error. The cluster manager tears the
-			// session down and replies successfully with the invite, whose state
-			// is "failed" and whose reason says why. Reading only the transport
-			// error would report success for a pairing that had just been
-			// rejected.
+			// Both a retryable rejection and a terminal outcome are RPC results.
 			var res inviteNodeResult
 			decodeOrLog("cluster:respond-to-invite", msg.Result, &res)
-			return pairingResultMsg{inviteID: id, from: from, state: res.State, reason: res.Reason}
+			return pairingResultMsg{inviteID: id, from: from, state: res.State,
+				reason: res.Reason, attemptsRemaining: res.AttemptsRemaining}
 		})
 }
 
@@ -1174,7 +1185,7 @@ func (v *nodesView) respondToInvite(accept bool, pin string) tea.Cmd {
 // cluster:invite-node answers pending with a PIN, rejected when the peer
 // refused, or failed when the first exchange did not complete — or whatever
 // state a cancel or teardown recorded first. Only pending means an invite went
-// out. Answering a request settles it as paired, declined, or failed.
+// out. An incorrect PIN can leave the request pending for another attempt.
 const (
 	inviteStatePending  = "pending"
 	inviteStatePaired   = "paired"
@@ -1186,8 +1197,9 @@ const (
 // has a specific remedy: a PIN that failed verification is the operator's typo,
 // and an already-clustered peer has to leave its cluster first.
 const (
-	reasonIncorrectPIN     = "incorrect-pin"
-	reasonAlreadyClustered = "already-clustered"
+	reasonIncorrectPIN         = "incorrect-pin"
+	reasonPINAttemptsExhausted = "pin-attempts-exhausted"
+	reasonAlreadyClustered     = "already-clustered"
 )
 
 // rejectReason renders the reason a peer gave for refusing as human text.
@@ -1204,11 +1216,12 @@ func rejectReason(reason string) string {
 
 // pairingResultMsg is the outcome of answering an inbound pairing request.
 type pairingResultMsg struct {
-	inviteID string
-	from     string
-	state    string
-	reason   string
-	err      error
+	attemptsRemaining int
+	inviteID          string
+	from              string
+	state             string
+	reason            string
+	err               error
 }
 
 // handlePairingResult reports whether this machine actually joined.
@@ -1225,6 +1238,15 @@ func (v *nodesView) handlePairingResult(msg pairingResultMsg) tea.Cmd {
 			msg.from, msg.err)
 		return nil
 	}
+	if msg.state == inviteStatePending {
+		if v.inbound != nil && v.inbound.InviteID == msg.inviteID {
+			v.inbound.AttemptsRemaining = msg.attemptsRemaining
+			if v.mode == nodesInputNone {
+				v.beginInput(nodesInputPin, "PIN from the inviting node")
+			}
+		}
+		return nil
+	}
 	v.dropInbound(msg.inviteID)
 	// Membership is what actually changed, so re-read it rather than trusting
 	// this reply.
@@ -1239,9 +1261,9 @@ func (v *nodesView) handlePairingResult(msg pairingResultMsg) tea.Cmd {
 		} else {
 			v.status.ok("paired with %s", msg.from)
 		}
+	case msg.reason == reasonPINAttemptsExhausted:
+		v.status.error("too many incorrect PIN attempts - ask %s to send a new invite", msg.from)
 	case msg.reason == reasonIncorrectPIN:
-		// The specific case worth naming: it is the operator's typo, and the
-		// remedy is a fresh invite because the PIN is single-use.
 		v.status.error("wrong PIN - ask %s to send a new invite, then try again", msg.from)
 	case msg.state == inviteStateDeclined:
 		v.status.info("pairing request declined")

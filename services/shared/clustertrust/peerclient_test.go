@@ -66,11 +66,11 @@ func TestPeerClientPool_NodeInfoOptionsPreserveTransportBounds(t *testing.T) {
 // the peer's ability to handshake at all. Several sequential requests through
 // the pool must ride ONE connection.
 func TestPeerClientPool_ReusesOneConnection(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, peerKey, _ := genLeaf(t, "uuid-peer")
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, peerKey, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
 
-	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
-	peerMesh, _ := meshDir(t, peerPEM, peerKey, map[string]string{"uuid-self": string(selfPEM)})
+	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
+	peerMesh, _ := meshDir(t, peerPEM, peerKey, map[string]string{"22222222-2222-4222-8222-222222222222": string(selfPEM)})
 
 	var mu sync.Mutex
 	newConns := 0
@@ -98,7 +98,7 @@ func TestPeerClientPool_ReusesOneConnection(t *testing.T) {
 	defer pool.CloseIdle()
 
 	for i := range 5 {
-		client, ok := pool.Client("uuid-peer")
+		client, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 		require.True(t, ok, "request %d", i)
 		resp, err := client.Get(srv.URL)
 		require.NoError(t, err, "request %d", i)
@@ -122,14 +122,14 @@ func TestPeerClientPool_ReusesOneConnection(t *testing.T) {
 // reaps an idle connection, and its read loop keeps the Transport alive so the
 // socket outlives the request for the life of the process.
 func TestPeerClientPool_BoundsIdleConnections(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, _, _ := genLeaf(t, "uuid-peer")
-	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
 
 	pool := NewPeerClientPool(selfMesh, 3*time.Second)
-	_, ok := pool.Client("uuid-peer")
+	_, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "pinned peer must yield a client")
-	entry := pool.entries["uuid-peer"]
+	entry := pool.entries["11111111-1111-4111-8111-111111111111"]
 	assert.Equal(t, PeerIdleTimeout, entry.transport.IdleConnTimeout)
 	assert.Equal(t, peerMaxConnsPerHost, entry.transport.MaxIdleConnsPerHost)
 	// The bound that actually protects the peer. Retaining idle connections stops
@@ -148,25 +148,25 @@ func TestPeerClientPool_BoundsIdleConnections(t *testing.T) {
 // connections were negotiated against a pin that no longer applies and the entry
 // has to be rebuilt rather than reused.
 func TestPeerClientPool_RebuildsOnRepin(t *testing.T) {
-	selfPEM, selfKey, selfDER := genLeaf(t, "uuid-self")
-	peerPEM, _, peerDER := genLeaf(t, "uuid-peer")
-	rePeerPEM, _, rePeerDER := genLeaf(t, "uuid-peer")
+	selfPEM, selfKey, selfDER := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, _, peerDER := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	rePeerPEM, _, rePeerDER := genLeaf(t, "11111111-1111-4111-8111-111111111111")
 
-	selfMesh, dir := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
+	selfMesh, dir := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
 	pool := NewPeerClientPool(selfMesh, time.Second)
 	defer pool.CloseIdle()
 
-	first, ok := pool.Client("uuid-peer")
+	first, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "pinned peer must yield a client")
 	checkPeerClientCertificates(t, first, selfDER, peerDER, rePeerDER)
-	again, ok := pool.Client("uuid-peer")
+	again, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "unchanged pin must still yield a client")
 	assert.Same(t, first, again, "an unchanged pin must reuse the pooled client")
 
-	writePin(t, dir, "uuid-peer", string(rePeerPEM))
+	writePin(t, dir, "11111111-1111-4111-8111-111111111111", string(rePeerPEM))
 	selfMesh.Refresh()
 
-	second, ok := pool.Client("uuid-peer")
+	second, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "re-pinned peer must still yield a client")
 	assert.NotSame(t, first, second, "a re-pinned peer must be rebuilt, not served from cache with the old pin")
 	checkPeerClientCertificates(t, second, selfDER, rePeerDER, peerDER)
@@ -181,15 +181,15 @@ func TestPeerClientPool_RebuildsOnRepin(t *testing.T) {
 // delivery is precisely the failure this pool exists to prevent, so rotation must
 // rebuild the entry.
 func TestPeerClientPool_RebuildsOnLocalCertRotation(t *testing.T) {
-	selfPEM, selfKey, selfDER := genLeaf(t, "uuid-self")
-	rotatedPEM, rotatedKey, rotatedDER := genLeaf(t, "uuid-self")
-	peerPEM, _, peerDER := genLeaf(t, "uuid-peer")
+	selfPEM, selfKey, selfDER := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	rotatedPEM, rotatedKey, rotatedDER := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, _, peerDER := genLeaf(t, "11111111-1111-4111-8111-111111111111")
 
-	selfMesh, dir := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
+	selfMesh, dir := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
 	pool := NewPeerClientPool(selfMesh, time.Second)
 	defer pool.CloseIdle()
 
-	first, ok := pool.Client("uuid-peer")
+	first, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "pinned peer must yield a client")
 	checkPeerClientCertificates(t, first, selfDER, peerDER, nil)
 
@@ -197,20 +197,20 @@ func TestPeerClientPool_RebuildsOnLocalCertRotation(t *testing.T) {
 	writeIdentity(t, dir, rotatedPEM, rotatedKey)
 	selfMesh.Refresh()
 
-	second, ok := pool.Client("uuid-peer")
+	second, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "peer must still yield a client after our leaf rotated")
 	assert.NotSame(t, first, second, "our leaf was re-minted, so the entry must be rebuilt — a cached client keeps presenting the superseded certificate and the peer refuses it")
 	checkPeerClientCertificates(t, second, rotatedDER, peerDER, nil)
 
 	// DropUnpinned must reach the same conclusion for an entry nobody re-requested.
-	third, ok := pool.Client("uuid-peer")
+	third, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "peer must yield a client before the second rotation")
-	rotatedAgainPEM, rotatedAgainKey, rotatedAgainDER := genLeaf(t, "uuid-self")
+	rotatedAgainPEM, rotatedAgainKey, rotatedAgainDER := genLeaf(t, "22222222-2222-4222-8222-222222222222")
 	writeIdentity(t, dir, rotatedAgainPEM, rotatedAgainKey)
 	selfMesh.Refresh()
 	pool.DropUnpinned()
 	assert.Equal(t, 0, pool.len(), "DropUnpinned left")
-	fourth, ok := pool.Client("uuid-peer")
+	fourth, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "peer must yield a client after the second rotation")
 	assert.NotSame(t, third, fourth, "entry survived a local rotation via DropUnpinned")
 	checkPeerClientCertificates(t, fourth, rotatedAgainDER, peerDER, nil)
@@ -221,30 +221,30 @@ func TestPeerClientPool_RebuildsOnLocalCertRotation(t *testing.T) {
 // refuse to hand out a client, so the pool can never be more permissive than the
 // mesh.
 func TestPeerClientPool_RejectsAndEvictsUnpinnedPeer(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, _, _ := genLeaf(t, "uuid-peer")
-	selfMesh, dir := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	selfMesh, dir := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
 
 	pool := NewPeerClientPool(selfMesh, time.Second)
-	_, ok := pool.Client("uuid-peer")
+	_, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "pinned peer must yield a client")
-	_, ok = pool.Client("uuid-stranger")
+	_, ok = pool.Client("88888888-8888-4888-8888-888888888888")
 	require.False(t, ok, "an unpinned peer must not yield a client")
 
-	require.NoError(t, os.Remove(filepath.Join(dir, "trusted", "uuid-peer.json")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "trusted", "11111111-1111-4111-8111-111111111111.json")))
 	selfMesh.Refresh()
 
-	_, ok = pool.Client("uuid-peer")
+	_, ok = pool.Client("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "a de-pinned peer must no longer yield a client")
 	assert.Equal(t, 0, pool.len(), "pool holds")
 
 	// DropUnpinned is the sweep the fan-out runs per round; it must reach the
 	// same conclusion for an entry nobody has asked for since the change.
-	writePin(t, dir, "uuid-peer", string(peerPEM))
+	writePin(t, dir, "11111111-1111-4111-8111-111111111111", string(peerPEM))
 	selfMesh.Refresh()
-	_, ok = pool.Client("uuid-peer")
+	_, ok = pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "re-pinned peer must yield a client again")
-	require.NoError(t, os.Remove(filepath.Join(dir, "trusted", "uuid-peer.json")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "trusted", "11111111-1111-4111-8111-111111111111.json")))
 	selfMesh.Refresh()
 	pool.DropUnpinned()
 	assert.Equal(t, 0, pool.len(), "DropUnpinned left")
@@ -255,17 +255,17 @@ func TestPeerClientPool_RejectsAndEvictsUnpinnedPeer(t *testing.T) {
 // can leave the pin file behind, but revoking it in that authority must still
 // refuse future clients and evict the pooled sockets.
 func TestPeerClientPool_HonorsResolverRevocationDespiteDurablePin(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, _, _ := genLeaf(t, "uuid-peer")
-	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
-	peerDER, ok := selfMesh.trustedDER("uuid-peer")
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
+	peerDER, ok := selfMesh.trustedDER("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "mesh must retain the on-disk peer pin")
 
 	authorized := true
 	pool := NewPeerClientPoolOpts(selfMesh, PeerClientOptions{
 		Timeout: time.Second,
 		ResolvePin: func(uuid string) ([]byte, bool) {
-			if !authorized || uuid != "uuid-peer" {
+			if !authorized || uuid != "11111111-1111-4111-8111-111111111111" {
 				return nil, false
 			}
 			return peerDER, true
@@ -273,17 +273,17 @@ func TestPeerClientPool_HonorsResolverRevocationDespiteDurablePin(t *testing.T) 
 	})
 	defer pool.CloseIdle()
 
-	_, ok = pool.Client("uuid-peer")
+	_, ok = pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "resolver-authorized peer must yield a client")
 	authorized = false
 	selfMesh.Refresh()
-	assert.True(t, selfMesh.HasPin("uuid-peer"), "test requires the stale disk pin to remain visible to the mesh")
-	_, ok = pool.Client("uuid-peer")
+	assert.True(t, selfMesh.HasPin("11111111-1111-4111-8111-111111111111"), "test requires the stale disk pin to remain visible to the mesh")
+	_, ok = pool.Client("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "resolver-revoked peer must not yield a client despite its disk pin")
 	assert.Equal(t, 0, pool.len(), "pool holds")
 
 	authorized = true
-	_, ok = pool.Client("uuid-peer")
+	_, ok = pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "re-authorized peer must yield a client")
 	authorized = false
 	pool.DropUnpinned()
@@ -292,16 +292,16 @@ func TestPeerClientPool_HonorsResolverRevocationDespiteDurablePin(t *testing.T) 
 
 // TestPeerClientPool_CloseIdleEmptiesPool: shutdown must not leave sockets open.
 func TestPeerClientPool_EmptiesPoolWhenClosingIdleConnections(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, _, _ := genLeaf(t, "uuid-peer")
-	otherPEM, _, _ := genLeaf(t, "uuid-other")
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, _, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	otherPEM, _, _ := genLeaf(t, "33333333-3333-4333-8333-333333333333")
 	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{
-		"uuid-peer":  string(peerPEM),
-		"uuid-other": string(otherPEM),
+		"11111111-1111-4111-8111-111111111111": string(peerPEM),
+		"33333333-3333-4333-8333-333333333333": string(otherPEM),
 	})
 
 	pool := NewPeerClientPool(selfMesh, time.Second)
-	for _, uuid := range []string{"uuid-peer", "uuid-other"} {
+	for _, uuid := range []string{"11111111-1111-4111-8111-111111111111", "33333333-3333-4333-8333-333333333333"} {
 		_, ok := pool.Client(uuid)
 		require.True(t, ok)
 	}
@@ -315,19 +315,19 @@ func TestPeerClientPool_EmptiesPoolWhenClosingIdleConnections(t *testing.T) {
 // plaintext or unpinned path.
 func TestPeerClientPool_ReturnsNoClientWithoutMembership(t *testing.T) {
 	pool := NewPeerClientPool(Open(t.TempDir()), time.Second)
-	_, ok := pool.Client("uuid-peer")
+	_, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "an unclustered node must yield no peer client")
-	_, ok = NewPeerClientPool(nil, time.Second).Client("uuid-peer")
+	_, ok = NewPeerClientPool(nil, time.Second).Client("11111111-1111-4111-8111-111111111111")
 	require.False(t, ok, "a nil mesh must yield no peer client")
 }
 
 // TestPeerClientPoolOpts_TimeoutZeroKeepsStreamingAlive: engine-manager install
 // and pull streams run for minutes and must not be cut by http.Client.Timeout.
 func TestPeerClientPoolOpts_AllowsStreamingWhenTimeoutIsZero(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, peerKey, _ := genLeaf(t, "uuid-peer")
-	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
-	peerMesh, _ := meshDir(t, peerPEM, peerKey, map[string]string{"uuid-self": string(selfPEM)})
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, peerKey, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
+	peerMesh, _ := meshDir(t, peerPEM, peerKey, map[string]string{"22222222-2222-4222-8222-222222222222": string(selfPEM)})
 
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := peerMesh.VerifyClientPin(r); !ok {
@@ -348,7 +348,7 @@ func TestPeerClientPoolOpts_AllowsStreamingWhenTimeoutIsZero(t *testing.T) {
 
 	pool := NewPeerClientPoolOpts(selfMesh, PeerClientOptions{Timeout: 0})
 	defer pool.CloseIdle()
-	client, ok := pool.Client("uuid-peer")
+	client, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "pinned peer must yield a client")
 	assert.Equal(t, time.Duration(0), client.Timeout, "client Timeout")
 	resp, err := client.Get(srv.URL)
@@ -363,10 +363,10 @@ func TestPeerClientPoolOpts_AllowsStreamingWhenTimeoutIsZero(t *testing.T) {
 // connection but never writes headers must be cut by the transport, not by a
 // whole-request deadline.
 func TestPeerClientPoolOpts_BoundsResponseHeaderWait(t *testing.T) {
-	selfPEM, selfKey, _ := genLeaf(t, "uuid-self")
-	peerPEM, peerKey, _ := genLeaf(t, "uuid-peer")
-	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"uuid-peer": string(peerPEM)})
-	peerMesh, _ := meshDir(t, peerPEM, peerKey, map[string]string{"uuid-self": string(selfPEM)})
+	selfPEM, selfKey, _ := genLeaf(t, "22222222-2222-4222-8222-222222222222")
+	peerPEM, peerKey, _ := genLeaf(t, "11111111-1111-4111-8111-111111111111")
+	selfMesh, _ := meshDir(t, selfPEM, selfKey, map[string]string{"11111111-1111-4111-8111-111111111111": string(peerPEM)})
+	peerMesh, _ := meshDir(t, peerPEM, peerKey, map[string]string{"22222222-2222-4222-8222-222222222222": string(selfPEM)})
 
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(time.Second)
@@ -380,9 +380,9 @@ func TestPeerClientPoolOpts_BoundsResponseHeaderWait(t *testing.T) {
 		ResponseHeaderTimeout: 40 * time.Millisecond,
 	})
 	defer pool.CloseIdle()
-	client, ok := pool.Client("uuid-peer")
+	client, ok := pool.Client("11111111-1111-4111-8111-111111111111")
 	require.True(t, ok, "pinned peer must yield a client")
-	assert.Equal(t, 40*time.Millisecond, pool.entries["uuid-peer"].transport.ResponseHeaderTimeout)
+	assert.Equal(t, 40*time.Millisecond, pool.entries["11111111-1111-4111-8111-111111111111"].transport.ResponseHeaderTimeout)
 	_, err := client.Get(srv.URL)
 	require.Error(t, err, "want a response-header timeout")
 }

@@ -14,7 +14,7 @@ import type {
     EngineStatePatch,
     EngineCommandPayload
 } from '@/shared/types/engine-api'
-import type { EngineProgress, EngineType } from '@/shared/types/engines'
+import type { EngineProgress, EngineType, EngineUpdateNoticeTarget } from '@/shared/types/engines'
 import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
 import { useEngineStatusStore } from '@/ui/stores/engine-status.store'
 import { useOverviewUiStore } from '@/ui/stores/overview-ui.store'
@@ -85,6 +85,7 @@ export interface IEngineApi {
     onProgressRemove(callback: (key: string) => void): () => void
     /** Trigger a one-click update (managed installs only). Fire-and-forget. */
     update(engineType: EngineType, nodeId: string): void
+    dismissUpdateNotice(target: EngineUpdateNoticeTarget): Promise<null>
 }
 
 function fireCommand(transport: ServiceTransport, payload: EngineCommandPayload): void {
@@ -116,6 +117,7 @@ export function createEngineApi(transport: ServiceTransport): IEngineApi {
         onSettingsChanged: cb => transport.subscribePush('engines:settings-changed', cb),
         onSettingsDisconnected: cb => transport.subscribePush('engines:settings-disconnected', cb),
         getInitialState: () => transport.invoke('engines:get-initial'),
+        dismissUpdateNotice: target => transport.invoke('engines:dismiss-update-notice', target),
 
         toggle: (engineType, nodeId) =>
             fireCommand(transport, { command: 'toggle', engineType, nodeId }),

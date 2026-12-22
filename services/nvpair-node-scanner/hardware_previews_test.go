@@ -36,7 +36,7 @@ func hardwarePreviewDiscoveryAt(t *testing.T, serverURL string) (*daemon, RawNod
 		ID: "unpaired host", Host: "unpaired.local.", Addresses: []string{"127.0.0.1"},
 		TXT: []string{"uuid=advertised-host", "cluster-uuid=advertised-principal", fmt.Sprintf("ni=%d", portFromURL(t, serverURL))},
 	}
-	d := newSelfTestDaemon("self-uuid", "192.0.2.17")
+	d := newSelfTestDaemon("bc3b42fd-0371-4038-89ff-34eff3ef7305", "192.0.2.17")
 	d.onBrowse(DiscoveryEvent{Type: "discovered", Node: raw})
 	return d, raw
 }
@@ -265,7 +265,7 @@ func TestDispatchHardwarePreviews_SkipsLocalAndPinnedRecords(t *testing.T) {
 		})
 	}
 
-	test("local record uses owned IPC", "self-uuid", noderec.IdentityLocal)
+	test("local record uses owned IPC", "bc3b42fd-0371-4038-89ff-34eff3ef7305", noderec.IdentityLocal)
 	test("pinned peer uses authenticated collection", "advertised-host", noderec.IdentityPinned)
 }
 
@@ -314,7 +314,7 @@ func TestDispatchHardwarePreviews_BacksOffFailuresWithoutDelayingHealthyDiscover
 // peer sampling must still complete using its separate collection capacity, so
 // slow unpaired nodes cannot consume the readers reserved for verified peers.
 func TestDispatchHardwarePreviews_SamplesVerifiedPeersWhilePreviewWorkersAreBusy(t *testing.T) {
-	f := newDiscoveryPeerFixture(t, "verified-peer")
+	f := newDiscoveryPeerFixture(t, "33cccded-0c0f-405c-85d9-c27a4758279d")
 	f.discover(t)
 	var verifiedReads atomic.Int32
 	f.respond = func(http.ResponseWriter, *http.Request) bool {

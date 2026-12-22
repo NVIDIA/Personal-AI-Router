@@ -1019,13 +1019,13 @@ func TestResolveCandidates_ExcludesProxyOwnListener(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, tc engineCase) {
 		port := tc.profile.FacadePort
 		disc := NewDiscovery()
-		disc.AddManual(Node{ID: "self", Addresses: []string{"127.0.0.1"}, Port: port})
+		disc.AddManual(Node{ID: "590f53e8-6998-47c6-8a49-8cc11a4cbe63", Addresses: []string{"127.0.0.1"}, Port: port})
 		disc.AddManual(Node{ID: "real", Addresses: []string{"192.0.2.10"}, Port: port})
 		p := testProxy(tc.profile, disc, port)
 
 		cands := p.soleFacade().resolveCandidates("")
 		ids := candidateIDsFrom(cands)
-		assert.NotContains(t, ids, "self", "self-target node must be excluded")
+		assert.NotContains(t, ids, "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "self-target node must be excluded")
 		assert.Contains(t, ids, "real", "expected the real node to survive the self-guard, candidates (%v)", cands)
 	})
 }

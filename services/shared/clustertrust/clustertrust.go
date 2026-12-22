@@ -27,6 +27,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
+	"nvpair-shared/nodeid"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,8 +169,8 @@ func (t *Trust) pin(uuid string) (trustedPin, bool) {
 
 // pinDER validates that a pin file's inner nodeUuid, filename, and embedded
 // certificate principal all agree (so a renamed/tampered file can't masquerade
-// as another UUID) and returns the certificate DER. Mirrors
-// nvpair-cluster-manager/truststore.go validatePin.
+// as another UUID) and returns the certificate DER. Shares
+// UUIDFromCert with nvpair-cluster-manager/truststore.go validatePin.
 func pinDER(innerUUID, certPem, fileUUID string) ([]byte, error) {
 	if innerUUID != fileUUID {
 		return nil, fmt.Errorf("inner nodeUuid %q != filename %q", innerUUID, fileUUID)
@@ -263,16 +264,24 @@ func ClientTLSConfig(leaf tls.Certificate, pinnedPeerDER []byte) *tls.Config {
 }
 
 // UUIDFromCert extracts the node UUID from a certificate's URI SAN
-// (urn:nvpair:node:<uuid>, preferred) or its subject CN. Mirrors
-// nvpair-cluster-manager/identity.go uuidFromCert.
+// (urn:nvpair:node:<uuid>, preferred) or its subject CN. Returns "" if the
+// principal is not a canonical UUID, so a certificate with a malformed principal
+// never matches any identifier. This is the single implementation: the cluster
+// manager calls it too, so the writer and every reader agree on what is trusted.
 func UUIDFromCert(cert *x509.Certificate) string {
 	for _, u := range cert.URIs {
 		if u == nil {
 			continue
 		}
 		if s := u.String(); strings.HasPrefix(s, nodeURISANPrefix) {
-			return s[len(nodeURISANPrefix):]
+			if id := s[len(nodeURISANPrefix):]; nodeid.IsCanonicalUUID(id) {
+				return id
+			}
+			return ""
 		}
 	}
-	return cert.Subject.CommonName
+	if cn := cert.Subject.CommonName; nodeid.IsCanonicalUUID(cn) {
+		return cn
+	}
+	return ""
 }

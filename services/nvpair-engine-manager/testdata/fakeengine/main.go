@@ -152,6 +152,14 @@ func main() {
 	}
 	// Installed and staged test executables each report their own release.
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		if url := os.Getenv("PAIR_TEST_VERSION_GATE"); url != "" {
+			// The helper keeps both output pipes open if the probe is killed.
+			helper := exec.Command(os.Args[0], "wait-for-version", url)
+			helper.Stdout, helper.Stderr = os.Stdout, os.Stderr
+			if err := helper.Run(); err != nil {
+				log.Fatal(err)
+			}
+		}
 		if output, err := os.ReadFile(os.Args[0] + ".version-output"); err == nil {
 			fmt.Fprint(os.Stderr, string(output))
 			return
@@ -286,6 +294,14 @@ func main() {
 				os.Exit(2)
 			}
 			fmt.Fprintln(os.Stderr, "Download completed.")
+			return
+		case "wait-for-version":
+			client := http.Client{Timeout: 15 * time.Second}
+			resp, err := client.Get(os.Args[2])
+			if err != nil {
+				log.Fatal(err)
+			}
+			resp.Body.Close()
 			return
 		case "holdoutput": // the helper downloadleavesahelper starts
 			time.Sleep(time.Minute)
@@ -463,6 +479,25 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 	// Ollama-shape model API (stateful).
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		version, err := os.ReadFile(os.Args[0] + ".version")
+		if err == nil {
+			_ = json.NewEncoder(w).Encode(map[string]string{"version": strings.TrimSpace(string(version))})
+		}
+	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
+		version, err := os.ReadFile(os.Args[0] + ".version-output")
+		var build int
+		if err == nil {
+			value := strings.TrimPrefix(string(version), "version: ")
+			if _, tagged, ok := strings.Cut(value, "(build "); ok {
+				value = tagged
+			}
+			if _, err := fmt.Sscanf(value, "%d", &build); err == nil {
+				_ = json.NewEncoder(w).Encode(map[string]string{"role": "router", "build_info": fmt.Sprintf("b%d-test", build)})
+			}
+		}
+	})
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, r *http.Request) {
 		ms := make([]map[string]string, 0)
 		for _, n := range modelNames() {

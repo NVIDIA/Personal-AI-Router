@@ -90,6 +90,31 @@ describe('local engine update command', () => {
         )
     })
 
+    it('forwards the GitHub cooldown from a local update to its reported error', async () => {
+        mocks.state.getSelfId.mockReturnValue('self')
+        mocks.supervisor.sendProcess.mockImplementationOnce((_name, _method, _params, onError) => {
+            onError?.('update rejected', true, { retryAt: 1893456000000 })
+        })
+        await handleServiceBridgeInvoke('engine:command', {
+            command: 'update',
+            engineType: 'ollama',
+            nodeId: 'self'
+        })
+        expect(mocks.supervisor.reportError).toHaveBeenCalledWith(
+            'Failed to update ollama: update rejected',
+            'error',
+            undefined,
+            {
+                id: 'engine-manager:update-failed:ollama',
+                nodeId: 'self',
+                engineType: 'ollama',
+                operation: 'update',
+                action: 'retry',
+                retryAt: 1893456000000
+            }
+        )
+    })
+
     it('waits for a local node identity before routing an update', async () => {
         mocks.supervisor.sendProcess.mockClear()
         mocks.supervisor.installOrUpdateEngineRemote.mockClear()

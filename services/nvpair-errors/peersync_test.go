@@ -241,7 +241,7 @@ func TestUnclusteredNode_KeepsNoPeers(t *testing.T) {
 			ID:        "node-b",
 			Addresses: []string{"192.168.1.5"},
 			Port:      14319,
-			TXT:       []string{"cluster-uuid=uuid-peer"},
+			TXT:       []string{"cluster-uuid=5088aeab-21ea-4eec-8df5-75e2f4fa017b"},
 		},
 	})
 

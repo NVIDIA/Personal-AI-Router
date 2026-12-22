@@ -369,10 +369,11 @@ func (p *Peer) OOBInput(msg OOBMessage) error {
 // OOBInputNoob accepts a caller-supplied 16-byte Noob for the server-to-peer
 // direction (e.g. derived from a user-carried PIN) without an OOBMessage
 // envelope or Hoob computation. On success the peer moves to OOB Received.
-// Transcript agreement is proven later by the Completion Exchange MACs.
+// An unverified input can be replaced after the server rejects it. Once the
+// peer verifies the server's MAC, the input is fixed for the final exchange.
 func (p *Peer) OOBInputNoob(noob []byte) error {
-	if p.state != StateWaiting {
-		return fmt.Errorf("eapnoob: OOBInputNoob requires Waiting state, have %s", p.state)
+	if p.state != StateWaiting && (p.state != StateOOBReceived || p.completionVerified) {
+		return fmt.Errorf("eapnoob: cannot replace OOB input in state %s", p.state)
 	}
 	if p.dirp != OOBServerToPeer && p.dirp != OOBBoth {
 		return fmt.Errorf("eapnoob: server-to-peer OOB not negotiated")
@@ -380,6 +381,7 @@ func (p *Peer) OOBInputNoob(noob []byte) error {
 	if err := setOOBNoob(&p.methodState, noob); err != nil {
 		return err
 	}
+	p.keyM = keyMaterial{}
 	p.state = StateOOBReceived
 	return nil
 }

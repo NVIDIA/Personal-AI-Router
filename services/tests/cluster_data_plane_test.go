@@ -62,7 +62,7 @@ type interNodeCluster struct {
 func newInterNodeCluster(t *testing.T) *interNodeCluster {
 	t.Helper()
 	nodeDir, peerDir := t.TempDir(), t.TempDir()
-	const nodeUUID, peerUUID = "data-plane-node", "data-plane-peer"
+	const nodeUUID, peerUUID = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"
 	nodeCert := mintClusterIdentity(t, nodeDir, nodeUUID)
 	peerCert := mintClusterIdentity(t, peerDir, peerUUID)
 	writePin(t, nodeDir, peerUUID, peerCert) // the node under test trusts the peer
@@ -89,10 +89,11 @@ func (c *interNodeCluster) clientAsPeer(t *testing.T) *http.Client {
 // authenticate its inventory before workload-manager may use it as a peer, so
 // the host UUID, cluster principal, and certificate identity must agree.
 //
-// It returns received frames and an idempotent stop function for node-loss
-// tests. Cleanup also stops the peer. Its name and pinned UUID keep its record
-// distinct from the node under test's own.
-func (c *interNodeCluster) startStubClusterPeer(t *testing.T, instance string) (<-chan jsonrpc.Message, func()) {
+// It returns received frames and a once-only stop function for node-loss
+// tests, which reports whether the advertisement finished unregistering (see
+// registerTestAdvertisement). Cleanup also stops the peer. Its name and pinned
+// UUID keep its record distinct from the node under test's own.
+func (c *interNodeCluster) startStubClusterPeer(t *testing.T, instance string) (<-chan jsonrpc.Message, func() bool) {
 	t.Helper()
 	addresses := netpick.LocalCandidates(netpick.Evidence{})
 	require.NotEmpty(t, addresses, "stub peer needs a non-loopback address for discovery")
@@ -150,14 +151,15 @@ func (c *interNodeCluster) startStubClusterPeer(t *testing.T, instance string) (
 	txt := []string{"v=1", "uuid=" + c.peerUUID, "ip=" + addresses[0], "ips=" + strings.Join(addresses, ","),
 		fmt.Sprintf("ni=%d", port), fmt.Sprintf("wl=%d", port),
 		clustertrust.ClusterUUIDTXTKey + "=" + c.peerUUID}
-	adv := registerTestAdvertisement(t, instance, nodeRecordService, testHostFive, port, txt)
-	stop := sync.OnceFunc(func() {
-		adv.Shutdown()
+	unregister := registerTestAdvertisement(t, instance, nodeRecordService, testHostFive, port, txt)
+	stop := sync.OnceValue(func() bool {
+		unregistered := unregister()
 		if err := srv.Close(); err != nil {
 			t.Errorf("close stub peer: %v", err)
 		}
+		return unregistered
 	})
-	t.Cleanup(stop)
+	t.Cleanup(func() { stop() })
 	t.Logf("stub cluster peer advertising %s (ni=%d, wl=%d, cluster-uuid=%s, host=%s)",
 		nodeRecordService, port, port, c.peerUUID, testHostFive)
 	return received, stop
@@ -204,7 +206,7 @@ func assertPlaintextRefused(t *testing.T, hostPath, body string) {
 // so an accepted event can never be confused with a refused one.
 const dataPlaneWorkloadFrame = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"intruder-wl","model":"m","engine":"ollama","state":"running","originatedFrom":"intruder-node","createdAt":1716998400000}}}`
 
-const dataPlanePeerFrame = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"pinned-peer-wl","model":"m","engine":"ollama","state":"running","originatedFrom":"data-plane-peer","createdAt":1716998400000}}}`
+const dataPlanePeerFrame = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"pinned-peer-wl","model":"m","engine":"ollama","state":"running","originatedFrom":"aaaaaaaa-0000-4000-8000-000000000002","createdAt":1716998400000}}}`
 
 const dataPlaneErrorsEnvelope = `{"nodeId":"intruder-node","errors":[{"id":"intruder:err","nodeId":"intruder-node","severity":"error","message":"injected"}]}`
 

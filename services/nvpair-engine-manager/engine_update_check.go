@@ -6,14 +6,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"nvpair-shared/engines"
 )
+
+const engineUpdateCheckTimeout = 20 * time.Second
+const githubReleasePhaseTimeout = 10 * time.Second
 
 type engineUpdateSnapshot struct {
 	binPath     string
@@ -22,6 +29,9 @@ type engineUpdateSnapshot struct {
 	running     bool
 	adopted     bool
 }
+
+var errGitHubReleaseMissing = errors.New("GitHub release not found")
+var errUpdateCheckDeferred = errors.New("update check deferred")
 
 type githubReleaseAsset struct {
 	Name               string `json:"name"`
@@ -52,7 +62,7 @@ func (e *Executor) checkInstalledEngineUpdate(
 	ctx context.Context,
 	engine string,
 	check func(context.Context, *engineState, engineUpdateSnapshot) (*EngineUpdateInfo, error),
-) (*EngineUpdateInfo, error) {
+) (info *EngineUpdateInfo, checkErr error) {
 	manifest, ok := e.reg.Get(engine)
 	if !ok {
 		return nil, nil
@@ -60,20 +70,48 @@ func (e *Executor) checkInstalledEngineUpdate(
 	if _, ok := manifest.HostPlatform(); !ok {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	timeout := engineUpdateCheckTimeout
+	switch {
+	case engine == engines.NameVLLM:
+		// Resolving Python dependencies may need several metadata requests.
+		timeout = vllmCheckTimeout
+	case engine == engines.NameLlamaCPP && runtime.GOOS == "darwin":
+		// A stopped installation must report its build before release lookup starts.
+		timeout += macLlamaBuildTimeout
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	st, err := e.state(engine)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := e.statusWithContext(ctx, engine, 0, true); err != nil {
-		return nil, err
+	st.mu.Lock()
+	st.updateCheckGen++
+	gen := st.updateCheckGen
+	installGen := st.installGen
+	busy := st.opDone != nil
+	st.mu.Unlock()
+	defer func() {
+		if ctx.Err() == nil {
+			e.recordUpdate(engine, st, gen, installGen, info, checkErr)
+		}
+	}()
+	if busy {
+		return nil, fmt.Errorf("%s is changing state: %w", engine, errUpdateCheckDeferred)
 	}
+	_, err = e.statusWithContext(probeCtx, engine, 0, true)
 	st.mu.Lock()
 	if st.opDone != nil {
 		st.mu.Unlock()
-		return nil, fmt.Errorf("%s is changing state", engine)
+		return nil, fmt.Errorf("%s is changing state: %w", engine, errUpdateCheckDeferred)
 	}
+	if err != nil {
+		st.mu.Unlock()
+		return nil, err
+	}
+	// Presence reconciliation can adopt a retained daemon. Publish against
+	// the installation as observed, including any change in eligibility.
+	installGen = st.installGen
 	if !st.installed {
 		st.mu.Unlock()
 		return nil, nil
@@ -85,16 +123,13 @@ func (e *Executor) checkInstalledEngineUpdate(
 	revision := st.revision
 	st.mu.Unlock()
 
-	result, err := check(ctx, st, snapshot)
-	if err != nil {
-		return nil, err
-	}
+	result, err := check(probeCtx, st, snapshot)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.revision != revision {
-		return nil, fmt.Errorf("%s changed during the update check", engine)
+	if st.revision != revision || st.installGen != installGen {
+		return nil, fmt.Errorf("%s changed during the update check: %w", engine, errUpdateCheckDeferred)
 	}
-	return result, nil
+	return result, err
 }
 
 func readEngineVersionJSON(client *http.Client, req *http.Request, result any) error {
@@ -134,7 +169,9 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 	if ref != "latest" && (!tagged || tag == "" || tag == "." || tag == ".." || url.PathEscape(tag) != tag) {
 		return nil, fmt.Errorf("invalid GitHub release reference %q", ref)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// A concurrent caller can wait for both the API and public lookup.
+	// Time spent waiting still counts toward its overall deadline.
+	ctx, cancel := context.WithTimeout(ctx, 2*githubReleasePhaseTimeout)
 	defer cancel()
 	e.mu.Lock()
 	entry := e.githubReleases[repo]
@@ -155,11 +192,65 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 	if entry.ref == ref && time.Now().Before(entry.expires) {
 		return entry.release, nil
 	}
+	apiCtx, cancelAPI := context.WithTimeout(ctx, githubReleasePhaseTimeout)
+	release, err := e.githubAPIRelease(apiCtx, repo, ref)
+	cancelAPI()
+	var limit *githubRateLimit
+	publicSource := (repo == "ollama/ollama" && ref == "latest") || (repo == "ggml-org/llama.cpp" && tagged) || isVLLMReleaseRepo(repo)
+	if publicSource && errors.As(err, &limit) && limit.primary {
+		var publicErr error
+		publicCtx, cancelPublic := context.WithTimeout(ctx, githubReleasePhaseTimeout)
+		release, publicErr = e.publicGitHubRelease(publicCtx, repo, ref)
+		cancelPublic()
+		if errors.Is(publicErr, errGitHubReleaseMissing) {
+			return nil, publicErr
+		}
+		if publicErr != nil {
+			return nil, fmt.Errorf("%w (public release metadata unavailable: %v)", err, publicErr)
+		}
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if release.Tag == "" || release.Draft || (!tagged && release.Prerelease) || (tagged && release.Tag != tag) {
+		return nil, fmt.Errorf("%s did not return the requested release %q", repo, ref)
+	}
+	// The vendor's stable pointer is still read on each llama.cpp check.
+	// Reuse its exact build and checksums through the six-hour check window.
+	ttl := 15 * time.Minute
+	if tagged {
+		ttl = 6 * time.Hour
+	}
+	entry.ref, entry.release, entry.expires = ref, release, time.Now().Add(ttl)
+	return entry.release, nil
+}
+
+type githubRateLimit struct {
+	retryAt          time.Time
+	primary          bool
+	secondaryBackoff time.Duration // Delay for consecutive secondary limits without a server deadline.
+}
+
+// The deadline travels as Unix milliseconds so each desktop can display it locally.
+func githubUpdateRetryAt(err error) int64 {
+	var limit *githubRateLimit
+	if errors.As(err, &limit) {
+		return limit.retryAt.UnixMilli()
+	}
+	return 0
+}
+
+func (limit *githubRateLimit) Error() string {
+	return fmt.Sprintf("GitHub's API rate limit was reached. Retry after %s", limit.retryAt.UTC().Format(time.RFC1123))
+}
+
+func (e *Executor) githubAPIRelease(ctx context.Context, repo, ref string) (*githubRelease, error) {
 	e.mu.Lock()
-	retryAt := e.githubRetryAt
+	previous := e.githubLimit
 	e.mu.Unlock()
-	if time.Now().Before(retryAt) {
-		return nil, githubRateLimitError(retryAt)
+	if time.Now().Before(previous.retryAt) {
+		return nil, &previous
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/"+ref, nil)
 	if err != nil {
@@ -172,13 +263,22 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if retryAt := githubRateLimitReset(resp); !retryAt.IsZero() {
+		if limit, limited := githubResponseLimit(resp, previous.secondaryBackoff); limited {
 			e.mu.Lock()
-			if retryAt.After(e.githubRetryAt) {
-				e.githubRetryAt = retryAt
+			// A concurrent secondary limit takes precedence over using the public feed.
+			if time.Now().Before(e.githubLimit.retryAt) {
+				limit.primary = limit.primary && e.githubLimit.primary
+				limit.secondaryBackoff = max(limit.secondaryBackoff, e.githubLimit.secondaryBackoff)
+				if e.githubLimit.retryAt.After(limit.retryAt) {
+					limit.retryAt = e.githubLimit.retryAt
+				}
 			}
+			e.githubLimit = limit
 			e.mu.Unlock()
-			return nil, fmt.Errorf("check %s releases: HTTP %d: %w", repo, resp.StatusCode, githubRateLimitError(retryAt))
+			return nil, fmt.Errorf("check %s releases: HTTP %d: %w", repo, resp.StatusCode, &limit)
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%s %s: %w", repo, ref, errGitHubReleaseMissing)
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			return nil, fmt.Errorf("GitHub denied access to %s release metadata (HTTP 403). Check this node's access to api.github.com", repo)
@@ -189,44 +289,47 @@ func (e *Executor) githubRelease(ctx context.Context, repo, ref string) (*github
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
 		return nil, fmt.Errorf("check %s releases: %w", repo, err)
 	}
-	if release.Tag == "" || release.Draft || (!tagged && release.Prerelease) || (tagged && release.Tag != tag) {
-		return nil, fmt.Errorf("%s did not return the requested release %q", repo, ref)
+	if previous.secondaryBackoff != 0 {
+		e.mu.Lock()
+		if e.githubLimit == previous {
+			e.githubLimit = githubRateLimit{}
+		}
+		e.mu.Unlock()
 	}
-	// The vendor's stable pointer is still read on each llama.cpp check.
-	// Reuse its exact build and checksums through the six-hour check window.
-	ttl := 15 * time.Minute
-	if tagged {
-		ttl = 6 * time.Hour
-	}
-	entry.ref, entry.release, entry.expires = ref, &release, time.Now().Add(ttl)
-	return entry.release, nil
+	return &release, nil
 }
 
-func githubRateLimitError(retryAt time.Time) error {
-	return fmt.Errorf("GitHub's API rate limit was reached. Retry after %s", retryAt.UTC().Format(time.RFC1123))
-}
-
-func githubRateLimitReset(resp *http.Response) time.Time {
+func githubResponseLimit(resp *http.Response, previousBackoff time.Duration) (githubRateLimit, bool) {
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
-		return time.Time{}
+		return githubRateLimit{}, false
 	}
 	now := time.Now()
-	if seconds, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 32); err == nil {
-		return now.Add(time.Duration(seconds) * time.Second)
+	retry := resp.Header.Get("Retry-After")
+	if seconds, err := strconv.ParseUint(retry, 10, 32); err == nil {
+		return githubRateLimit{retryAt: now.Add(time.Duration(seconds) * time.Second)}, true
 	}
+	if at, err := http.ParseTime(retry); err == nil && at.After(now) {
+		return githubRateLimit{retryAt: at}, true
+	}
+	var details struct{ Message string }
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&details)
+	message := strings.ToLower(details.Message)
 	exhausted := resp.Header.Get("X-RateLimit-Remaining") == "0"
+	if !exhausted && resp.StatusCode == http.StatusForbidden && !strings.Contains(message, "rate limit") {
+		return githubRateLimit{}, false
+	}
+	limit := githubRateLimit{primary: exhausted && retry == "" && !strings.Contains(message, "secondary")}
 	if exhausted {
 		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
-			return time.Unix(reset, 0)
+			limit.retryAt = time.Unix(reset, 0)
+			return limit, true
 		}
 	}
-	// GitHub can report a secondary limit in its JSON message without a
-	// Retry-After header. Keep unrelated HTTP 403 responses distinguishable.
-	if !exhausted && resp.StatusCode == http.StatusForbidden {
-		var details struct{ Message string }
-		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&details) != nil || !strings.Contains(strings.ToLower(details.Message), "rate limit") {
-			return time.Time{}
-		}
+	delay := updateRetryInterval
+	if !limit.primary {
+		delay = min(max(delay, 2*previousBackoff), updateCheckInterval)
+		limit.secondaryBackoff = delay
 	}
-	return now.Add(time.Minute)
+	limit.retryAt = now.Add(delay)
+	return limit, true
 }

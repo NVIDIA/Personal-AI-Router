@@ -57,7 +57,7 @@ func (e *Executor) checkOllamaRelease(ctx context.Context, st *engineState, snap
 		InstallType:    "external",
 		DownloadURL:    "https://ollama.com/download",
 	}
-	if !snapshot.adopted && managedOllamaBinary(st, snapshot.binPath) {
+	if managedOllamaBinary(st, snapshot.binPath) && (!snapshot.adopted || retainedNativeUpdate(ctx, st, snapshot.binPath, snapshot.port)) {
 		// A release can be public before its archive for this platform is ready.
 		if _, err := release.archiveFor(st.bundledInstall); err != nil {
 			return nil, nil
@@ -112,12 +112,19 @@ func (e *Executor) latestOllamaRelease(ctx context.Context) (*ollamaRelease, err
 	if err != nil {
 		return nil, err
 	}
-	tag := release.Tag
-	version, err := normalizedOllamaVersion(tag)
-	if err != nil || !strings.HasPrefix(tag, "v") || semver.Prerelease(tag) != "" {
-		return nil, errors.New("Ollama release feed did not return a stable version")
+	version, err := stableOllamaVersion(release.Tag)
+	if err != nil {
+		return nil, err
 	}
 	return &ollamaRelease{Version: version, Assets: release.Assets}, nil
+}
+
+func stableOllamaVersion(tag string) (string, error) {
+	version, err := normalizedOllamaVersion(tag)
+	if err != nil || !strings.HasPrefix(tag, "v") || semver.Prerelease(tag) != "" {
+		return "", errors.New("Ollama release feed did not return a stable version")
+	}
+	return version, nil
 }
 
 func normalizedOllamaVersion(raw string) (string, error) {

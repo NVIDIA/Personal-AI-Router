@@ -382,8 +382,11 @@ A few semantics worth knowing:
 The full service-error snapshot from `nvpair-errors`, relayed verbatim on every change (a bare `ServiceError[]`). **Not opt-in:** following the established error-reporting protocol the broker forwards it unconditionally. Every supervised worker's `errors:report` / `errors:clear` — proxy upstream-unreachable, engine-manager install/exit failures, manual-node probe failures, and the supervisor's own `supervisor:subprocess-crashed:<name>` — is forwarded into `nvpair-errors`, deduped there, and re-emitted here. A client can also inject its own `errors:report` (see Requests below); it is forwarded into `nvpair-errors` the same way a worker's is.
 
 ```
-ServiceError = { id, message, timestamp, nodeId?, severity?, action?, engineType?, operation?, modelName? }
+ServiceError = { id, message, timestamp, nodeId?, severity?, action?, engineType?, operation?, modelName?, retryAt? }
 ```
+
+For an engine update blocked by a rate limit, `retryAt` is the earliest
+retry time in Unix milliseconds. Clients display it in the viewer's local zone.
 
 #### `engine:<event>`
 
@@ -647,6 +650,13 @@ Forwards a client-originated service error into `nvpair-errors`, letting a clien
 Opt into / out of the `engine:<event>` stream (off by default). Acks `{ subscribed: bool }`. No baseline is replayed — call `engine:get-installed` for the initial snapshot.
 
 #### `engine:<method>` (generic relay)
+
+The desktop acknowledges an engine update notice through
+`engine:dismiss-update-notice` on the local node or
+`engine:remote-dismiss-update-notice` on its pinned owner. Both routes carry
+the engine name and exact offered version. The broker relays
+`engine:remote-update-notices-changed {nodeId}` to subscribed clients when a
+pinned owner's stream signals a refresh.
 
 Any other `engine:*` request is forwarded to `nvpair-engine-manager` verbatim and its response relayed straight back. Local engines use `engine:check-updates` and `engine:update`. For a pinned peer the broker forwards `engine:remote-check-updates` and `engine:remote-update`, and relays `engine:remote-progress` during the update. See the [engine manager's JSON-RPC surface](../nvpair-engine-manager/README.md#json-rpc-surface) for all methods. Lifecycle ops run for minutes (reporting progress via the `engine:install-progress` / `engine:state-changed` push events), so the relay imposes **no broker-side timeout** — fire the request and watch the event stream for the outcome. Error `-32000 "engine-manager not available"` when no engine-manager is supervised.
 

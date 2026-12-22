@@ -22,11 +22,11 @@ import (
 func TestTelemetryReplay_DiscardsSamplesWhosePinWasRemoved(t *testing.T) {
 	b := newManualTestBroker()
 	b.clusterDir = t.TempDir()
-	clustertrusttest.Join(t, b.clusterDir, "cluster", "self", "peer")
+	clustertrusttest.Join(t, b.clusterDir, "cluster", "590f53e8-6998-47c6-8a49-8cc11a4cbe63", "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	mesh := clustertrust.Open(b.clusterDir)
-	b.store.Upsert(EnrichedNode{HostUUID: "peer", DiscoveryRecordID: mesh.PeerRecordID("peer"), IdentityVerification: noderec.IdentityPinned, Trusted: true}, sourceScanner)
-	b.ingestTelemetry(sourceScanner, noderec.NodeTelemetry{HostUUID: "peer", TelemetryValid: true})
-	clustertrusttest.RemovePeerPin(t, b.clusterDir, "peer")
+	b.store.Upsert(EnrichedNode{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", DiscoveryRecordID: mesh.PeerRecordID("f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"), IdentityVerification: noderec.IdentityPinned, Trusted: true}, sourceScanner)
+	b.ingestTelemetry(sourceScanner, noderec.NodeTelemetry{HostUUID: "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e", TelemetryValid: true})
+	clustertrusttest.RemovePeerPin(t, b.clusterDir, "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e")
 	var output bytes.Buffer
 	scheduler := &rpcWorker{peer: NewPeer(NewCodec(&output))}
 
@@ -99,7 +99,7 @@ func TestTelemetryCache_IncludesElapsedTimeInObservationAge(t *testing.T) {
 // the same host with a low GPU reading. Removing the scanner sample must leave
 // no scheduling telemetry, while both entries remain visible in discovery.
 func TestManualTelemetry_PublicClaimsCannotBecomeSchedulingFallback(t *testing.T) {
-	const peerUUID = "peer"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	broker := newManualTestBroker()
 	broker.store.Upsert(EnrichedNode{
 		HostUUID:             peerUUID,
@@ -215,7 +215,7 @@ func TestReplayTelemetryToScheduler_IncludesCurrentAge(t *testing.T) {
 // live broker-to-scheduler pipe. Its 100 ms source age must become at least
 // 350 ms on the wire, preserving time already spent waiting in the broker.
 func TestIngestTelemetry_IncludesTimeWaitingInBroker(t *testing.T) {
-	const peerUUID = "peer"
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
 	brokerSide, schedulerSide := net.Pipe()
 	t.Cleanup(func() {
 		assert.NoError(t, brokerSide.Close())

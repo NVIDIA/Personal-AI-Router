@@ -863,13 +863,40 @@ func TestClusterDecline_KeepsSiblingPendingInvite(t *testing.T) {
 	waitUnclustered(t, a)
 }
 
-// TestClusterWrongPinFailsBothSides verifies a wrong PIN ends the invitation on
-// both sides: the joiner returns state:"failed" reason:"incorrect-pin"
-// and clears its pending-inbound member; the inviter learns via
-// cluster:invite-failed, its invite-status flips to failed (reason
-// incorrect-pin), and — because its cluster was invite-created — it leaves so
-// both sides end standalone. Neither side pins the other.
-func TestClusterWrongPin_FailsBothSides(t *testing.T) {
+func TestClusterRespondToInvite_CorrectThirdPINJoinsCluster(t *testing.T) {
+	ports := freePorts(t, 2)
+	a := startCM(t, t.TempDir(), ports[0])
+	defer a.stop()
+	b := startCM(t, t.TempDir(), ports[1])
+	defer b.stop()
+	waitForPort(t, "127.0.0.1", ports[1], 5*time.Second)
+	type invitation struct {
+		InviteID string `json:"inviteId"`
+		Pin      string `json:"pin"`
+		State    string `json:"state"`
+	}
+	inv := decodeResult[invitation](t, a.call("cluster:invite-node", map[string]any{
+		"address": "127.0.0.1", "port": ports[1], "nodeId": "node-b",
+	}))
+	require.Len(t, inv.Pin, 6)
+	b.waitNotify("cluster:invite-received")
+	malformed := b.callExpectError("cluster:respond-to-invite", map[string]any{
+		"inviteId": inv.InviteID, "accept": true, "pin": "12",
+	})
+	require.NotNil(t, malformed.Error)
+	require.Equal(t, -32602, malformed.Error.Code)
+	checkTwoIncorrectPINs(t, a, b, inv.InviteID, inv.Pin)
+
+	joined := decodeResult[invitation](t, b.call("cluster:respond-to-invite", map[string]any{
+		"inviteId": inv.InviteID, "accept": true, "pin": inv.Pin,
+	}))
+	require.Equal(t, "paired", joined.State)
+	waitInviteState(t, a, inv.InviteID, "paired")
+	waitMembers(t, a, 2)
+	waitMembers(t, b, 2)
+}
+
+func TestClusterWrongPin_ClosesBothSidesAfterThreeAttempts(t *testing.T) {
 	ports := freePorts(t, 2)
 	portB := ports[1]
 	a := startCM(t, t.TempDir(), ports[0])
@@ -899,12 +926,12 @@ func TestClusterWrongPin_FailsBothSides(t *testing.T) {
 	b.waitNotify("cluster:invite-received")
 	waitMembers(t, b, 1)
 
-	// B responds with a wrong PIN (flip the first digit to guarantee a mismatch).
+	checkTwoIncorrectPINs(t, a, b, inv.InviteID, inv.Pin)
 	failed := decodeResult[inviteResult](t, b.call("cluster:respond-to-invite", map[string]any{
 		"inviteId": inv.InviteID, "accept": true, "pin": mutatePin(inv.Pin),
 	}))
 	require.Equal(t, "failed", failed.State, "respond-to-invite wrong-pin state")
-	require.Equal(t, "incorrect-pin", failed.Reason, "respond-to-invite wrong-pin reason")
+	require.Equal(t, "pin-attempts-exhausted", failed.Reason)
 
 	// Joiner clears the pending-inbound member and stays unclustered.
 	waitMembers(t, b, 0)
@@ -916,7 +943,7 @@ func TestClusterWrongPin_FailsBothSides(t *testing.T) {
 	a.waitNotify("cluster:invite-failed")
 	waitInviteState(t, a, inv.InviteID, "failed")
 	aStatus := decodeResult[inviteResult](t, a.call("cluster:invite-status", map[string]any{"inviteId": inv.InviteID}))
-	require.Equal(t, "incorrect-pin", aStatus.Reason, "inviter invite-status reason")
+	require.Equal(t, "pin-attempts-exhausted", aStatus.Reason)
 	waitUnclustered(t, a)
 	waitMembers(t, a, 0)
 
@@ -954,6 +981,7 @@ func TestClusterWrongPin_PreservesIntentionalSolo(t *testing.T) {
 	require.Equal(t, "pending", inv.State, "invite-node state")
 	b.waitNotify("cluster:invite-received")
 
+	checkTwoIncorrectPINs(t, a, b, inv.InviteID, inv.Pin)
 	failed := decodeResult[inviteResult](t, b.call("cluster:respond-to-invite", map[string]any{
 		"inviteId": inv.InviteID, "accept": true, "pin": mutatePin(inv.Pin),
 	}))
@@ -965,6 +993,67 @@ func TestClusterWrongPin_PreservesIntentionalSolo(t *testing.T) {
 	after := decodeResult[cmNodeID](t, a.call("cluster:get-node-id", nil))
 	require.Equal(t, before.ClusterID, after.ClusterID, "intentional solo cluster changed: before")
 	require.Equal(t, 1, memberCount(t, a), "A members")
+}
+
+func TestClusterWrongPin_ExhaustingOneInvitePreservesSiblingBudget(t *testing.T) {
+	ports := freePorts(t, 3)
+	inviter := startCM(t, t.TempDir(), ports[0])
+	defer inviter.stop()
+	first := startCM(t, t.TempDir(), ports[1])
+	defer first.stop()
+	second := startCM(t, t.TempDir(), ports[2])
+	defer second.stop()
+	type invitation struct {
+		InviteID string `json:"inviteId"`
+		Pin      string `json:"pin"`
+		State    string `json:"state"`
+	}
+	invite := func(port int) invitation {
+		t.Helper()
+		waitForPort(t, "127.0.0.1", port, 5*time.Second)
+		result := decodeResult[invitation](t, inviter.call("cluster:invite-node", map[string]any{
+			"address": "127.0.0.1", "port": port,
+		}))
+		require.Equal(t, "pending", result.State)
+		require.Len(t, result.Pin, 6)
+		return result
+	}
+	one, two := invite(ports[1]), invite(ports[2])
+
+	checkTwoIncorrectPINs(t, inviter, first, one.InviteID, one.Pin)
+	failed := decodeResult[invitation](t, first.call("cluster:respond-to-invite", map[string]any{
+		"inviteId": one.InviteID, "accept": true, "pin": mutatePin(one.Pin),
+	}))
+	require.Equal(t, "failed", failed.State)
+
+	checkTwoIncorrectPINs(t, inviter, second, two.InviteID, two.Pin)
+	paired := decodeResult[invitation](t, second.call("cluster:respond-to-invite", map[string]any{
+		"inviteId": two.InviteID, "accept": true, "pin": two.Pin,
+	}))
+	require.Equal(t, "paired", paired.State)
+}
+
+// Read each count back on both nodes to cover reopening the prompt.
+func checkTwoIncorrectPINs(t *testing.T, inviter, joiner *cmProc, id, pin string) {
+	t.Helper()
+	type result struct {
+		State             string `json:"state"`
+		AttemptsRemaining int    `json:"attemptsRemaining"`
+		CreatedAt         int64  `json:"createdAt"`
+	}
+	params := map[string]any{"inviteId": id}
+	initial := decodeResult[result](t, inviter.call("cluster:invite-status", params))
+	for _, remaining := range []int{2, 1} {
+		retry := decodeResult[result](t, joiner.call("cluster:respond-to-invite", map[string]any{
+			"inviteId": id, "accept": true, "pin": mutatePin(pin),
+		}))
+		require.Equal(t, "pending", retry.State)
+		require.Equal(t, remaining, retry.AttemptsRemaining)
+		require.Equal(t, retry, decodeResult[result](t, joiner.call("cluster:invite-status", params)))
+		status := decodeResult[result](t, inviter.call("cluster:invite-status", params))
+		require.Equal(t, initial.CreatedAt, status.CreatedAt)
+		require.Equal(t, remaining, status.AttemptsRemaining)
+	}
 }
 
 // mutatePin returns a six-digit PIN guaranteed to differ from the input by
