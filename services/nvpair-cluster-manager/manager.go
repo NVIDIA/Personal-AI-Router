@@ -78,9 +78,11 @@ type Manager struct {
 	// wait is never erased by a now-stale unanimous-403 verdict.
 	clusterGen atomic.Uint64
 
-	memMu   sync.Mutex
-	members map[string]*ClusterNode // keyed by nodeUuid
-	invites map[string]*Invite      // keyed by inviteId
+	memMu             sync.Mutex
+	membersFileMu     sync.Mutex // orders snapshot capture and atomic replacement
+	retryMembersWrite atomic.Bool
+	members           map[string]*ClusterNode // keyed by nodeUuid
+	invites           map[string]*Invite      // keyed by inviteId
 
 	tsMu       sync.Mutex
 	tombstones map[string]Tombstone // keyed by removed nodeUuid; newest wins (fan-out removal)
@@ -127,13 +129,6 @@ type Manager struct {
 	sessions map[string]*pairingSession // keyed by inviteId
 
 	browser *Browser
-
-	// observedPeerHosts maps a member's uuid to the source host it was last seen
-	// connecting from over an authenticated transport. Memory-only: it is
-	// re-earned by the first inbound reconcile after a restart, and a stale
-	// persisted copy would be a claim rather than an observation.
-	observedMu        sync.Mutex
-	observedPeerHosts map[string]string
 
 	// peerAddrs remembers which of a member's advertised addresses answers, so a
 	// multi-homed peer is reconciled with at an address that works rather than at
@@ -312,14 +307,17 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.cancel = cancel
 	defer cancel()
 
+	listener, err := m.listenHTTP()
+	if err != nil {
+		return err
+	}
+	m.startResolver()
 	go func() {
-		if err := m.runHTTP(ctx); err != nil {
+		if err := m.runHTTP(ctx, listener); err != nil {
 			log.Printf("inter-node HTTP server error: %v", err)
 			cancel()
 		}
 	}()
-
-	m.startResolver()
 
 	// Subscribe to the broker's discovery relay for cl peer targets. They arrive
 	// as discovery:nodes snapshots (handled in handleMessage), each replacing the
@@ -333,7 +331,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	go m.reconcileLoop(ctx)
 	go m.inviteExpiryLoop(ctx)
 
-	err := m.readLoop(ctx)
+	err = m.readLoop(ctx)
 	m.clients.CloseIdle()
 	return err
 }

@@ -25,12 +25,18 @@ func (m *Manager) membersPath() string {
 
 // persistMembers atomically writes the confirmed member roster.
 func (m *Manager) persistMembers() {
-	if err := m.persistMembersErr(); err != nil {
+	err := m.persistMembersErr()
+	if err != nil {
+		m.retryMembersWrite.Store(true)
 		log.Printf("persist members: %v", err)
 	}
 }
 
 func (m *Manager) persistMembersErr() error {
+	// Concurrent roster requests can learn different addresses. Serialize the
+	// snapshot with its write so an older snapshot cannot finish last.
+	m.membersFileMu.Lock()
+	defer m.membersFileMu.Unlock()
 	m.memMu.Lock()
 	durable := make([]ClusterNode, 0, len(m.members))
 	for _, n := range m.members {
@@ -47,7 +53,11 @@ func (m *Manager) persistMembersErr() error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(m.membersPath(), data, 0o600)
+	if err := atomicWrite(m.membersPath(), data, 0o600); err != nil {
+		return err
+	}
+	m.retryMembersWrite.Store(false)
+	return nil
 }
 
 // loadMembers restores the confirmed member roster from disk on startup. A

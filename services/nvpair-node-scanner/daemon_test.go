@@ -660,6 +660,333 @@ func newDiscoveryPeerFixture(t *testing.T, uuid string) *discoveryPeerFixture {
 	return f
 }
 
+func TestManualPeerHints_PublishVerifiedServicesWithoutMulticast(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	f.info.Peer.Addresses = []string{"192.0.2.18"}
+	f.info.Peer.Services[noderec.ServiceVLLM] = 8800
+	f.info.Peer.Services[noderec.ServiceEngineControl] = 15123
+	hint := f.manualPeerHint("localhost")
+
+	f.setManualPeerHints(t, hint)
+	require.Empty(t, f.daemon.dir.snapshot(""), "an endpoint hint needs its own authenticated read")
+	f.daemon.refreshCandidatesOnce(context.Background())
+
+	nodes := f.daemon.dir.snapshot(noderec.ServiceEngineControl)
+	require.Len(t, nodes, 1)
+	peer := nodes[0]
+	assert.Equal(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d", peer.HostUUID)
+	assert.Equal(t, hint.DiscoveryRecordID, peer.DiscoveryRecordID)
+	assert.Equal(t, noderec.IdentityPinned, peer.IdentityVerification)
+	assert.Equal(t, []string{"127.0.0.1", "192.0.2.18"}, peer.CandidateIPs())
+	assert.Equal(t, 8800, peer.Services[noderec.ServiceVLLM].Port)
+	assert.Equal(t, 15123, peer.Services[noderec.ServiceEngineControl].Port)
+
+	require.True(t, f.daemon.refreshNodeTelemetryCandidates(context.Background(), peer.HostUUID, peer.CandidateIPs(), hint.NodeInfoPort))
+	current, ok := f.daemon.dir.get(peer.HostUUID)
+	require.True(t, ok)
+	assert.Equal(t, peer.CandidateIPs(), current.CandidateIPs())
+}
+
+func TestManualPeerHints_ResolveConfiguredHostnameAgainAfterPeerReadFails(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	hint := f.manualPeerHint("localhost")
+	configuredHost := net.JoinHostPort(hint.Address, strconv.Itoa(hint.NodeInfoPort))
+	var configuredReads atomic.Int32
+	var unavailable atomic.Bool
+	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Host == configuredHost {
+			configuredReads.Add(1)
+		}
+		if unavailable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	}
+	f.setManualPeerHints(t, hint)
+	f.daemon.refreshCandidatesOnce(context.Background())
+	peer, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	require.True(t, ok)
+	require.Equal(t, int32(1), configuredReads.Load())
+
+	// A canonical refresh dials the remembered IP. If it stops responding,
+	// retrying the hostname can discover the peer's new address.
+	unavailable.Store(true)
+	assert.False(t, f.daemon.refreshNodeTelemetryCandidates(context.Background(), peer.HostUUID, peer.CandidateIPs(), hint.NodeInfoPort))
+	unavailable.Store(false)
+	f.daemon.refreshCandidatesOnce(context.Background())
+
+	assert.Equal(t, int32(2), configuredReads.Load())
+	assert.Len(t, f.daemon.dir.snapshot(""), 1)
+}
+
+func TestManualPeerHints_RemovalPreservesMulticastPeer(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	f.info.Peer.Addresses = []string{"192.0.2.18"}
+	f.discover(t)
+	hint := f.manualPeerHint("127.0.0.1")
+
+	f.setManualPeerHints(t, hint)
+	f.daemon.refreshCandidatesOnce(context.Background())
+
+	nodes := f.daemon.dir.snapshot("")
+	require.Len(t, nodes, 1)
+	assert.Equal(t, []string{"127.0.0.1", "192.0.2.18"}, nodes[0].CandidateIPs())
+
+	f.setManualPeerHints(t)
+
+	nodes = f.daemon.dir.snapshot("")
+	require.Len(t, nodes, 1)
+	assert.Equal(t, hint.DiscoveryRecordID, nodes[0].DiscoveryRecordID)
+	// The independently authenticated multicast observation still supplies loopback.
+	assert.Equal(t, []string{"127.0.0.1", "192.0.2.18"}, nodes[0].CandidateIPs())
+}
+
+func TestManualPeerHints_SkipRetiredProofs(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	hint := f.manualPeerHint("127.0.0.1")
+	clustertrusttest.WritePeerPin(t, f.selfDir, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	f.daemon.mesh.Refresh()
+	require.NotEqual(t, hint.DiscoveryRecordID, f.daemon.mesh.PeerRecordID("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"))
+
+	f.setManualPeerHints(t, hint)
+	f.daemon.refreshCandidatesOnce(context.Background())
+
+	assert.Empty(t, f.daemon.dir.snapshot(""))
+	assert.Zero(t, f.connections.Load())
+}
+
+func TestManualPeerHints_ExpireOfflineServicesAndRecoverWithTheSamePin(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	var offline atomic.Bool
+	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
+		if offline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	}
+	hint := f.manualPeerHint("127.0.0.1")
+	f.setManualPeerHints(t, hint)
+	f.daemon.refreshCandidatesOnce(t.Context())
+	peer, ok := f.daemon.dir.get(hint.HostUUID)
+	require.True(t, ok)
+
+	offline.Store(true)
+	f.daemon.refreshTelemetryOnce(t.Context())
+	_, ok = f.daemon.dir.get(hint.HostUUID)
+	require.True(t, ok, "a brief outage preserves the verified peer")
+	f.daemon.nodeInfoStatus[hint.HostUUID] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * retainedPeerGrace)}
+	require.False(t, f.daemon.refreshNodeTelemetryCandidates(t.Context(), hint.HostUUID, peer.CandidateIPs(), hint.NodeInfoPort))
+	_, ok = f.daemon.dir.get(hint.HostUUID)
+	assert.False(t, ok, "an offline peer's saved address cannot keep its services live")
+	assert.Equal(t, hint.DiscoveryRecordID, f.daemon.mesh.PeerRecordID(hint.HostUUID))
+
+	offline.Store(false)
+	f.daemon.refreshCandidatesOnce(t.Context())
+	recovered, ok := f.daemon.dir.get(hint.HostUUID)
+	require.True(t, ok)
+	assert.Equal(t, peer.DiscoveryRecordID, recovered.DiscoveryRecordID)
+	assert.Equal(t, peer.Services, recovered.Services)
+}
+
+func TestManualPeerHints_ReplaceOldDialAddressAndServicePortsAfterMove(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	f.info.Peer.Addresses = []string{"192.0.2.90"}
+	before := f.manualPeerHint("127.0.0.1")
+	f.setManualPeerHints(t, before)
+	f.daemon.refreshCandidatesOnce(t.Context())
+	old, ok := f.daemon.dir.get(before.HostUUID)
+	require.True(t, ok)
+	require.Equal(t, before.Address, old.IP)
+	f.server.Close()
+
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		listener, err = net.Listen("tcp4", "127.0.0.2:0")
+		require.NoError(t, err, "a second loopback endpoint is required for the address move")
+	}
+	server := httptest.NewUnstartedServer(f.server.Config.Handler)
+	require.NoError(t, server.Listener.Close())
+	server.Listener = listener
+	server.TLS = f.server.TLS.Clone()
+	port := listener.Addr().(*net.TCPAddr).Port
+	f.info.Peer.Services = map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceVLLM: 39001}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	after := f.manualPeerHint(listener.Addr().(*net.TCPAddr).IP.String())
+	f.setManualPeerHints(t, before, after)
+	f.daemon.refreshCandidatesOnce(t.Context())
+
+	current, ok := f.daemon.dir.get(after.HostUUID)
+	require.True(t, ok)
+	assert.Equal(t, old.DiscoveryRecordID, current.DiscoveryRecordID)
+	assert.Equal(t, []string{after.Address, "192.0.2.90"}, current.CandidateIPs())
+	assert.Equal(t, 39001, current.Services[noderec.ServiceVLLM].Port)
+	assert.False(t, current.HasService(noderec.ServiceOllama))
+}
+
+func TestPeerRefresh_DropsOldDialAddressAfterAuthenticatedFailover(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	port := portFromURL(t, f.server.URL)
+	listener, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+	if err != nil {
+		listener, err = net.Listen("tcp4", net.JoinHostPort("127.0.0.2", strconv.Itoa(port)))
+		require.NoError(t, err)
+	}
+	newIP := listener.Addr().(*net.TCPAddr).IP.String()
+	other := httptest.NewUnstartedServer(f.server.Config.Handler)
+	require.NoError(t, other.Listener.Close())
+	other.Listener, other.TLS = listener, f.server.TLS.Clone()
+	other.StartTLS()
+	t.Cleanup(other.Close)
+	f.info.Peer.Addresses = []string{newIP}
+	f.discover(t)
+	peer, ok := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	require.True(t, ok)
+	require.Equal(t, []string{"127.0.0.1", newIP}, peer.CandidateIPs())
+	f.server.Close()
+
+	require.True(t, f.daemon.refreshNodeTelemetryCandidates(t.Context(), peer.HostUUID, peer.CandidateIPs(), port))
+	current, ok := f.daemon.dir.get(peer.HostUUID)
+	require.True(t, ok)
+	require.Equal(t, []string{newIP}, current.CandidateIPs())
+	require.Equal(t, peer.DiscoveryRecordID, current.DiscoveryRecordID)
+}
+
+func TestManualPeerHints_SlowResponseCannotRollBackNewerInventory(t *testing.T) {
+	t.Run("manual response arrives after multicast refresh", func(t *testing.T) {
+		checkOverlappingPeerReads(t, true)
+	})
+	t.Run("multicast response arrives after manual refresh", func(t *testing.T) {
+		checkOverlappingPeerReads(t, false)
+	})
+}
+
+func checkOverlappingPeerReads(t *testing.T, manualFirst bool) {
+	t.Helper()
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	started, resume := make(chan struct{}), make(chan struct{})
+	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
+		close(started)
+		select {
+		case <-resume:
+			return false
+		case <-r.Context().Done():
+			return true
+		}
+	}
+	discover := func(manual bool, port int) {
+		if manual {
+			hint := f.manualPeerHint("127.0.0.1")
+			hint.NodeInfoPort = port
+			f.setManualPeerHints(t, hint)
+			return
+		}
+		f.raw.TXT = []string{"uuid=" + f.info.HostUUID, "cluster-uuid=" + f.info.HostUUID, fmt.Sprintf("ni=%d", port)}
+		f.daemon.onBrowse(DiscoveryEvent{Type: "discovered", Node: f.raw})
+	}
+	discover(manualFirst, f.info.Peer.Services[noderec.ServiceNodeInfo])
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.daemon.refreshCandidatesOnce(ctx)
+	}()
+	select {
+	case <-started:
+	case <-time.After(nodeInfoFetchTimeout):
+		t.Fatal("first request did not reach the original endpoint")
+	}
+
+	// The same pinned peer advertises a new endpoint while the first read waits.
+	next := f.info
+	metadata := *f.info.Peer
+	next.Peer = &metadata
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(next))
+	}))
+	server.TLS = f.server.TLS.Clone()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	next.Peer.Services = map[noderec.ServiceKey]int{noderec.ServiceNodeInfo: port, noderec.ServiceVLLM: 39001}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	discover(!manualFirst, port)
+	f.daemon.refreshCandidatesOnce(ctx)
+	requireCurrent := func() {
+		t.Helper()
+		peer, ok := f.daemon.dir.get(next.HostUUID)
+		require.True(t, ok)
+		require.Equal(t, port, peer.Services[noderec.ServiceNodeInfo].Port)
+		require.Equal(t, 39001, peer.Services[noderec.ServiceVLLM].Port)
+		require.False(t, peer.HasService(noderec.ServiceOllama))
+	}
+	requireCurrent()
+	close(resume)
+	select {
+	case <-done:
+	case <-time.After(nodeInfoFetchTimeout):
+		t.Fatal("first request did not finish")
+	}
+	requireCurrent()
+	require.Len(t, f.daemon.dir.snapshot(""), 1, "the verified peer should replace the provisional discovery")
+}
+
+func TestManualPeerHints_IgnoreResponseAfterHintIsRemoved(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	started := make(chan struct{})
+	resume := make(chan struct{})
+	f.respond = func(w http.ResponseWriter, r *http.Request) bool {
+		close(started)
+		select {
+		case <-resume:
+			return false
+		case <-r.Context().Done():
+			return true
+		}
+	}
+	f.setManualPeerHints(t, f.manualPeerHint("127.0.0.1"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		f.daemon.refreshCandidatesOnce(ctx)
+	}()
+	select {
+	case <-started:
+	case <-time.After(nodeInfoFetchTimeout):
+		t.Fatal("manual peer request never reached node-info")
+	}
+	f.setManualPeerHints(t)
+	close(resume)
+	select {
+	case <-finished:
+	case <-time.After(nodeInfoFetchTimeout):
+		t.Fatal("manual peer request did not finish after removal")
+	}
+
+	assert.Empty(t, f.daemon.dir.snapshot(""))
+}
+
+func (f *discoveryPeerFixture) manualPeerHint(address string) noderec.ManualPeerHint {
+	return noderec.ManualPeerHint{
+		HostUUID:          f.info.HostUUID,
+		Address:           address,
+		NodeInfoPort:      f.info.Peer.Services[noderec.ServiceNodeInfo],
+		DiscoveryRecordID: f.daemon.mesh.PeerRecordID(f.info.HostUUID),
+	}
+}
+
+func (f *discoveryPeerFixture) setManualPeerHints(t *testing.T, hints ...noderec.ManualPeerHint) {
+	t.Helper()
+	params, err := json.Marshal(noderec.ManualPeerHintsParams{Hints: hints})
+	require.NoError(t, err)
+	require.True(t, f.daemon.handle(&Message{Method: noderec.MethodSetManualPeerHints, Params: params}))
+}
+
 func TestDiscovery_ReplacesUnverifiedDiscoveryWithVerifiedPeer(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
@@ -1468,7 +1795,11 @@ func TestDiscovery_DiscardsModelsAfterSecondaryAddressChanges(t *testing.T) {
 			require.True(t, f.daemon.refreshNodeTelemetryCandidates(context.Background(), peerUUID, original.CandidateIPs(), original.Services[noderec.ServiceNodeInfo].Port))
 			before, present := f.daemon.dir.get(peerUUID)
 			require.True(t, present)
-			require.Equal(t, []string{primaryAddress, secondaryAddress}, before.CandidateIPs())
+			wantAddresses := []string{primaryAddress, secondaryAddress}
+			if secondaryAddress != "127.0.0.1" {
+				wantAddresses = append([]string{"127.0.0.1"}, wantAddresses...)
+			}
+			require.Equal(t, wantAddresses, before.CandidateIPs())
 			var output bytes.Buffer
 			f.daemon.codec = NewCodec(&output)
 
@@ -1750,7 +2081,7 @@ func TestDiscovery_QueuedNodeInfoRequestsGetTheirOwnTimeout(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			_, ok := f.daemon.readPeerInfo(context.Background(), node)
+			_, ok := f.daemon.readPeerInfo(context.Background(), node, "")
 			results <- ok
 		}()
 	}
@@ -1841,6 +2172,19 @@ func TestDiscovery_TelemetryRequestsStayWithinConcurrencyLimitAcrossRefreshes(t 
 	case <-time.After(time.Second):
 		require.FailNow(t, "queued peer did not start when capacity became available")
 	}
+}
+
+func TestDiscovery_StaleAdvertisementCannotKeepUnavailablePeerRoutable(t *testing.T) {
+	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	f.discover(t)
+	f.server.Close()
+	delete(f.daemon.nodeInfoStatus, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	f.daemon.refreshTelemetryOnce(t.Context())
+	_, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
+	assert.False(t, present)
+	require.NotNil(t, f.daemon.candidates[nodeDiscoveryRecordID(f.raw)])
+	assert.True(t, f.daemon.candidates[nodeDiscoveryRecordID(f.raw)].pending)
+	assert.True(t, f.daemon.mesh.HasPin("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"))
 }
 
 func TestDiscovery_RemovesUnavailablePeerAfterItsDiscoveryExpires(t *testing.T) {
@@ -2042,11 +2386,11 @@ func TestDiscovery_ChangedClaimsPreserveVerifiedPeerAndConnection(t *testing.T) 
 	test("cluster UUID claim changes", verifiedPeerUUID, otherPeerUUID)
 }
 
-func TestDiscovery_FailedRefreshKeepsPeersWithActiveDiscoveries(t *testing.T) {
+func TestDiscovery_FailedRefreshPreservesRecentlyVerifiedPeer(t *testing.T) {
 	f := newDiscoveryPeerFixture(t, "2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	f.discover(t)
 	f.server.Close()
-	f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-2 * time.Minute)}
+	f.daemon.nodeInfoStatus["2abc3d03-84cc-4e2f-85ca-c2eae6594e7d"] = peerInfoStatus{lastAcceptedAt: time.Now().Add(-retainedPeerGrace / 2)}
 	f.daemon.refreshTelemetryOnce(context.Background())
 	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)

@@ -6,6 +6,7 @@ import type { AppInitialSnapshot, ClusterInitialSnapshot } from '@/shared/types/
 import { getPairTransport } from '@/ui/api/bootstrap'
 
 interface ConnectionStore {
+    pairingPort: number | null
     connected: boolean
     selfId: string | null
     clusterId: string | null
@@ -21,6 +22,7 @@ interface ConnectionStore {
 let unsubs: Array<() => void> = []
 
 export const useConnectionStore = create<ConnectionStore>((set, get) => ({
+    pairingPort: null,
     connected: false,
     selfId: null,
     clusterId: null,
@@ -28,6 +30,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
 
     hydrateInitial: (app, cluster) => {
         set({
+            pairingPort: cluster.identity.pairingPort ?? null,
             connected: app.connected,
             selfId: app.selfId,
             clusterId: cluster.info.clusterId,
@@ -44,6 +47,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
             get().hydrateInitial(app, cluster)
         } catch {
             set({
+                pairingPort: null,
                 connected: false,
                 selfId: null,
                 clusterId: null,
@@ -62,6 +66,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
                                 window.pairApi.cluster.getInitial()
                             ])
                             set({
+                                pairingPort: cluster.identity.pairingPort ?? null,
                                 connected: app.connected,
                                 selfId: app.selfId,
                                 clusterId: cluster.info.clusterId,
@@ -69,6 +74,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
                             })
                         } catch {
                             set({
+                                pairingPort: null,
                                 connected: false,
                                 selfId: null,
                                 clusterId: null,
@@ -79,6 +85,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
                 }),
                 serviceTransport.onDisconnect(() => {
                     set({
+                        pairingPort: null,
                         connected: false,
                         clusterId: null,
                         clusterFriendlyName: ''
