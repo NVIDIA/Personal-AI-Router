@@ -167,6 +167,44 @@ func TestCheckLlamaCppUpdate_LinksAnAdoptedServerToTheStableBinaryRelease(t *tes
 	assert.Equal(t, &EngineUpdateInfo{CurrentVersion: "b99", LatestVersion: "b100", InstallType: "external", ReleaseURL: wantURL, DownloadURL: wantURL}, update)
 }
 
+func TestCheckLlamaCppUpdate_OffersNothingForAnAdoptedServerWithoutABuildNumber(t *testing.T) {
+	// llama.cpp built without Git metadata reports build 0; an absent field is the other unreadable case.
+	for name, props := range map[string]string{
+		"build zero": `{"role":"router","build_info":"b0-unknown"}`,
+		"no field":   `{"role":"router"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path != "/props" || req.Header.Get(engineIdentityProbeHeader) != "1" {
+					http.NotFound(w, req)
+					return
+				}
+				_, err := io.WriteString(w, props)
+				assert.NoError(t, err)
+			}))
+			t.Cleanup(server.Close)
+			manifest := testEngineManifest(filepath.Join(t.TempDir(), "absent"))
+			manifest.Engine = "llamacpp"
+			platform := manifest.Platforms[hostKey()]
+			port, err := strconv.Atoi(strings.TrimPrefix(server.URL, "http://127.0.0.1:"))
+			require.NoError(t, err)
+			platform.Runtime.Port = port
+			platform.Runtime.Ready.HTTP = "http://127.0.0.1:{port}/props"
+			manifest.Platforms[hostKey()] = platform
+			e := newTestExecutor(t, manifest)
+			mockLlamaRelease(t, e, "b100", nil, nil)
+
+			update, err := e.CheckEngineUpdate(t.Context(), "llamacpp")
+
+			require.NoError(t, err)
+			assert.Nil(t, update)
+			status, err := e.Status("llamacpp")
+			require.NoError(t, err)
+			assert.Nil(t, status.UpdateCheckFailure)
+		})
+	}
+}
+
 func TestLlamaUpdateRelease_RequiresEveryCompatibleCUDAArchive(t *testing.T) {
 	pinURL := llamaReleasesURL + "/download/b99/"
 	pinned := &Install{
