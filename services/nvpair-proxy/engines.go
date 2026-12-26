@@ -183,7 +183,7 @@ func buildProfiles() []engineProfile {
 	vllm, _ := engines.ByName("vllm")
 	ollamaRoutes := slices.Concat(ollamaBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	lmStudioRoutes := slices.Concat(lmStudioBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
-	llamaCPPRoutes := slices.Concat(llamaCPPBaseRoutes, openAIInferenceRoutes)
+	llamaCPPRoutes := slices.Concat(llamaCPPBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	vllmRoutes := slices.Concat(vllmBaseRoutes, openAIInferenceRoutes)
 
 	return []engineProfile{
