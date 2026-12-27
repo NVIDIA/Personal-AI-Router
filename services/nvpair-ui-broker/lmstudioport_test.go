@@ -348,12 +348,21 @@ func TestManagedLMStudioFallback_RemainsPendingUntilGateCloses(t *testing.T) {
 func TestManagedLMStudioConcurrentReady_WaitsForFallbackRebind(t *testing.T) {
 	proxyClient, proxyServer := net.Pipe()
 	errorsClient, errorsServer := net.Pipe()
+	// The request reader below answers proxy traffic on the test's behalf and
+	// reports failures on t. It needs a lifecycle the test controls: cancel
+	// first so the reader stops touching t, then close the pipes to wake a
+	// read or write blocked on them, and only then let the test finish.
+	// Cleanups run LIFO, so these register in reverse of that order.
+	fixtureCtx, endFixture := context.WithCancel(context.Background())
+	readerDone := make(chan struct{})
+	t.Cleanup(func() { <-readerDone })
 	t.Cleanup(func() {
 		_ = proxyClient.Close()
 		_ = proxyServer.Close()
 		_ = errorsClient.Close()
 		_ = errorsServer.Close()
 	})
+	t.Cleanup(endFixture)
 
 	proxy := &proxyProcess{peer: NewPeer(NewCodec(proxyClient))}
 	go proxy.peer.Serve(nil, nil)
@@ -365,20 +374,33 @@ func TestManagedLMStudioConcurrentReady_WaitsForFallbackRebind(t *testing.T) {
 
 	requests := make(chan string, 4)
 	go func() {
+		defer close(readerDone)
 		codec := NewCodec(proxyServer)
 		count := 0
 		for {
 			msg, err := codec.Read()
+			if fixtureCtx.Err() != nil {
+				return // the test ended and closed the pipes; exit quietly
+			}
 			if !assertRPCRead(t, err) {
 				return
 			}
 			count++
-			requests <- msg.Method
-			if msg.Method == lmstudioSetPort && count == 1 {
-				assert.NoError(t, codec.RespondError(msg.ID, -32000, "occupied"))
-			} else {
-				assert.NoError(t, codec.Respond(msg.ID, proxyReadyParams{Port: managedLMStudioBackendStart + 1}))
+			select {
+			case requests <- msg.Method:
+			case <-fixtureCtx.Done():
+				return
 			}
+			var respondErr error
+			if msg.Method == lmstudioSetPort && count == 1 {
+				respondErr = codec.RespondError(msg.ID, -32000, "occupied")
+			} else {
+				respondErr = codec.Respond(msg.ID, proxyReadyParams{Port: managedLMStudioBackendStart + 1})
+			}
+			if fixtureCtx.Err() != nil {
+				return // the write failed only because cleanup closed the pipe
+			}
+			assert.NoError(t, respondErr)
 		}
 	}()
 
