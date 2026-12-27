@@ -377,7 +377,7 @@ client's answer.
 | `2xx` | commits (§5.2) | `completed` |
 | `3xx` | not retried; not expected from an engine, and forwarded verbatim if one sends it | `failed` |
 | `4xx` except `404`/`408`/`429` | not retried — the same request fails identically everywhere, so retrying only spends budget | `failed` |
-| `404` | retried on an inference route only: positive model inventory can be stale | `failed` |
+| `404` | retried on an inference or model-lookup route only: positive model inventory can be stale | `failed` |
 | `408`, `429` | retried | `failed` |
 | `5xx` | retried | `failed` |
 
@@ -389,7 +389,7 @@ These are the statuses the proxy itself returns:
 | Condition | Status |
 | --- | --- |
 | Request body exceeds 32 MiB, nothing dispatched | `413` |
-| No owner advertises the model, nothing dispatched | `502` |
+| No owner advertises the model, nothing dispatched | `502`, or `404` for `POST /api/show` |
 | Final permitted attempt returned a status | that status and body, unchanged |
 | Final permitted attempt failed at the transport | `502` |
 | Final permitted attempt answered but produced no content | `504` |

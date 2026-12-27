@@ -104,6 +104,7 @@ and the health crash key are matched against each other, so they move together
 | Model-list routes | `GET /api/tags` (native), `GET /v1/models` (OpenAI) | `GET /v1/models` (OpenAI) | `GET /models`, `GET /v1/models` (OpenAI; both query upstream `/models`) | `GET /v1/models` (OpenAI) |
 | Inference routes | `/api/generate`, `/api/chat`, `/api/embeddings`, `/api/embed`, `/v1/systemone` (decision models), plus the OpenAI and Anthropic Messages sets below | OpenAI and Anthropic Messages sets below | OpenAI set below | OpenAI set below |
 | Model naming | untagged means `:latest`, so `llama3` and `llama3:latest` are one model | identifiers compared byte for byte | identifiers compared byte for byte | identifiers compared byte for byte |
+| Model-lookup routes, sent to a node that has the model | `POST /api/show`, `GET /v1/models/{model}` | none | none | none |
 
 All four facades classify these OpenAI-compatible POST routes as inference:
 
@@ -116,8 +117,8 @@ The [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create
 the Ollama and LM Studio facades.
 
 The route table is a **classifier, not an allowlist**. An unlisted path is
-forwarded verbatim, which is how `/api/show`, `/api/pull`, `/api/ps`,
-`/api/version` and `OPTIONS` preflights keep working.
+forwarded verbatim, which is how `/api/pull`, `/api/ps`, `/api/version` and
+`OPTIONS` preflights keep working.
 
 The broker enables all four facades by default. Local llama.cpp-compatible
 clients use `8080`, while the managed `llama-server` stays on `8081`. vLLM clients use `8000`, while the managed `vllm serve` stays on `8001`.
