@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -187,6 +188,50 @@ func TestHandleHTTP_DoesNotReject413ForBodyUnderCap(t *testing.T) {
 	f.handleHTTP(rec, req)
 
 	assert.NotEqual(t, http.StatusRequestEntityTooLarge, rec.Code)
+}
+
+// blockingBodyReader never delivers a byte until the test releases it, so a
+// handler that waits for the request body stalls instead of answering. reads
+// counts the Read calls, which is how a test proves the body was never consumed.
+type blockingBodyReader struct {
+	release chan struct{}
+	reads   int
+}
+
+func (b *blockingBodyReader) Read(p []byte) (int, error) {
+	b.reads++
+	<-b.release
+	return 0, io.EOF
+}
+
+// The cap is only useful if it is answered from what the request declares.
+// handleHTTP buffers the whole body so failover can replay it, so a client that
+// declares more than the cap used to have to send all of it before the overrun
+// could be seen, which ties the refusal to how fast the client can upload.
+func TestHandleHTTP_RejectsDeclaredBodyOverCapWithoutReadingIt(t *testing.T) {
+	f := ollamaFacadeForTest(t)
+	body := &blockingBodyReader{release: make(chan struct{})}
+	t.Cleanup(func() { close(body.release) })
+	req := httptest.NewRequest(http.MethodPost, "/api/chat", body)
+	req.ContentLength = maxInferenceBodyBytes + 1
+	rec := httptest.NewRecorder()
+	handled := make(chan struct{})
+	go func() {
+		defer close(handled)
+		f.handleHTTP(rec, req)
+	}()
+
+	select {
+	case <-handled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handleHTTP waited for the declared body instead of answering from its size")
+	}
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	var payload map[string]string
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+	assert.Equal(t, "request body exceeds 32 MiB limit", payload["error"])
+	assert.Equal(t, 0, body.reads, "refusing a declared size must not consume the body")
 }
 
 // The local engine must stay on loopback. Enforcing it where the backend is

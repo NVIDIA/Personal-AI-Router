@@ -256,12 +256,17 @@ JSON-RPC surface or the endpoints clients use.
 request body so each failover attempt can replay it. The read was uncapped,
 so any loopback client could grow the proxy until it OOMed, and the
 permissive loopback CORS posture made this reachable from any web page the
-user visits. `maxInferenceBodyBytes = 32 << 20` now caps a single body.
-`bufferBodyAndModel` reads through a limit reader: bodies over the cap get
-a 413 with a JSON error before candidate selection or any engine work, and a
-`proxy/request` notification marked rejected. Bodies at or under the cap
-behave exactly as before. The proxy never holds more than cap+1 bytes per
-in-flight request body.
+user visits. `maxInferenceBodyBytes = 32 << 20` now caps a single body. Two
+things trip the cap, and both answer with a 413 and a JSON error before candidate
+selection or any engine work, plus a `proxy/request` notification marked
+rejected. A request that *declares* a body over the cap is refused from that
+declaration — `handleHTTP` and the cluster mTLS ingress both check
+`declaredBodyOverCap` before reading, so a caller never uploads a doomed body
+just to learn its size. A request that declares no length at all, which is
+what a chunked upload does, is caught while reading: `bufferBodyAndModel`
+reads through a limit reader and refuses once it has cap+1 bytes. Bodies at
+or under the cap behave exactly as before. The proxy never holds more than
+cap+1 bytes per in-flight request body.
 
 **The local engine address must be loopback.** The old per-engine
 `localBackendTarget()` built a dial URL from whatever host the broker

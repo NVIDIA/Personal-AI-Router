@@ -220,6 +220,16 @@ type workloadParams struct {
 // exceeds maxInferenceBodyBytes.
 var errBodyTooLarge = stderrors.New("request body exceeds 32 MiB limit")
 
+// declaredBodyOverCap reports whether the request announces a body larger than
+// maxInferenceBodyBytes. Refusing from the announcement keeps the cap usable:
+// the alternative is discovering the overrun only once the buffer that enforces
+// it has consumed the body, which makes a caller on a slow link upload all of
+// it to be refused. Requests that announce no length at all — chunked bodies,
+// ContentLength -1 — still fall through to the read guard in bufferBodyAndModel.
+func declaredBodyOverCap(r *http.Request) bool {
+	return r.ContentLength > maxInferenceBodyBytes
+}
+
 // bufferBodyAndModel reads the request body once and returns the raw bytes
 // (so each failover attempt can replay it — see the loop in handleHTTP) along
 // with the JSON "model" field for workload tracking. With nameFallback set, an
@@ -1231,20 +1241,29 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	isInf := isInferenceRequest(f.profile, r.Method, r.URL.Path)
 	role, routed := f.profile.roleFor(r.Method, r.URL.Path)
 	lookup := routed && role == roleModelLookupPOST
+	// One refusal for both ways the cap trips, so a declared overrun and a
+	// discovered one cannot drift apart in status, payload, or notification.
+	rejectOverCapBody := func(reason string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = w.Write([]byte(`{"error":"request body exceeds 32 MiB limit"}`))
+		_ = f.notify("proxy/request", RequestEvent{
+			ID: reqID, Method: r.Method, Path: r.URL.Path, Target: "rejected",
+			Status: http.StatusRequestEntityTooLarge, Duration: time.Since(start).Milliseconds(),
+			Error: reason,
+		})
+	}
+	if declaredBodyOverCap(r) {
+		rejectOverCapBody(errBodyTooLarge.Error())
+		return
+	}
 	bodyBytes, model, bodyErr := bufferBodyAndModel(r, lookup)
 	if bodyErr != nil {
 		// errBodyTooLarge (413) is answered here so the oversized body never
 		// reaches candidate selection or an engine. Any other read error
 		// leaves bodyBytes as whatever was read before the failure.
 		if stderrors.Is(bodyErr, errBodyTooLarge) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusRequestEntityTooLarge)
-			_, _ = w.Write([]byte(`{"error":"request body exceeds 32 MiB limit"}`))
-			_ = f.notify("proxy/request", RequestEvent{
-				ID: reqID, Method: r.Method, Path: r.URL.Path, Target: "rejected",
-				Status: http.StatusRequestEntityTooLarge, Duration: time.Since(start).Milliseconds(),
-				Error: bodyErr.Error(),
-			})
+			rejectOverCapBody(bodyErr.Error())
 			return
 		}
 		slog.Warn("request body read error", "id", reqID, "err", bodyErr)

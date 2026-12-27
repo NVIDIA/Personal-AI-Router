@@ -132,6 +132,12 @@ func (f *facade) handleClusterIngress(w http.ResponseWriter, r *http.Request) {
 	slog.Debug("cluster ingress forwarding to local backend",
 		"peer", peer, "method", r.Method, "path", r.URL.Path, "target", target.Host)
 	if f.profile.LoadOnRequest && f.currentLocalBackend().LoadOnRequest && isInferenceRequest(f.profile, r.Method, r.URL.Path) {
+		// Refuse from the announced size before reading: a peer on a slow link
+		// must not have to upload an over-cap body to be refused it.
+		if declaredBodyOverCap(r) {
+			writeIngressError(w, http.StatusRequestEntityTooLarge, "request-body", "request body exceeds 32 MiB limit")
+			return
+		}
 		body, model, err := bufferBodyAndModel(r, false)
 		if err != nil {
 			status, message := http.StatusBadRequest, "request body could not be read"
