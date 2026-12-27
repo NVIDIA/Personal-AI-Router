@@ -981,7 +981,8 @@ func TestHandleHTTP_ForwardsOpenAIModelLookupWithoutOwner(t *testing.T) {
 			engine := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotURIs = append(gotURIs, r.RequestURI)
 				w.WriteHeader(status)
-				_, _ = w.Write([]byte("from the engine"))
+				_, err := io.WriteString(w, "from the engine")
+				assert.NoError(t, err, "write engine response")
 			})
 			first, second := httptest.NewServer(engine), httptest.NewServer(engine)
 			defer first.Close()
@@ -1092,6 +1093,40 @@ func TestHandleHTTP_FailsOverModelLookupWhenOwnerReturnsNotFound(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "response after 404 failover")
 	require.Equal(t, 1, staleHits, "requests to stale owner")
 	require.Equal(t, 1, goodHits, "requests to next owner")
+}
+
+// The OpenAI lookup carries its model in the path, and it moves on from a stale
+// owner in the same way. A node without the model gets no request.
+func TestHandleHTTP_FailsOverOpenAIModelLookupWhenOwnerReturnsNotFound(t *testing.T) {
+	tc := ollamaCase(t)
+	var gotRequests []string
+	upstream := func(name string, status int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotRequests = append(gotRequests, name+" "+r.RequestURI)
+			w.WriteHeader(status)
+		}))
+	}
+	nonOwner := upstream("non-owner", http.StatusOK)
+	defer nonOwner.Close()
+	stale := upstream("stale", http.StatusNotFound)
+	defer stale.Close()
+	good := upstream("good", http.StatusOK)
+	defer good.Close()
+
+	disc := NewDiscovery()
+	disc.AddManual(nodeForModel(t, "a-missing", nonOwner.URL, "other:latest"))
+	disc.AddManual(nodeForModel(t, "b-stale", stale.URL, tc.advertisedModel))
+	disc.AddManual(nodeForModel(t, "c-good", good.URL, tc.advertisedModel))
+	events := &recRW{}
+	p := newTestProxy(tc.profile, NewCodec(events), disc, tc.profile.FacadePort)
+	p.SetPriority([]string{"a-missing", "b-stale", "c-good"})
+
+	rec := httptest.NewRecorder()
+	p.soleFacade().handleHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models/qwen3", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code, "response after 404 failover")
+	require.Equal(t, []string{"stale /v1/models/qwen3", "good /v1/models/qwen3"}, gotRequests, "requests in order")
+	assert.NotContains(t, events.String(), "workload:", "a model lookup must not emit workload events")
 }
 
 // TestResolveCandidates_SelfGuard: a node resolving to the proxy's own
