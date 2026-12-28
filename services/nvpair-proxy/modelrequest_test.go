@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -82,6 +83,45 @@ func TestModelRequestGate_RemovesCancelledWaiters(t *testing.T) {
 	release, err := gate.acquire(nextCtx, "model-c")
 	require.NoError(t, err)
 	release()
+}
+
+func TestModelRequestGate_AdmitsSameModelWhenQueuedSwitchIsCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate modelRequestGate
+		active, err := gate.acquire(t.Context(), "model-a")
+		require.NoError(t, err)
+		defer active()
+
+		request := func(ctx context.Context, model string) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				release, err := gate.acquire(ctx, model)
+				if err == nil {
+					release()
+				}
+				done <- err
+			}()
+			synctest.Wait()
+			return done
+		}
+
+		ctxB, cancelB := context.WithCancel(t.Context())
+		defer cancelB()
+		switchB := request(ctxB, "model-b")
+		nextA := request(t.Context(), "model-a")
+		switchC := request(t.Context(), "model-c")
+		require.Empty(t, nextA, "A must wait behind B")
+
+		cancelB()
+		synctest.Wait()
+		require.ErrorIs(t, <-switchB, context.Canceled)
+		require.Len(t, nextA, 1, "A should join the active response group once B cancels")
+		require.NoError(t, <-nextA)
+		require.Empty(t, switchC, "C must still wait for the original A response")
+
+		active()
+		require.NoError(t, <-switchC)
+	})
 }
 
 // modelPreparationWriter stands in for the broker. It records model preparation
