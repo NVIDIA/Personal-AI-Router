@@ -250,6 +250,12 @@ func TestParseStrataPlan_ReadsTheModelTheEnginePickedForThisComputer(t *testing.
 // flags differently would prove nothing.
 func strataPlanExecutor(t *testing.T, cli string) (*Executor, *engineState) {
 	t.Helper()
+	// These tests seed a launch from the bundled manifest, and the manager only
+	// has a strata state to seed where Strata ships: it does not, on an Intel Mac
+	// or Windows on ARM, so the honest outcome there is a skip. The shared guard
+	// words it as the other engines' host checks do.
+	bundledHostPlatform(t, "strata")
+
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 

@@ -133,9 +133,18 @@ func TestResolveCLIComponent_SkipsARootTheEnvironmentDoesNotSet(t *testing.T) {
 	const variable = "NVPAIR_TEST_COMPONENTS_DIR"
 	pointerRel := "control/active.json"
 
+	// A manifest names a root in the environment syntax its operating system
+	// reads, and expandProbeGlob honors only the running system's: %VAR% on
+	// Windows, $VAR elsewhere, and each is literal text on the other. Spelled for
+	// the wrong host, both cases below pass for a rule this host never exercised.
+	declaredPointer := "$" + variable + "/" + pointerRel
+	if runtime.GOOS == "windows" {
+		declaredPointer = "%" + variable + "%\\" + filepath.FromSlash(pointerRel)
+	}
+
 	t.Run("root the person did not set resolves nothing", func(t *testing.T) {
 		t.Setenv(variable, "")
-		assert.Empty(t, resolveCLIComponent(componentSpec("$"+variable+"/"+pointerRel), nil),
+		assert.Empty(t, resolveCLIComponent(componentSpec(declaredPointer), nil),
 			"an unset root must not become a path rooted at the filesystem root")
 	})
 
@@ -145,7 +154,7 @@ func TestResolveCLIComponent_SkipsARootTheEnvironmentDoesNotSet(t *testing.T) {
 		t.Setenv(variable, root)
 
 		assert.Equal(t, filepath.Join(filepath.Dir(pointer), "0.1.75.1", "bin", "strata"),
-			resolveCLIComponent(componentSpec("$"+variable+"/"+pointerRel), nil))
+			resolveCLIComponent(componentSpec(declaredPointer), nil))
 	})
 }
 

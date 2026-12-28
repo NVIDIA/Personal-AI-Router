@@ -27,6 +27,12 @@ import (
 // family split, and a stop through the CLI. It is the cross-process
 // stand-in for a live Strata; no engine download or network is needed.
 func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
+	// The lifecycle is driven through the bundled manifest's entry for this host,
+	// and Strata ships Apple Silicon macOS and AMD64 Windows: where it ships for
+	// neither, the manager has no strata platform to install or drive, so there
+	// is no engine here to run the lifecycle through and the test skips.
+	bundledHostPlatform(t, "strata")
+
 	cfg := t.TempDir()
 	home := t.TempDir()
 	// The manager resolves its per-user manifest-override directory from the
@@ -210,10 +216,6 @@ func writeStrataE2EManifest(t *testing.T, dir string) {
 	// in place instead would let a real Strata install on the test machine
 	// satisfy a detect path and then be driven by the test.
 	host := runtime.GOOS + "/" + runtime.GOARCH
-	bundled, ok := doc["platforms"].(map[string]any)
-	require.True(t, ok, "the bundled manifest declares no platforms")
-	require.Contains(t, bundled, host,
-		"the bundled manifest must offer strata on the host this test runs on")
 	pinned := map[string]any{
 		"detect":  []any{fakeStrataBin},
 		"runtime": map[string]any{"cli": fakeStrataBin, "port": float64(port)},
