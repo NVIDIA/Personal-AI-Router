@@ -105,8 +105,8 @@ const shutdownDeadline = 5 * time.Second
 //
 // The bound is needed because the teardown cannot be interrupted from here:
 // Server.Shutdown takes its shutdown lock, then sends the goodbye on every
-// multicast-capable interface the host reports — loopback, VPN tunnels and
-// peer-to-peer interfaces included — before it closes any socket, and grandcat
+// configured interface before it closes any socket. The default set can
+// include loopback, VPN tunnels and peer-to-peer interfaces. Grandcat
 // sets no write deadline on that socket at all. An interface that answers
 // "network is unreachable" is harmless, because grandcat discards write errors;
 // one that accepts the packet into a queue that never drains leaves the write
@@ -167,8 +167,8 @@ func logStuckTeardown(t *testing.T, what string) {
 // It fails the test when hostLabel claims the machine hostname, so a future
 // call site cannot reintroduce the conflict by passing os.Hostname(); every
 // converted site passes one of the synthetic labels above and can never reach
-// that check. ifaces stays nil, so the announcement reaches every interface and
-// same-process discovery keeps working exactly as before the conversion.
+// that check. On macOS the publisher and direct test resolvers select a
+// working LAN interface when possible. Other hosts use zeroconf's defaults.
 //
 // It returns unregister rather than the *zeroconf.Server, so no call site can
 // reach grandcat's unbounded Shutdown and stall the package on an interface
@@ -191,7 +191,9 @@ func registerTestAdvertisement(t *testing.T, instance, service, hostLabel string
 			"on this machine and kill the live entries when the test exits",
 		hostLabel, hostLabel+".local.", hostname)
 
-	srv, err := zeroconf.RegisterProxy(instance, service, testDomain, port, hostLabel, []string{"127.0.0.1"}, txt, nil)
+	ifaces, err := testMulticastInterfaces()
+	require.NoError(t, err, "select multicast interface")
+	srv, err := zeroconf.RegisterProxy(instance, service, testDomain, port, hostLabel, []string{"127.0.0.1"}, txt, ifaces)
 	require.NoErrorf(t, err, "register test advertisement %s under %s", instance, hostLabel)
 	unregister = sync.OnceValue(func() bool {
 		if boundedShutdown(srv) {
@@ -390,7 +392,7 @@ func TestZeroconfAdvertisements_AllRoutedThroughTheHelper(t *testing.T) {
 // all the browses made through it, so two live browses on one resolver would
 // each silently swallow part of the other's responses.
 func browseOnce(service, instance string, window time.Duration) (*zeroconf.ServiceEntry, error) {
-	resolver, err := zeroconf.NewResolver(nil)
+	resolver, err := newTestResolver()
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +464,9 @@ func discoverProbeWithMulticastControl(t *testing.T, probeService, probeInstance
 		"the multicast control label %q collides with this machine's hostname %q; a differently named machine is needed to run this",
 		controlHost, hostname)
 
-	srv, err := zeroconf.RegisterProxy(controlInstance, controlService, testDomain, controlPort, controlHost, []string{"127.0.0.1"}, nil, nil)
+	ifaces, err := testMulticastInterfaces()
+	require.NoError(t, err, "select multicast interface")
+	srv, err := zeroconf.RegisterProxy(controlInstance, controlService, testDomain, controlPort, controlHost, []string{"127.0.0.1"}, nil, ifaces)
 	if err != nil {
 		t.Skipf("the probe stayed unseen and even a control published straight through grandcat could not be registered (%v): this environment does not support the mDNS this test needs", err)
 	}
@@ -504,8 +508,8 @@ func discoverProbeWithMulticastControl(t *testing.T, probeService, probeInstance
 }
 
 // TestRegisterTestAdvertisement_AdvertisesOnlyItsOwnHostAndLoopback reads back
-// one advertisement through the same resolver production discovery uses, and
-// asserts what issue #229 is about: the SRV target names a synthetic host, the
+// one advertisement through zeroconf and checks the wire data for issue #229.
+// The SRV target names a synthetic host, the
 // A record says 127.0.0.1, there is no AAAA record at all — the helper passes
 // only the loopback IPv4, so any IPv6 on the wire is a machine-chosen address —
 // and neither address class carries this machine's hostname. If the helper ever
@@ -526,7 +530,7 @@ func TestRegisterTestAdvertisement_AdvertisesOnlyItsOwnHostAndLoopback(t *testin
 
 	registerTestAdvertisement(t, instance, service, host, port, []string{"probe=guard"})
 
-	resolver, err := zeroconf.NewResolver(nil)
+	resolver, err := newTestResolver()
 	require.NoError(t, err, "resolver")
 	entries := make(chan *zeroconf.ServiceEntry)
 	found := make(chan *zeroconf.ServiceEntry, 1)

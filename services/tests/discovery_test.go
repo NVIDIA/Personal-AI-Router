@@ -29,7 +29,7 @@ func TestDiscovery_ResolvesRegisteredNode(t *testing.T) {
 	registerTestAdvertisement(t, instance, service, testHostOne, port, []string{"env=test"})
 	time.Sleep(500 * time.Millisecond)
 
-	resolver, err := zeroconf.NewResolver(nil)
+	resolver, err := newTestResolver()
 	require.NoError(t, err, "resolver")
 
 	entries := make(chan *zeroconf.ServiceEntry)
@@ -73,7 +73,7 @@ func TestDiscovery_ResolvesMultipleRegisteredNodes(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 
-	resolver, err := zeroconf.NewResolver(nil)
+	resolver, err := newTestResolver()
 	require.NoError(t, err, "resolver")
 
 	entries := make(chan *zeroconf.ServiceEntry)
@@ -135,7 +135,7 @@ func TestDiscovery_RemovesDepartedNode(t *testing.T) {
 
 func browseForInstance(t *testing.T, service, instance string, timeout time.Duration) *zeroconf.ServiceEntry {
 	t.Helper()
-	resolver, err := zeroconf.NewResolver(nil)
+	resolver, err := newTestResolver()
 	require.NoError(t, err, "resolver")
 
 	entries := make(chan *zeroconf.ServiceEntry)

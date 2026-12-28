@@ -182,7 +182,7 @@ func browseForTXT(t *testing.T, service, instance string, timeout time.Duration,
 // Returns nil if the pass window closes first.
 func browseForTXTOnce(t *testing.T, service, instance string, timeout time.Duration, want string) []string {
 	t.Helper()
-	resolver, err := zeroconf.NewResolver(nil)
+	resolver, err := newTestResolver()
 	require.NoError(t, err, "resolver")
 
 	entries := make(chan *zeroconf.ServiceEntry)
