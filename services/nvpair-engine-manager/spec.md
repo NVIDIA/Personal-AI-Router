@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## 1. Purpose
 A declarative, config-driven control plane for **local inference engines**
-(currently Ollama, LM Studio, and llama.cpp). It owns an engine's entire
+(currently Ollama, LM Studio, llama.cpp, vLLM, and Rapid-MLX). It owns an engine's entire
 lifecycle *except serving inference* — locate, install, launch, stop, restart,
 health, and config-declared actions — so one uniform API manages any engine
 across OSes with no per-engine code. A third party drops in a JSON manifest and
@@ -82,6 +82,16 @@ not restart an already served model or restrict explicit Load.
 vLLM has no serving process and downloads nothing merely because it was enabled.
 Native vLLM's direct engine port retains vLLM's own behavior; request-triggered
 loading is provided by the PAIR proxy endpoint.
+
+### Rapid-MLX
+
+On Apple Silicon macOS, the manager detects `rapid-mlx` at
+`/opt/homebrew/bin/rapid-mlx` or `~/.local/bin/rapid-mlx`. Start enables the
+engine and reports `awaiting_model` until a model is selected. Load launches
+`rapid-mlx serve <model> --host 127.0.0.1 --port 8011` by default.
+`list_models` reads the shared Hugging Face cache. `loaded_models` uses
+`GET /v1/models` and includes IDs with `owned_by: "rapid-mlx"` in the model
+inventory. This integration is available through engine-manager RPCs.
 
 ## 2. Scope
 **In scope**
