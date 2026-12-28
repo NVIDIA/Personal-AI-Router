@@ -42,6 +42,60 @@ describe('engine model wire formats', () => {
         expect(pullModelParams('lmstudio', 'demo')).toEqual({ model: 'demo' })
         expect(pullModelParams('llamacpp', 'demo')).toEqual({ model: 'demo' })
     })
+
+    it('drops Strata models whose files the engine reports missing', () => {
+        expect(
+            parseListModelNames({
+                models: [
+                    {
+                        id: 'qwen4-35b-a3b-ud-iq4_xs',
+                        name: 'qwen4-35b-a3b-ud-iq4_xs',
+                        component_status: 'present',
+                        missing: []
+                    },
+                    {
+                        id: 'inkling-2-mini-gsq-rco-iq3_s',
+                        name: 'inkling-2-mini-gsq-rco-iq3_s',
+                        component_status: 'missing',
+                        missing: ['tokenizer']
+                    }
+                ]
+            })
+        ).toEqual(['qwen4-35b-a3b-ud-iq4_xs'])
+    })
+
+    it('returns a valid empty inventory when every row is excluded', () => {
+        expect(
+            parseListModelNames({
+                models: [{ name: 'gone-1', component_status: 'missing' }]
+            })
+        ).toEqual([])
+    })
+
+    it('excludes a row whose presence marker is not the present value', () => {
+        expect(
+            parseListModelNames({
+                models: [
+                    { name: 'kept', component_status: 'present' },
+                    { name: 'null-status', component_status: null },
+                    { name: 'number-status', component_status: 2 },
+                    { name: 'no-status' }
+                ]
+            })
+        ).toEqual(['kept'])
+    })
+
+    it('leaves inventories without a presence marker untouched', () => {
+        expect(
+            parseListModelNames({ models: [{ name: 'ollama-one' }, { name: 'ollama-two' }] })
+        ).toEqual(['ollama-one', 'ollama-two'])
+    })
+
+    it('still rejects rows that carry no usable name', () => {
+        expect(() => parseListModelNames({ models: [{ other: 'field' }] })).toThrow(
+            'no usable model names'
+        )
+    })
 })
 
 describe('LM Studio model reconciliation', () => {

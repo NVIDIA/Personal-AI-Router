@@ -156,11 +156,31 @@ function booleanValue(value: JsonValue | undefined): boolean {
 }
 
 /**
+ * Strata's `models list` enumerates saved run configs, and a config outlives the
+ * model files it names, so an id can be listed while that engine cannot run it —
+ * and loading it would quietly re-download. Such a row says so in
+ * `MODEL_ROW_PRESENCE_FIELD`. A response only carries that field for the engines
+ * that track file state, so a response without it anywhere (Ollama, LM Studio,
+ * llama.cpp, and any engine that stops reporting it) is filtered exactly as
+ * before, and once it appears, only rows stating `MODEL_ROW_PRESENT_VALUE` are
+ * kept. Excluded rows do not count toward the malformed-inventory check: an
+ * engine that vouches for nothing was read, and its list is legitimately empty.
+ * `services/nvpair-engine-manager/manifests/strata.json`
+ * `actions.list_models.result.match` carries the same rule for the inventory
+ * `nvpair-engine-manager` builds for peers and the proxy — change one, change the
+ * other. Go is stricter for a payload mixing marked and unmarked rows: it drops
+ * the unmarked ones, this parser keeps them, because it reads every engine.
+ */
+const MODEL_ROW_PRESENCE_FIELD = 'component_status'
+const MODEL_ROW_PRESENT_VALUE = 'present'
+
+/**
  * Extract model names from a `nvpair-engine-manager` `list_models` action result.
  * The action returns the engine's raw response, which differs per engine:
  * Ollama's `/api/tags` yields `{ models: [{ name }] }`, LM Studio's native
  * `/api/v1/models` yields `{ models: [{ key }] }`, and llama.cpp's router
- * `/models` yields `{ data: [{ id }] }`. A present empty array is authoritative;
+ * `/models` yields `{ data: [{ id }] }`. Rows are filtered by file state first
+ * (see {@link MODEL_ROW_PRESENCE_FIELD}). A present empty array is authoritative;
  * a missing or malformed inventory throws so callers retain or fall back to
  * their last-good source instead of silently clearing it.
  */
@@ -182,8 +202,19 @@ export function parseListModelNames(result: JsonValue | undefined): string[] {
         throw new Error('list_models response is missing its model array')
     }
 
+    const reportsFileState = rows.some(
+        entry => objectValue(entry)?.[MODEL_ROW_PRESENCE_FIELD] !== undefined
+    )
+    const listedRows = reportsFileState
+        ? rows.filter(
+              entry =>
+                  stringValue(objectValue(entry)?.[MODEL_ROW_PRESENCE_FIELD]) ===
+                  MODEL_ROW_PRESENT_VALUE
+          )
+        : rows
+
     const names: string[] = []
-    for (const entry of rows) {
+    for (const entry of listedRows) {
         const row = objectValue(entry)
         for (const field of fields) {
             const name = stringValue(row?.[field])
@@ -192,7 +223,7 @@ export function parseListModelNames(result: JsonValue | undefined): string[] {
             break
         }
     }
-    if (rows.length > 0 && names.length === 0) {
+    if (listedRows.length > 0 && names.length === 0) {
         throw new Error('list_models returned no usable model names')
     }
     return names
