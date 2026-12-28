@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,6 +133,29 @@ type nodeInfoTestProcess struct {
 	hostUUID     string
 	port         int
 	inventoryURL string
+	stderr       *lockedBuffer // the child's own log output, captured in-process
+	childDone    chan struct{} // closed once exitErr is set
+	exitErr      error         // cmd.Wait result; valid after childDone closes
+}
+
+// lockedBuffer holds a child's stderr so a death that closes the codec can
+// still be reported with the child's last words. os/exec copies the pipe from
+// its own goroutine, so the buffer needs a mutex.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // startNodeInfoForTest builds and starts node-info on an available port.
@@ -160,17 +184,60 @@ func startNodeInfoForTest(t *testing.T, hostUUID string, extraArgs ...string) *n
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
+	// The child inherits the test binary's stderr, which go test does not
+	// attribute to the test that started it: a child that dies with a fatal
+	// log message leaves no trace in the test report (issue #308). Capture
+	// stderr in-process so every death can name itself.
+	stderr := &lockedBuffer{}
+	cmd.Stderr = stderr
 	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		assert.NoError(t, cmd.Wait())
-	})
-	return &nodeInfoTestProcess{
+	process := &nodeInfoTestProcess{
 		stdin:        stdin,
 		codec:        jsonrpc.NewCodec(readWritePair{Reader: stdout, Writer: stdin}),
 		hostUUID:     hostUUID,
 		port:         port,
 		inventoryURL: "http://127.0.0.1:" + portString + "/v1/node-info",
+		stderr:       stderr,
+		childDone:    make(chan struct{}),
+	}
+	// One Wait owner: the nextSnapshot and cleanup paths observe the result
+	// through childDone instead of racing cmd.Wait().
+	go func() {
+		process.exitErr = cmd.Wait()
+		close(process.childDone)
+	}()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		<-process.childDone
+		if t.Failed() {
+			t.Logf("node-info child exit: %v\nchild stderr:\n%s", process.exitErr, process.stderrForReport())
+		}
+		assert.NoError(t, process.exitErr)
+	})
+	return process
+}
+
+// stderrForReport renders the captured child stderr, or an explicit marker
+// proving the child died without logging anything.
+func (process *nodeInfoTestProcess) stderrForReport() string {
+	if text := strings.TrimSpace(process.stderr.String()); text != "" {
+		return text
+	}
+	return "<empty: the child wrote nothing to stderr>"
+}
+
+// failWithChildReport names the child's exit status and stderr when a codec
+// read fails because the child has already died, so the failure is not a bare
+// EOF (issue #308). With the child still running it returns and the caller
+// reports the read error itself.
+func (process *nodeInfoTestProcess) failWithChildReport(t *testing.T, waitingFor string) {
+	t.Helper()
+	select {
+	case <-process.childDone:
+		require.FailNowf(t, "node-info child process died",
+			"child exited with %v while waiting for %s on port %d; child stderr:\n%s",
+			process.exitErr, waitingFor, process.port, process.stderrForReport())
+	default:
 	}
 }
 
@@ -180,7 +247,10 @@ func (process *nodeInfoTestProcess) nextSnapshot(t *testing.T) noderec.NodeInfo 
 	t.Helper()
 	for {
 		msg, err := process.codec.Read()
-		require.NoError(t, err)
+		if err != nil {
+			process.failWithChildReport(t, "the next "+noderec.NotifyInfoUpdated+" notification")
+			require.NoError(t, err)
+		}
 		if msg.Method != noderec.NotifyInfoUpdated {
 			continue
 		}
@@ -202,7 +272,10 @@ func (process *nodeInfoTestProcess) requestPeerMetadata(t *testing.T, metadata n
 	require.NoError(t, json.NewEncoder(process.stdin).Encode(request))
 	for {
 		msg, err := process.codec.Read()
-		require.NoError(t, err)
+		if err != nil {
+			process.failWithChildReport(t, "the metadata acknowledgement")
+			require.NoError(t, err)
+		}
 		if msg.ID == nil || string(*msg.ID) != string(id) {
 			continue
 		}
