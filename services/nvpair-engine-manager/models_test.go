@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -203,7 +205,54 @@ func TestMatchRowLabel_NamesEachExcludedRowByWhatWasJudged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var row map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal([]byte(tc.raw), &row))
-			assert.Equal(t, tc.want, matchRowLabel(row, tc.spec))
+			assert.Equal(t, tc.want, matchRowLabel(row, tc.spec.Field, tc.spec.Match))
+		})
+	}
+}
+
+// The exclusion line is the answer to "where did my model go", so it has to
+// carry the engine, the field the filter judged, and the row it dropped. Pinned
+// at both shipped verbosity settings: debug shows the rows, warn shows nothing,
+// because dropping a model the engine reports incomplete is designed behavior
+// and would spam a poll loop as a warning.
+func TestExtractStringsResult_LogsDroppedRowsOnlyAtDebug(t *testing.T) {
+	tests := []struct {
+		name  string
+		level slog.Level
+		want  bool
+	}{
+		{name: "debug names the dropped row", level: slog.LevelDebug, want: true},
+		{name: "warn, the shipped default, stays quiet", level: slog.LevelWarn, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured bytes.Buffer
+			previousLogger, previousOutput, previousFlags := slog.Default(), log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&captured, &slog.HandlerOptions{Level: tc.level})))
+			// Installing a handler also redirects the log package, and restoring
+			// the default logger does not point it back.
+			t.Cleanup(func() {
+				slog.SetDefault(previousLogger)
+				log.SetOutput(previousOutput)
+				log.SetFlags(previousFlags)
+			})
+
+			got, ok := extractStringsResult(
+				json.RawMessage(`{"models":[{"id":"served","component_status":"present"},`+
+					`{"id":"gone","component_status":"missing"}]}`),
+				&ActionResult{Array: "models", Field: "id",
+					Match: &ResultMatch{Field: "component_status", In: []string{"present"}}},
+				"strata",
+			)
+			require.True(t, ok, "the present row is a readable inventory")
+			assert.Equal(t, []string{"served"}, got)
+			if tc.want {
+				assert.Contains(t, captured.String(), "engine model list rows excluded by result.match")
+				assert.Contains(t, captured.String(), "engine=strata")
+				assert.Contains(t, captured.String(), "gone component_status=missing")
+				return
+			}
+			assert.NotContains(t, captured.String(), "excluded")
 		})
 	}
 }

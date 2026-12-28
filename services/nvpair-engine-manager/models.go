@@ -343,10 +343,17 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string
 	}
 	out := make([]string, 0)
 	matched := 0
+	// Naming the dropped rows costs a string per dropped row, and the line they
+	// feed is debug: the loaded-model watcher sweeps on a ticker, and LM Studio's
+	// filter drops every unloaded model on every sweep. Ask the logger before
+	// assembling what it would discard anyway.
+	wantExcluded := spec.Match != nil && slog.Default().Enabled(context.Background(), slog.LevelDebug)
 	var excluded []string
 	for _, el := range arr {
 		if spec.Match != nil && !matchRow(el, spec.Match) {
-			excluded = append(excluded, matchRowLabel(el, spec))
+			if wantExcluded {
+				excluded = append(excluded, matchRowLabel(el, spec.Field, spec.Match))
+			}
 			continue
 		}
 		matched++
@@ -375,22 +382,22 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string
 
 // matchRowLabel names a row that a result.match filter excluded, for the log
 // line that explains a model missing from a list: the identifier the list would
-// have carried, and the value the filter judged. A value that cannot be
-// classified — JSON null, a non-string for a string filter, a non-array for an
+// have carried (named by idField), and the value m judged. A value that cannot
+// be classified — JSON null, a non-string for a string filter, a non-array for an
 // array filter — is reported as unclassifiable rather than guessed, which is also
 // why matchRow excludes the row.
-func matchRowLabel(el map[string]json.RawMessage, spec *ActionResult) string {
+func matchRowLabel(el map[string]json.RawMessage, idField string, m *ResultMatch) string {
 	id := "<no id>"
-	if fv, ok := el[spec.Field]; ok {
+	if fv, ok := el[idField]; ok {
 		var s string
 		if json.Unmarshal(fv, &s) == nil && s != "" {
 			id = s
 		}
 	}
 	status := "unclassifiable"
-	value, found := resolveObjectPath(el, spec.Match.Field)
+	value, found := resolveObjectPath(el, m.Field)
 	if found && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-		if spec.Match.Nonempty {
+		if m.Nonempty {
 			var items []json.RawMessage
 			if json.Unmarshal(value, &items) == nil {
 				status = fmt.Sprintf("%d entries", len(items))
@@ -402,7 +409,7 @@ func matchRowLabel(el map[string]json.RawMessage, spec *ActionResult) string {
 			}
 		}
 	}
-	return fmt.Sprintf("%s %s=%s", id, spec.Match.Field, status)
+	return fmt.Sprintf("%s %s=%s", id, m.Field, status)
 }
 
 // matchRow reports whether an element passes an ActionResult row filter.
