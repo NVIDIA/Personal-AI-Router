@@ -257,7 +257,7 @@ func TestLoopbackAlias_OwnsBothLocalhostFamilies(t *testing.T) {
 	}
 	require.NotEqual(t, 0, port, "could not find a port free on both loopback families")
 
-	p := newTestProxy(ollamaOnlyProfile(t), NewCodec(rwNop{}), NewDiscovery(), freeTCPPort(t))
+	p := newTestProxy(ollamaOnlyProfile(t), NewCodec(rwNop{}), NewDiscovery(), freeTCPPortExcept(t, port))
 	require.NoError(t, p.soleFacade().setLoopbackAlias(fmt.Sprintf("127.0.0.1:%d", port)))
 	require.NoError(t, p.soleFacade().setLoopbackAlias(fmt.Sprintf("[::1]:%d", port)))
 	p.soleFacade().bindLoopbackAlias()
@@ -287,7 +287,7 @@ func TestDualAliasBind_IsAtomic(t *testing.T) {
 	}
 	require.NoError(t, probe.Close())
 
-	p := newTestProxy(ollamaOnlyProfile(t), NewCodec(rwNop{}), NewDiscovery(), freeTCPPort(t))
+	p := newTestProxy(ollamaOnlyProfile(t), NewCodec(rwNop{}), NewDiscovery(), freeTCPPortExcept(t, port))
 	require.NoError(t, p.soleFacade().setLoopbackAlias(fmt.Sprintf("127.0.0.1:%d", port)))
 	require.NoError(t, p.soleFacade().setLoopbackAlias(fmt.Sprintf("[::1]:%d", port)))
 	p.soleFacade().bindLoopbackAlias()

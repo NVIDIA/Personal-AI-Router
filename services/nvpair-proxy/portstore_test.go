@@ -46,6 +46,23 @@ func freeTCPPort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// freeTCPPortExcept returns a free 127.0.0.1 port whose number differs from a
+// port the caller already holds, typically on [::1].
+//
+// Linux allocates IPv4 and IPv6 loopback ports independently, so an IPv4
+// probe can hand back the number of a port held on the IPv6 loopback. A
+// facade treats its primary listener as owning the port for every family, so
+// alias tests must not let the two numbers collide.
+func freeTCPPortExcept(t *testing.T, held int) int {
+	t.Helper()
+	for {
+		port := freeTCPPort(t)
+		if port != held {
+			return port
+		}
+	}
+}
+
 // Each engine persists to its own file, so one engine's saved port can never
 // be read back as the other's.
 func TestPersistedPort_RoundTripsChosenPort(t *testing.T) {
