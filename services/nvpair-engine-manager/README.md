@@ -371,7 +371,12 @@ launch text as it stands, and `strata launch` fetches any model that text names
 and the machine lacks, so the reviewed controls deliberately do not touch
 `--family` or `--model`: someone editing them is choosing weights, and Strata's
 own `models list` (or `launch --plan`, which downloads nothing) says what is
-there. Note that the two Strata commands that name models do not always agree on
+there. A row is kept only when its `component_status` is `present`, so a leftover
+run config whose weights were deleted is not offered as a model to load; the
+engine's own output still lists it, which makes
+`strata models list --output json` the way to compare what the engine knows with
+what PAIR offers. Note that the two Strata commands that name models do not
+always agree on
 the name: on a host whose run configs were made by the desktop app, `models list`
 reports short tags (`iq3_s`) while the record of a running instance names the
 model canonically (`qwen3.8-flash-next-unsloth-ud-iq3_xxs`). PAIR reports each as

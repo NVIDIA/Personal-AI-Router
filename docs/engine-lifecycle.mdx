@@ -183,7 +183,11 @@ When you install an engine, consider the following:
   as it stands, and Strata downloads any model that text names and the machine
   does not already have, so set it to a model that is installed: `strata models
   list` names them, and `strata launch --plan ...` reports what a launch would
-  do without starting a server or fetching anything. `strata launch` starts the
+  do without starting a server or fetching anything. PAIR's model list is that
+  command's rows less the ones the engine reports incomplete, so it can be
+  shorter than `strata models list`: a model whose files were removed leaves
+  PAIR's list rather than offering a load that would re-download it, and it
+  returns when you download that model again. `strata launch` starts the
   server detached, so PAIR drives it through its CLI and follows the server's
   health endpoint instead of owning the process, and stop and **Eject** go
   through `strata launch --stop --preset pair`, naming the launch PAIR started:

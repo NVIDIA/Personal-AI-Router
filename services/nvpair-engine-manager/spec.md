@@ -123,7 +123,14 @@ loading is provided by the PAIR proxy endpoint.
   `result` spec with optional nested-path and row filters: Ollama uses
   `GET /api/ps`, LM Studio filters nonempty `loaded_instances` from
   `GET /api/v1/models`, and llama.cpp matches nested `status.value == loaded`
-  records from `GET /models`.
+  records from `GET /models`. Strata's `list_models` uses the same row filter on
+  `component_status == "present"`: that command enumerates saved run configs,
+  which outlive the model files they name, so PAIR's Strata inventory names only
+  the configs the engine vouches for. A list whose every row is filtered is a
+  successful **empty** inventory, not an unknown one. The desktop parses the raw
+  `engine:action list_models` result for the local engine's own model list and
+  applies the same exclusion, so the manifest filter and that parser change
+  together.
 - The bundled llama.cpp launch fixes `--sleep-idle-seconds 300`: after five
   minutes without inference work, a loaded model releases its model and
   KV-cache memory and wakes on the next request. The router child remains alive
