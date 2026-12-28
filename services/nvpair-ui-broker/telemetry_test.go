@@ -142,11 +142,14 @@ func TestTelemetryCache_PrefersScannerAndFallsBackToManual(t *testing.T) {
 	}
 
 	cache.Upsert(sourceScanner, scanner, now, now)
-	projected, ok := cache.Upsert(sourceManual, manual, now.Add(time.Second), now.Add(time.Second))
-	require.True(t, ok, "scanner projection (%v)", projected)
-	require.Equal(t, uint32(20), projected.GPUUtilizationPct, "scanner projection (%v)", projected)
+	_, forward := cache.Upsert(sourceManual, manual, now.Add(time.Second), now.Add(time.Second))
+	assert.False(t, forward, "manual fallback should not repeat the scanner sample")
+	snapshot := cache.Snapshot(now.Add(time.Second))
+	require.Len(t, snapshot, 1)
+	assert.Equal(t, uint32(20), snapshot[0].GPUUtilizationPct)
+	assert.Equal(t, int64(1_000), snapshot[0].MSSince)
 
-	projected, ok = cache.Remove(hostUUID, sourceScanner, now.Add(2*time.Second))
+	projected, ok := cache.Remove(hostUUID, sourceScanner, now.Add(2*time.Second))
 	require.True(t, ok, "manual fallback (%v)", projected)
 	require.Equal(t, uint32(70), projected.GPUUtilizationPct, "manual fallback (%v)", projected)
 	require.Equal(t, int64(1_000), projected.MSSince, "manual fallback (%v)", projected)
@@ -157,6 +160,43 @@ func TestTelemetryCache_PrefersScannerAndFallsBackToManual(t *testing.T) {
 	require.False(t, projected.TelemetryValid, "final removal projection (%v)", projected)
 	require.Equal(t, int64(0), projected.MSSince, "final removal projection (%v)", projected)
 	require.Empty(t, cache.Snapshot(now.Add(4*time.Second)), "cache retained final removal")
+}
+
+func TestManualTelemetry_ChangesDoNotRepeatScannerSamples(t *testing.T) {
+	const peerUUID = "f8fe68b4-c4cb-4197-8fa9-c8bbd45f144e"
+	b := newManualTestBroker()
+	b.store.Upsert(EnrichedNode{
+		HostUUID:             peerUUID,
+		IdentityVerification: noderec.IdentityPinned,
+		Trusted:              true,
+	}, sourceScanner)
+	scanner := noderec.NodeTelemetry{HostUUID: peerUUID, TelemetryValid: true, GPUUtilizationPct: 100}
+	b.ingestTelemetry(sourceScanner, scanner)
+
+	var output bytes.Buffer
+	b.setScheduler(&rpcWorker{peer: NewPeer(NewCodec(&output))})
+	manual := manualStatus("alias", "192.0.2.23", peerUUID)
+	manual.TelemetryValid = true
+	manual.GPUs = []GPUInfo{{UtilizationPercent: 10}}
+	b.upsertManualNode(manual)
+	manual.GPUs = []GPUInfo{{UtilizationPercent: 20}}
+	b.upsertManualNode(manual)
+	b.removeManualNode(manual.ID)
+	require.Zero(t, output.Len(), "manual changes replayed the scanner sample")
+
+	// A new scanner observation still counts even when utilization is unchanged.
+	b.ingestTelemetry(sourceScanner, scanner)
+	message, err := NewCodec(&output).Read()
+	require.NoError(t, err)
+	assert.Equal(t, schedulerwire.MethodTelemetry, message.Method)
+	var sample noderec.NodeTelemetry
+	require.NoError(t, json.Unmarshal(message.Params, &sample))
+	assert.Equal(t, peerUUID, sample.HostUUID)
+	assert.True(t, sample.TelemetryValid)
+	assert.Equal(t, scanner.GPUUtilizationPct, sample.GPUUtilizationPct)
+
+	b.removeTelemetry(sourceScanner, peerUUID)
+	assert.Empty(t, b.telemetry.Snapshot(time.Now()), "removed alias survived as a fallback")
 }
 
 func TestTelemetryCacheSnapshot_IsSortedAndNormalizesInvalidAge(t *testing.T) {

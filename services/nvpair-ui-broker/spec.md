@@ -417,10 +417,13 @@ A fresh proxy process has no ranking, so every proxy spawn replays the cached sn
 The scheduler receives the filtered scheduling node universe and compact
 `scheduler:telemetry`. Only owned local or currently pinned sources supply GPU
 measurements. The source-aware cache is keyed by host UUID, with scanner samples
-preferred over manual samples. Relays and restart replay include elapsed age and
-recheck current source approval. Removing one source preserves a surviving
-independent source. Unverified previews never enter this cache, and scheduling
-node snapshots omit `AvailableNode.info`.
+preferred over manual samples. While a scanner sample is cached, manual updates
+and removals change only the fallback. They do not resend the scanner sample
+because the scheduler counts each delivery as a new observation.
+Relays and restart replay include elapsed age and recheck current source
+approval. Removing one source preserves a surviving independent source.
+Unverified previews never enter this cache, and scheduling node snapshots
+omit `AvailableNode.info`.
 
 The broker implements no ranking policy of its own. Routing precedence is explicit manual selection, then scheduler priority, then the proxy's deterministic default order; the broker is only the delivery path for the middle tier. It never calls `node/select`. The scheduler is GPU-pressure-aware but not VRAM- or capability-aware.
 
