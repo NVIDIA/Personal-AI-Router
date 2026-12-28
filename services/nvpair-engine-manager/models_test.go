@@ -107,15 +107,30 @@ func TestExtractStrings_ReadsConfiguredResultPath(t *testing.T) {
 	}
 }
 
+// Every model the engine reports incomplete is excluded, and the person is left
+// with nothing to load. That is a read inventory, not a failed one: the list is
+// empty, and the download catalog is how the model comes back. extractStrings
+// cannot pin this because it collapses empty and unknown to nil.
+func TestExtractStringsResult_AllRowsExcludedByMatchIsAKnownEmptyInventory(t *testing.T) {
+	got, ok := extractStringsResult(
+		json.RawMessage(`{"models":[{"id":"gone","component_status":"missing"}]}`),
+		&ActionResult{Array: "models", Field: "id",
+			Match: &ResultMatch{Field: "component_status", In: []string{"present"}}},
+		"strata",
+	)
+	require.True(t, ok, "an inventory where every row was filtered was read, and is empty")
+	assert.Empty(t, got)
+}
+
 func TestExtractStringsResult_DistinguishesEmptyFromUnknown(t *testing.T) {
 	spec := &ActionResult{Array: "models", Field: "key"}
-	got, ok := extractStringsResult(json.RawMessage(`{"models":[]}`), spec)
+	got, ok := extractStringsResult(json.RawMessage(`{"models":[]}`), spec, "lmstudio")
 	require.True(t, ok, "explicit empty inventory (%v, %v)", got, ok)
 	require.NotNil(t, got, "explicit empty inventory must serialize as []")
 	assert.Empty(t, got, "explicit empty inventory")
 	test := func(name, raw string) {
 		t.Run(name, func(t *testing.T) {
-			got, ok := extractStringsResult(json.RawMessage(raw), spec)
+			got, ok := extractStringsResult(json.RawMessage(raw), spec, "lmstudio")
 			assert.False(t, ok, "invalid inventory must remain unknown")
 			assert.Nil(t, got, "invalid inventory must not return models")
 		})

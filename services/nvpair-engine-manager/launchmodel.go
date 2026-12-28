@@ -443,14 +443,14 @@ func (e *Executor) servingModels(ctx context.Context, st *engineState, engine st
 	if err != nil {
 		return nil, err
 	}
-	names, ok := extractStringsResult(raw, act.Result)
+	names, ok := extractStringsResult(raw, act.Result, engine)
 	if !ok {
 		return nil, fmt.Errorf("engine %q returned an unreadable model list", engine)
 	}
 	if act.Result.InventoryField != "" {
 		inventory := *act.Result
 		inventory.Field = act.Result.InventoryField
-		ids, ok := extractStringsResult(raw, &inventory)
+		ids, ok := extractStringsResult(raw, &inventory, engine)
 		if !ok {
 			return nil, fmt.Errorf("engine %q returned an unreadable model list", engine)
 		}

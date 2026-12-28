@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -263,12 +264,12 @@ func (e *Executor) loadedOnlyEngineModels(ctx context.Context, name string, st E
 		}
 		return r
 	}
-	r.advertised, r.advertisedOK = extractStringsResult(raw, loadedSpec)
+	r.advertised, r.advertisedOK = extractStringsResult(raw, loadedSpec, name)
 	r.loaded, r.loadedOK = r.advertised, r.advertisedOK
 	if loadedSpec.InventoryField != "" {
 		inventorySpec := *loadedSpec
 		inventorySpec.Field = loadedSpec.InventoryField
-		r.loaded, r.loadedOK = extractStringsResult(raw, &inventorySpec)
+		r.loaded, r.loadedOK = extractStringsResult(raw, &inventorySpec, name)
 	}
 	if !r.advertisedOK || !r.loadedOK {
 		slog.Debug("engine:models loaded_models returned an invalid inventory", "engine", name)
@@ -284,7 +285,7 @@ func (e *Executor) queryModelList(ctx context.Context, name, action string, spec
 		slog.Debug("engine:models action failed", "engine", name, "action", action, "err", err)
 		return nil, false
 	}
-	models, ok := extractStringsResult(raw, spec)
+	models, ok := extractStringsResult(raw, spec, name)
 	if !ok {
 		slog.Debug("engine:models action returned an invalid inventory", "engine", name, "action", action)
 	}
@@ -307,9 +308,10 @@ func withModels(m map[string][]string, engine string, models []string) map[strin
 
 // extractStrings is the value-only wrapper used by focused extractor tests.
 // Callers that must distinguish a valid empty inventory from an invalid
-// response use extractStringsResult.
+// response use extractStringsResult. It has no engine name to report, so the
+// rows a result.match excludes are logged without one.
 func extractStrings(raw json.RawMessage, spec *ActionResult) []string {
-	out, ok := extractStringsResult(raw, spec)
+	out, ok := extractStringsResult(raw, spec, "")
 	if !ok || len(out) == 0 {
 		return nil
 	}
@@ -322,8 +324,11 @@ func extractStrings(raw json.RawMessage, spec *ActionResult) []string {
 // ok=false so callers do not label it authoritative empty. Malformed rows
 // inside a valid array are skipped, preserving additive response compatibility. For an
 // unfiltered inventory, however, a non-empty array with no usable names is
-// malformed rather than authoritative empty.
-func extractStringsResult(raw json.RawMessage, spec *ActionResult) ([]string, bool) {
+// malformed rather than authoritative empty. engine names the engine whose
+// response this is, for the one debug line that reports the rows spec.Match
+// excluded — a filtered-out model is otherwise invisible to whoever asks why it
+// is not in the list.
+func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string) ([]string, bool) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, false
@@ -337,8 +342,10 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult) ([]string, bo
 		return nil, false
 	}
 	out := make([]string, 0)
+	var excluded []string
 	for _, el := range arr {
 		if spec.Match != nil && !matchRow(el, spec.Match) {
+			excluded = append(excluded, matchRowLabel(el, spec))
 			continue
 		}
 		fv, ok := el[spec.Field]
@@ -350,10 +357,46 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult) ([]string, bo
 			out = append(out, s)
 		}
 	}
+	if spec.Match != nil && len(excluded) > 0 {
+		slog.Debug("engine model list rows excluded by result.match",
+			"engine", engine, "match_field", spec.Match.Field, "excluded", excluded)
+	}
 	if spec.Match == nil && len(arr) > 0 && len(out) == 0 {
 		return nil, false
 	}
 	return out, true
+}
+
+// matchRowLabel names a row that a result.match filter excluded, for the log
+// line that explains a model missing from a list: the identifier the list would
+// have carried, and the value the filter judged. A value that cannot be
+// classified — a non-string for a string filter, a non-array for an array
+// filter — is reported as unclassifiable rather than guessed, which is also why
+// matchRow excludes the row.
+func matchRowLabel(el map[string]json.RawMessage, spec *ActionResult) string {
+	id := "<no id>"
+	if fv, ok := el[spec.Field]; ok {
+		var s string
+		if json.Unmarshal(fv, &s) == nil && s != "" {
+			id = s
+		}
+	}
+	status := "unclassifiable"
+	if fv, ok := resolveObjectPath(el, spec.Match.Field); ok {
+		if spec.Match.Nonempty {
+			var items []json.RawMessage
+			status = "unclassifiable"
+			if json.Unmarshal(fv, &items) == nil {
+				status = fmt.Sprintf("%d entries", len(items))
+			}
+		} else {
+			var s string
+			if json.Unmarshal(fv, &s) == nil {
+				status = s
+			}
+		}
+	}
+	return fmt.Sprintf("%s %s=%s", id, spec.Match.Field, status)
 }
 
 // matchRow reports whether an element passes an ActionResult row filter.

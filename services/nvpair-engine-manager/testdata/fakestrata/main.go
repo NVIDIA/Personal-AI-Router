@@ -69,19 +69,28 @@ type runningState struct {
 	Name string `json:"name"`
 }
 
-func readModels() []string {
+// modelRow is one saved run config. Status stands in for whether the files that
+// config names are on this computer: Strata reports it per row as
+// component_status, and a config whose weights were deleted keeps its id while
+// reporting itself incomplete.
+type modelRow struct {
+	Name   string `json:"name"`
+	Status string `json:"status,omitempty"`
+}
+
+func readModels() []modelRow {
 	data, err := os.ReadFile(modelsPath())
 	if err != nil {
 		return nil
 	}
-	var models []string
+	var models []modelRow
 	if json.Unmarshal(data, &models) != nil {
 		return nil
 	}
 	return models
 }
 
-func writeModels(models []string) {
+func writeModels(models []modelRow) {
 	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
 		log.Fatal(err)
 	}
@@ -93,11 +102,11 @@ func writeModels(models []string) {
 
 func recordModel(name string) {
 	for _, m := range readModels() {
-		if m == name {
+		if m.Name == name {
 			return
 		}
 	}
-	writeModels(append(readModels(), name))
+	writeModels(append(readModels(), modelRow{Name: name, Status: "present"}))
 }
 
 // flagValue returns the value after the given flag, or "".
@@ -307,7 +316,18 @@ func listModels() {
 	models := readModels()
 	var rows []map[string]any
 	for _, m := range models {
-		rows = append(rows, map[string]any{"id": m})
+		status := m.Status
+		if status == "" {
+			status = "present"
+		}
+		// The real CLI names the same model twice: "id" is what its launch and
+		// install commands take, "name" is what it displays. PAIR's manifest
+		// reads id, the desktop's own parser reads name.
+		rows = append(rows, map[string]any{
+			"id":               m.Name,
+			"name":             m.Name,
+			"component_status": status,
+		})
 	}
 	out, _ := json.Marshal(map[string]any{
 		"schema_version": 1,

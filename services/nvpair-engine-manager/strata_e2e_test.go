@@ -49,6 +49,14 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	manifestDir, _ := userPaths()
 	require.NotEmpty(t, manifestDir, "this platform has no per-user manifest directory to override")
 	writeStrataE2EManifest(t, manifestDir)
+	// A run config whose weights were deleted: Strata still lists the id, and
+	// says in the same row that the files are not there.
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".fake-strata"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(home, ".fake-strata", "models.json"),
+		[]byte(`[{"name":"stale-gone-q8_0","status":"missing"}]`),
+		0o644,
+	))
 
 	cmd := exec.Command(managerBin)
 	// What the fake claims this machine can run. It is deliberately not the
@@ -130,6 +138,23 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	// of gigabytes rather than a start.
 	require.Contains(t, sendAction("loaded_models", nil), "inkling-2-mini-gsq-rco-iq3_s",
 		"a first start did not take the model the engine picked for this computer")
+
+	// PAIR's inventory names only the models the engine vouches for. The stale
+	// run config stays on disk, so a request routed to it would re-download
+	// weights instead of serving them.
+	modelsID := nextID
+	nextID++
+	send(t, stdin, modelsID, "engine:models", nil)
+	inventory := string(waitResult(t, frames, itoa(modelsID), 20*time.Second))
+	require.Contains(t, inventory, "unsloth-q8_0",
+		"a model the engine reports present is missing from the inventory")
+	require.NotContains(t, inventory, "stale-gone-q8_0",
+		"a model the engine reports incomplete is offered as downloadable")
+
+	// engine:action stays the engine's own bytes: anything reading the raw
+	// command result sees what the CLI said, filtered or not.
+	require.Contains(t, sendAction("list_models", nil), "stale-gone-q8_0",
+		"engine:action must not quietly become a filtered view")
 
 	// A model switch writes both halves of the family/quant id into the
 	// saved launch text and restarts on them.

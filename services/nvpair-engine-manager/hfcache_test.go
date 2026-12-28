@@ -182,7 +182,7 @@ func TestHFCacheAction_ResultFeedsTheModelListExtractor(t *testing.T) {
 	raw, err := e.runHFCacheAction(t.Context(), &engineState{}, "vllm", Action{HFCache: &ActionHFCache{Dir: cache}}, nil)
 
 	require.NoError(t, err)
-	ids, ok := extractStringsResult(raw, &ActionResult{Array: "data", Field: "id"})
+	ids, ok := extractStringsResult(raw, &ActionResult{Array: "data", Field: "id"}, "vllm")
 	assert.True(t, ok, "the list extractor must read %s", raw)
 	assert.Equal(t, []string{"Qwen/Qwen3-8B"}, ids)
 	var decoded hfCacheResult
