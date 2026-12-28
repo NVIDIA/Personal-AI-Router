@@ -83,6 +83,7 @@ func TestRoleFor_ClassifiesOnlyDeclaredRoutes(t *testing.T) {
 	accept("ollama native list", ollama, http.MethodGet, "/api/tags", roleModelListNativeGET)
 	accept("ollama openai list", ollama, http.MethodGet, "/v1/models", roleModelListOpenAIGET)
 	accept("ollama show", ollama, http.MethodPost, "/api/show", roleModelLookupPOST)
+	accept("ollama openai model lookup", ollama, http.MethodGet, "/v1/models/qwen3:latest", roleModelLookupGET)
 
 	accept("lmstudio chat", lmstudio, http.MethodPost, "/v1/chat/completions", roleInferencePOST)
 	accept("lmstudio responses", lmstudio, http.MethodPost, "/v1/responses", roleInferencePOST)
@@ -100,6 +101,8 @@ func TestRoleFor_ClassifiesOnlyDeclaredRoutes(t *testing.T) {
 	reject("wrong method on inference", ollama, http.MethodGet, "/api/chat")
 	reject("wrong method on responses", ollama, http.MethodGet, "/v1/responses")
 	reject("wrong method on show", ollama, http.MethodGet, "/api/show")
+	reject("wrong method on openai model lookup", ollama, http.MethodDelete, "/v1/models/qwen3")
+	reject("openai model lookup without a model", ollama, http.MethodGet, "/v1/models/")
 	reject("wrong method on decision", ollama, http.MethodGet, "/v1/systemone")
 
 	reject("lmstudio models passthrough", lmstudio, http.MethodGet, "/models")
@@ -108,6 +111,7 @@ func TestRoleFor_ClassifiesOnlyDeclaredRoutes(t *testing.T) {
 	// Decision models are an Ollama feature, so LM Studio forwards the path verbatim.
 	reject("lmstudio has no decision route", lmstudio, http.MethodPost, "/v1/systemone")
 	reject("lmstudio has no show", lmstudio, http.MethodPost, "/api/show")
+	reject("lmstudio model path passthrough", lmstudio, http.MethodGet, "/v1/models/qwen3")
 
 	reject("llamacpp models post passthrough", llamacpp, http.MethodPost, "/models")
 
@@ -132,6 +136,7 @@ func TestIsInferenceRequest_FollowsTheProfile(t *testing.T) {
 	assert.False(t, isInferenceRequest(lmstudio, "POST", "/api/generate"), "lmstudio serves no native routes, so /api/generate is not inference for it")
 	assert.False(t, isInferenceRequest(ollama, "GET", "/api/tags"), "a model list is not inference")
 	assert.False(t, isInferenceRequest(ollama, "POST", "/api/show"), "a model lookup is not inference")
+	assert.False(t, isInferenceRequest(ollama, "GET", "/v1/models/qwen3"), "an OpenAI model lookup is not inference")
 }
 
 // One naming convention governs both the federated list's dedupe key and the

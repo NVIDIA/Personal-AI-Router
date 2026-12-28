@@ -1225,12 +1225,12 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	reqID := strconv.FormatUint(f.nextRequestID.Add(1), 10)
 
 	// Parse the request's model before choosing a node. Model eligibility
-	// applies to inference routes and model lookups (/api/show); other control
-	// endpoints retain their existing routing behavior even when their JSON
-	// happens to contain a model field.
+	// applies to inference routes and model lookups (/api/show and
+	// /v1/models/{model}); other control endpoints retain their existing
+	// routing behavior even when their JSON happens to contain a model field.
 	isInf := isInferenceRequest(f.profile, r.Method, r.URL.Path)
-	role, routed := f.profile.roleFor(r.Method, r.URL.Path)
-	lookup := routed && role == roleModelLookupPOST
+	matched, routed := f.profile.routeFor(r.Method, r.URL.Path)
+	lookup := routed && matched.Role.isModelLookup()
 	bodyBytes, model, bodyErr := bufferBodyAndModel(r, lookup)
 	if bodyErr != nil {
 		// errBodyTooLarge (413) is answered here so the oversized body never
@@ -1249,11 +1249,21 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		slog.Warn("request body read error", "id", reqID, "err", bodyErr)
 	}
+	if matched.Role == roleModelLookupGET {
+		model = strings.TrimPrefix(r.URL.Path, matched.Path)
+	}
 	routingModel := ""
 	if isInf || lookup {
 		routingModel = model
 	}
 	candidates := f.resolveCandidates(routingModel)
+	if matched.Role == roleModelLookupGET && len(candidates) == 0 {
+		// No node lists this model, so forward the path like an unlisted one.
+		// Ollama also answers here for names its model list lacks (a cloud
+		// model, one pulled a moment ago) and redirects a trailing slash.
+		lookup, routingModel = false, ""
+		candidates = f.resolveCandidates(routingModel)
+	}
 	if cors.IsPreflight(r) {
 		targets := make([]cors.Target, 0, len(candidates))
 		for _, cand := range candidates {

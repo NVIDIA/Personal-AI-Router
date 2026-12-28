@@ -60,6 +60,12 @@ const (
 	// requested model and retries a 404 on another owner, but it emits no
 	// workload notifications.
 	roleModelLookupPOST
+
+	// roleModelLookupGET is the OpenAI form of that lookup, GET
+	// /v1/models/{model}. The model is the rest of the path, not a body field,
+	// so the route's Path is a prefix. A model that no node lists is forwarded
+	// as an unlisted path is, so the engine gives the answer.
+	roleModelLookupGET
 )
 
 // modelNaming is how an engine spells a model identifier. It governs the
@@ -84,7 +90,8 @@ const (
 
 // route is one classified request path.
 type route struct {
-	// Path is the client-facing path matched on the facade.
+	// Path is the client-facing path matched on the facade. For
+	// roleModelLookupGET it is the prefix in front of the model.
 	Path string
 
 	// UpstreamPath optionally rewrites Path for the engine; empty preserves it.
@@ -137,6 +144,7 @@ var ollamaBaseRoutes = []route{
 	// refuse /api/chat and /api/generate.
 	{Path: "/v1/systemone", Role: roleInferencePOST},
 	{Path: "/api/show", Role: roleModelLookupPOST},
+	{Path: "/v1/models/", Role: roleModelLookupGET},
 	{Path: "/api/tags", Role: roleModelListNativeGET},
 	{Path: "/v1/models", Role: roleModelListOpenAIGET},
 }
@@ -249,7 +257,7 @@ func (p engineProfile) routeFor(method, path string) (route, bool) {
 		// legitimately appear twice under different methods, and returning
 		// here would make the second entry permanently unreachable — silently
 		// forwarded verbatim instead of classified.
-		if r.Path != path || r.Role.method() != method {
+		if !r.matches(path) || r.Role.method() != method {
 			continue
 		}
 		return r, true
@@ -260,6 +268,15 @@ func (p engineProfile) routeFor(method, path string) (route, bool) {
 func (p engineProfile) roleFor(method, path string) (routeRole, bool) {
 	r, ok := p.routeFor(method, path)
 	return r.Role, ok
+}
+
+// matches reports whether path is this route's path. A lookup that carries its
+// model in the path needs a model there: a bare /v1/models/ is not a lookup.
+func (r route) matches(path string) bool {
+	if r.Role == roleModelLookupGET {
+		return strings.HasPrefix(path, r.Path) && path != r.Path
+	}
+	return r.Path == path
 }
 
 func (r route) upstreamPath() string {
@@ -280,6 +297,11 @@ func (r routeRole) method() string {
 // isModelList reports whether a role serves the federated model list.
 func (r routeRole) isModelList() bool {
 	return r == roleModelListNativeGET || r == roleModelListOpenAIGET
+}
+
+// isModelLookup reports whether a role reads one model's details.
+func (r routeRole) isModelLookup() bool {
+	return r == roleModelLookupPOST || r == roleModelLookupGET
 }
 
 // normalizeModel applies the engine's naming convention to a model

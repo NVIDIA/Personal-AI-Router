@@ -924,6 +924,88 @@ func TestHandleHTTP_RoutesModelLookupToModelOwner(t *testing.T) {
 	test("registry name, mixed case", `{"name":"registry.ollama.ai/library/Qwen3"}`)
 }
 
+// OpenAI clients look up one model with GET /v1/models/{model}. The model is in
+// the path, and the lookup must reach a node that has that model even when the
+// scheduler ranks a node without it first.
+func TestHandleHTTP_RoutesOpenAIModelLookupToModelOwner(t *testing.T) {
+	tc := ollamaCase(t)
+	test := func(name, requestPath string) {
+		t.Run(name, func(t *testing.T) {
+			nonOwnerHits := 0
+			nonOwner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				nonOwnerHits++
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer nonOwner.Close()
+
+			ownerHits := 0
+			var gotURI string
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ownerHits++
+				gotURI = r.RequestURI
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer owner.Close()
+
+			disc := NewDiscovery()
+			disc.AddManual(nodeForModel(t, "a-missing", nonOwner.URL, "other:latest"))
+			disc.AddManual(nodeForModel(t, "b-owner", owner.URL, tc.advertisedModel))
+			events := &recRW{}
+			p := newTestProxy(tc.profile, NewCodec(events), disc, tc.profile.FacadePort)
+			p.SetPriority([]string{"a-missing", "b-owner"})
+
+			rec := httptest.NewRecorder()
+			p.soleFacade().handleHTTP(rec, httptest.NewRequest(http.MethodGet, requestPath, nil))
+
+			require.Equal(t, http.StatusOK, rec.Code, "response from the owner")
+			require.Equal(t, 1, ownerHits, "requests to model owner")
+			require.Zero(t, nonOwnerHits, "requests to node without the model")
+			assert.Equal(t, requestPath, gotURI, "forwarded request path")
+			assert.NotContains(t, events.String(), "workload:", "a model lookup must not emit workload events")
+		})
+	}
+	test("untagged name", "/v1/models/qwen3")
+	test("tagged name", "/v1/models/qwen3:latest")
+	test("escaped tag separator", "/v1/models/qwen3%3Alatest")
+}
+
+// Ollama also answers GET /v1/models/{model} for names that its model list does
+// not have: a cloud model, a model pulled a moment ago, and a trailing slash,
+// which it redirects. Without an owner the path is forwarded as before, to one
+// node, and that node's answer is the client's.
+func TestHandleHTTP_ForwardsOpenAIModelLookupWithoutOwner(t *testing.T) {
+	tc := ollamaCase(t)
+	test := func(name, requestPath string, status int) {
+		t.Run(name, func(t *testing.T) {
+			var gotURIs []string
+			engine := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotURIs = append(gotURIs, r.RequestURI)
+				w.WriteHeader(status)
+				_, err := io.WriteString(w, "from the engine")
+				assert.NoError(t, err, "write engine response")
+			})
+			first, second := httptest.NewServer(engine), httptest.NewServer(engine)
+			defer first.Close()
+			defer second.Close()
+
+			disc := NewDiscovery()
+			disc.AddManual(nodeForModel(t, "a", first.URL, tc.advertisedModel))
+			disc.AddManual(nodeForModel(t, "b", second.URL, tc.advertisedModel))
+			p := newTestProxy(tc.profile, NewCodec(&recRW{}), disc, tc.profile.FacadePort)
+
+			rec := httptest.NewRecorder()
+			p.soleFacade().handleHTTP(rec, httptest.NewRequest(http.MethodGet, requestPath, nil))
+
+			require.Equal(t, status, rec.Code, "response from the engine")
+			assert.Equal(t, "from the engine", rec.Body.String())
+			assert.Equal(t, []string{requestPath}, gotURIs, "forwarded request paths")
+		})
+	}
+	test("model not in the list", "/v1/models/gpt-oss:120b-cloud", http.StatusOK)
+	test("trailing slash", "/v1/models/qwen3/", http.StatusMovedPermanently)
+	test("unknown model", "/v1/models/none", http.StatusNotFound)
+}
+
 // TestHandleHTTP_ShowWithNoOwnerAnswers404Locally: when no node has the model,
 // the proxy answers the lookup itself instead of asking a node that lacks it.
 func TestHandleHTTP_ReturnsLocalNotFoundForModelLookupWithoutOwner(t *testing.T) {
@@ -1011,6 +1093,40 @@ func TestHandleHTTP_FailsOverModelLookupWhenOwnerReturnsNotFound(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "response after 404 failover")
 	require.Equal(t, 1, staleHits, "requests to stale owner")
 	require.Equal(t, 1, goodHits, "requests to next owner")
+}
+
+// The OpenAI lookup carries its model in the path, and it moves on from a stale
+// owner in the same way. A node without the model gets no request.
+func TestHandleHTTP_FailsOverOpenAIModelLookupWhenOwnerReturnsNotFound(t *testing.T) {
+	tc := ollamaCase(t)
+	var gotRequests []string
+	upstream := func(name string, status int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotRequests = append(gotRequests, name+" "+r.RequestURI)
+			w.WriteHeader(status)
+		}))
+	}
+	nonOwner := upstream("non-owner", http.StatusOK)
+	defer nonOwner.Close()
+	stale := upstream("stale", http.StatusNotFound)
+	defer stale.Close()
+	good := upstream("good", http.StatusOK)
+	defer good.Close()
+
+	disc := NewDiscovery()
+	disc.AddManual(nodeForModel(t, "a-missing", nonOwner.URL, "other:latest"))
+	disc.AddManual(nodeForModel(t, "b-stale", stale.URL, tc.advertisedModel))
+	disc.AddManual(nodeForModel(t, "c-good", good.URL, tc.advertisedModel))
+	events := &recRW{}
+	p := newTestProxy(tc.profile, NewCodec(events), disc, tc.profile.FacadePort)
+	p.SetPriority([]string{"a-missing", "b-stale", "c-good"})
+
+	rec := httptest.NewRecorder()
+	p.soleFacade().handleHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models/qwen3", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code, "response after 404 failover")
+	require.Equal(t, []string{"stale /v1/models/qwen3", "good /v1/models/qwen3"}, gotRequests, "requests in order")
+	assert.NotContains(t, events.String(), "workload:", "a model lookup must not emit workload events")
 }
 
 // TestResolveCandidates_SelfGuard: a node resolving to the proxy's own
