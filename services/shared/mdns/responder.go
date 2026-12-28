@@ -323,23 +323,26 @@ func (r *Responder) Run(ctx context.Context) error {
 
 	go r.watchAddrs(ctx)
 
-	context.AfterFunc(ctx, func() {
-		_ = udpConn.Close()
+	r.readQueries(ctx, pc)
+	wg.Wait()
+	r.sendGoodbye()
+	return nil
+}
+
+func (r *Responder) readQueries(ctx context.Context, pc *ipv4.PacketConn) {
+	// Wake the reader without closing the socket. On macOS the goodbye
+	// senders can lose their shared bind to UDP 5353 if we close it first.
+	stop := context.AfterFunc(ctx, func() {
+		_ = pc.SetReadDeadline(time.Now())
 	})
+	defer stop()
 
 	buf := make([]byte, 65536)
-	for {
-		if ctx.Err() != nil {
-			break
-		}
-		_ = udpConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	for ctx.Err() == nil {
 		n, cm, from, err := pc.ReadFrom(buf)
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
-			}
-			if errors.Is(err, net.ErrClosed) {
-				break
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
 			}
 			slog.Debug("mdns: read error", "err", err)
 			continue
@@ -354,10 +357,6 @@ func (r *Responder) Run(ctx context.Context) error {
 		}
 		r.handleQuery(&msg, ifIndex, from)
 	}
-
-	wg.Wait()
-	r.sendGoodbye()
-	return nil
 }
 
 // handleQuery answers an incoming query for our service, instance, or host name,

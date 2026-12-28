@@ -1,10 +1,10 @@
 {
   "$comment": "Single source of truth for all version numbers. See VERSIONING.md for bump rules.",
-  "services": "2.25.2",
+  "services": "2.25.3",
   "components": {
     "nvpair-proxy": "1.6.3",
     "nvpair-node-info": "0.14.4",
-    "nvpair-node-scanner": "0.23.2",
+    "nvpair-node-scanner": "0.23.3",
     "nvpair-manual-nodes": "0.13.2",
     "nvpair-workload-manager": "0.15.5",
     "nvpair-errors": "0.8.1",

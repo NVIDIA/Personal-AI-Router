@@ -266,6 +266,12 @@ services. Closing the control connection or receiving an operating-system
 termination signal stops the worker. A `shutdown` request is answered before
 cancellation. Malformed JSON-RPC frames are logged without ending the read loop.
 
+During orderly shutdown the responder keeps its receive socket open while
+it attempts to send the advertised PTR, SRV, TXT and A records with a zero
+TTL on each interface. This lets mDNS caches such as Bonjour and Avahi
+expire the records early. PAIR's discovery browser ignores zero-TTL answers,
+so its directory expiry and cluster membership rules are unchanged.
+
 Hardware sizes are in bytes and utilization is in percent. `telemetryValid`
 and `msSince` describe the source GPU sample, not the age of the directory
 record. When validity is false, clients ignore the age. Optional CPU, memory,

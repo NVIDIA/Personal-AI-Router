@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.2.1 — Clear stale discovery records when PAIR quits on macOS (#294)
+
+- When PAIR quits normally on macOS, it can now tell nearby computers to expire its cached discovery records promptly.
+
 ## 1.1.26 — Engine update checks can recover after a slow GitHub quota response (#282)
 
 - When GitHub reports that its hourly API quota is exhausted, PAIR gives the public release page up to 10 seconds to return update information.

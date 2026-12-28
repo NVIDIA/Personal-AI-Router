@@ -5,6 +5,7 @@ package mdns
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +15,13 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/miekg/dns"
+	"golang.org/x/net/ipv4"
 
 	"nvpair-shared/netmon"
 )
@@ -64,6 +67,23 @@ func testResponder(txt []string) *Responder {
 	}
 	r.txt = append([]string(nil), txt...)
 	return r
+}
+
+func TestReadQueries_CancellationLeavesReceiverOpenForGoodbye(t *testing.T) {
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// Bound the test if cancellation fails to wake the idle reader.
+	watchdog := time.AfterFunc(5*time.Second, func() { _ = conn.Close() })
+	defer watchdog.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+
+	testResponder(nil).readQueries(ctx, ipv4.NewPacketConn(conn))
+
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	require.NoError(t, conn.SetReadDeadline(time.Time{}), "receiver closed before goodbye")
 }
 
 func TestNewResponder_RejectsInvalidRegistration(t *testing.T) {
