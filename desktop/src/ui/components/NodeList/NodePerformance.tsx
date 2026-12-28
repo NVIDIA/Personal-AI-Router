@@ -9,6 +9,12 @@ import { useMetricsStore } from '@/ui/stores/metrics.store'
 import { getGpuColor, getVramColor } from '@/ui/utils/colors'
 import { formatBytes } from '@/ui/utils/formatters'
 import { CHART_COLORS } from '@/ui/constants/colors'
+import {
+    buildHardwareMemoryMeters,
+    hostPoolPublishedBytes,
+    isGpuOnUnifiedPool
+} from '@/ui/utils/memory-meters'
+import MemoryMeterRow from './MemoryMeterRow'
 
 export default function NodePerformance({
     node,
@@ -19,6 +25,22 @@ export default function NodePerformance({
 }) {
     const nodeMetrics = useMetricsStore(state => state.nodeMetrics.get(node.id))
     const [selectedMetric, setSelectedMetric] = useState<string | undefined>(undefined)
+
+    // The node's memory meters: every detected GPU with a published ceiling —
+    // ready or not, since this panel inspects hardware, not routing — plus at
+    // most one host meter. These replace the `%→bytes` reconstructions the
+    // rows used to print.
+    const memoryMeters = useMemo(
+        () => buildHardwareMemoryMeters(node.topology, nodeMetrics),
+        [node.topology, nodeMetrics]
+    )
+    const hostMeter = memoryMeters.find(meter => meter.id === 'host')
+
+    // The unified tooltip's capacity source: the host pool's published
+    // `totalBytes`, never a meter's ceiling — a meter can be absent because
+    // usage was unreported while the pool's capacity is published in the same
+    // payload.
+    const sharedPoolBytes = useMemo(() => hostPoolPublishedBytes(node.topology), [node.topology])
 
     const handleLegendClick = useCallback((metricKey: string) => {
         // If clicking the same metric that's already selected, show all
@@ -64,19 +86,49 @@ export default function NodePerformance({
             key: 'memory'
         })
 
-        // Add VRAM datasets (cycling through color palette)
-        nodeMetrics.gpuVramUsage.forEach((gpu, index) => {
-            const color = getVramColor(index)
+        // Add VRAM datasets — one per adapter whose pool is NOT published
+        // `unified`. The series an adapter on a unified pool carries is a
+        // percentage over a ceiling that may not exist: on Apple silicon
+        // the bridge plots the driver's ledger ÷ budget (service-bridge
+        // modular-state.ts toMetrics), the ~88 % idle-host reading this
+        // branch exists to stop presenting, and on a Linux unified host the
+        // adapter publishes no ceiling, so the same path keeps a flat 0. A
+        // percentage of the adapter's figure is the one form it may never
+        // take, so the dataset is never built — not built and hidden. The
+        // colour and the label key off the adapter's own topology index —
+        // the same index the legend's dot uses — so filtering never shifts
+        // a discrete adapter's colour, and an adapter whose series never
+        // arrived simply has nothing to chart.
+        node.topology.gpus.forEach((gpu, index) => {
+            if (isGpuOnUnifiedPool(gpu, node.topology)) return
+            const series = nodeMetrics.gpuVramUsage.find(candidate => candidate.id === gpu.id)
+            if (series === undefined) return
             result.push({
-                data: gpu.data,
-                label: gpuCount > 1 ? `VRAM ${index}` : 'VRAM',
-                color,
+                data: series.data,
+                label: node.topology.gpus.length > 1 ? `VRAM ${index}` : 'VRAM',
+                color: getVramColor(index),
                 key: `vram-${gpu.id}`
             })
         })
 
         return result
-    }, [nodeMetrics])
+    }, [nodeMetrics, node.topology])
+
+    // One derivation, used by every memory row here: does the dataset list
+    // carry a series the chart can draw under this key? Both halves matter.
+    // An entry with points is a line the chart draws, so its row is that
+    // line's control. An entry with none is not: the store turns a figure
+    // the node never publishes into an empty series and keeps it empty
+    // forever (`createPrefillFor` and `pushMetric` both treat absence as
+    // nothing to record), so a permanently point-less entry is a row for
+    // unmeasurable hardware, and an affordance for it is an affordance for
+    // absence. The answer comes from the dataset list alone — never from
+    // the platform classification, never from whether a meter exists: a
+    // meter can exist with no series (an unmeasurable adapter with a
+    // published ledger) and a series can exist with no meter.
+    const chartCarriesSeries = (key: string) =>
+        datasets.some(dataset => dataset.key === key && dataset.data.length > 0)
+    const hasMemorySeries = chartCarriesSeries('memory')
 
     const hardwareInfo = useMemo(() => {
         const totalStorage = node.topology.storage.reduce(
@@ -87,8 +139,7 @@ export default function NodePerformance({
         // Helper to get the latest value from a metric data array
         const getLatestValue = (data: { timestamp: number; value: number }[]) => {
             if (data.length === 0) return 0
-            const value = data[data.length - 1].value
-            return value ?? 0 // Treat undefined as 0
+            return data[data.length - 1].value
         }
 
         return {
@@ -96,25 +147,25 @@ export default function NodePerformance({
             // radial filters to inference-ready GPUs (via inferenceHardwareIds).
             gpus: node.topology.gpus.map((gpu, index) => {
                 const gpuUtilData = nodeMetrics?.gpuUtilization[index]
-                const gpuVramData = nodeMetrics?.gpuVramUsage[index]
 
                 return {
                     id: gpu.id,
                     name: gpu.name,
-                    vramTotal: gpu.vramTotal,
-                    vramFormatted: formatBytes(gpu.vramTotal, 1),
                     utilization: gpuUtilData ? getLatestValue(gpuUtilData.data) : 0,
-                    vramUsage: gpuVramData ? getLatestValue(gpuVramData.data) : 0,
                     color: getGpuColor(index),
+                    // The producer's published classification of the pool this
+                    // adapter draws on. It scopes the `vram-<id>` selection
+                    // check below — a unified adapter's VRAM percentage dataset
+                    // is never built, so its check must not credit it with a
+                    // series that was never drawn. The memory row renders for
+                    // every adapter whatever this flag says.
+                    onUnifiedPool: isGpuOnUnifiedPool(gpu, node.topology),
                     vramColor: getVramColor(index)
                 }
             }),
             cpuCores: node.topology.cpu.cores,
             cpuModel: node.topology.cpu.model,
             cpuUtilization: nodeMetrics ? getLatestValue(nodeMetrics.cpuUtilization) : 0,
-            memory: formatBytes(node.topology.ram, 1),
-            memoryTotal: node.topology.ram,
-            memoryUsage: nodeMetrics ? getLatestValue(nodeMetrics.memoryUsage) : 0,
             storage: formatBytes(totalStorage, 1)
         }
     }, [node, nodeMetrics])
@@ -146,11 +197,33 @@ export default function NodePerformance({
             <Stack gap="4" className="shrink-0 w-50 ml-2 self-center">
                 {/* GPU Metrics */}
                 {hardwareInfo.gpus.map(gpu => {
-                    // Check if this GPU's metrics are selected
+                    // Check if this GPU's metrics are selected. The `vram-<id>`
+                    // key belongs to a dataset the loop above builds only for
+                    // device-pool adapters, so a unified adapter's check omits
+                    // it: its memory row exists, but no VRAM series does, and
+                    // the guard keeps the check from crediting the adapter with
+                    // a chart series that was never built. The row below can
+                    // no longer produce that selection, but a selection can
+                    // persist across a node switch, and the guard keeps the
+                    // dim logic honest then too.
                     const isGpuSelected =
                         selectedMetric === undefined ||
                         selectedMetric === `gpu-${gpu.id}` ||
-                        selectedMetric === `vram-${gpu.id}`
+                        (!gpu.onUnifiedPool && selectedMetric === `vram-${gpu.id}`)
+
+                    // The adapter's memory row is dotted, clickable, and
+                    // dimmable exactly when the chart carries a series under
+                    // its `vram-<id>` key — the shared derivation above, the
+                    // dataset list as the one source of truth. The row's
+                    // figure comes from elsewhere and stays whatever the node
+                    // reported: a published ledger prints its pair even when
+                    // no trend series can be drawn from the adapter, and that
+                    // asymmetry is deliberate. A row whose key names no drawn
+                    // series draws no dot, offers no affordance, and takes no
+                    // click, so it can never claim a series the chart does
+                    // not carry or solo a phantom. The host row below applies
+                    // the same derivation to its own `memory` key.
+                    const hasVramSeries = chartCarriesSeries(`vram-${gpu.id}`)
 
                     return (
                         <Stack gap="0" key={gpu.id}>
@@ -204,131 +277,108 @@ export default function NodePerformance({
                                     </Flex>
                                 </Flex>
 
-                                {/* GPU VRAM */}
-                                <Flex
-                                    align="center"
-                                    gap="2"
-                                    className="cursor-pointer"
-                                    onClick={() => handleLegendClick(`vram-${gpu.id}`)}
-                                >
-                                    <div
-                                        className="w-3 h-3 min-w-3 min-h-3 max-w-3 max-h-3 rounded-full transition-opacity"
-                                        style={{
-                                            backgroundColor: `${gpu.vramColor}BF`,
-                                            border: `2px solid ${gpu.vramColor}`,
-                                            marginTop: '1px',
-                                            opacity:
-                                                selectedMetric === undefined ||
-                                                selectedMetric === `vram-${gpu.id}`
-                                                    ? 1
-                                                    : 0.3
-                                        }}
-                                    />
-                                    <Flex
-                                        align="center"
-                                        gap="2"
-                                        className="transition-opacity"
-                                        style={{
-                                            opacity:
-                                                selectedMetric === undefined ||
-                                                selectedMetric === `vram-${gpu.id}`
-                                                    ? 1
-                                                    : 0.5
-                                        }}
-                                    >
-                                        <Text kind="body/regular/sm">VRAM</Text>
-                                        <Text kind="body/regular/sm">
-                                            {formatBytes(
-                                                Math.floor((gpu.vramTotal * gpu.vramUsage) / 100),
-                                                1
-                                            )}{' '}
-                                            / {gpu.vramFormatted}
-                                        </Text>
-                                    </Flex>
-                                </Flex>
+                                {/* GPU memory meter: the published commitment
+                                    against the published ceiling, or the
+                                    absence of one — never a reconstruction.
+                                    The ceiling follows the pool's published
+                                    kind: the adapter's own VRAM on a device
+                                    pool, the memory the GPU may draw from the
+                                    pool on one published `unified` — so the
+                                    row prints the figure the GPU holds of the
+                                    pool, tagged unified, and the host pair
+                                    below it measures that same pool from the
+                                    occupancy side. The two rows describe one
+                                    pool and never add up. */}
+                                <MemoryMeterRow
+                                    meter={memoryMeters.find(meter => meter.gpuId === gpu.id)}
+                                    color={gpu.vramColor}
+                                    sharedPoolBytes={sharedPoolBytes}
+                                    showDot={hasVramSeries}
+                                    onClick={
+                                        hasVramSeries
+                                            ? () => handleLegendClick(`vram-${gpu.id}`)
+                                            : undefined
+                                    }
+                                    dimmed={
+                                        hasVramSeries &&
+                                        selectedMetric !== undefined &&
+                                        selectedMetric !== `vram-${gpu.id}`
+                                    }
+                                />
                             </Stack>
                         </Stack>
                     )
                 })}
 
-                {/* CPU */}
-                <Flex
-                    align="start"
-                    gap="2"
-                    className="cursor-pointer"
-                    onClick={() => handleLegendClick('cpu')}
-                >
-                    <div
-                        className="w-3 h-3 min-w-3 min-h-3 max-w-3 max-h-3 rounded-full transition-opacity"
-                        style={{
-                            backgroundColor: `${CHART_COLORS.CPU}BF`,
-                            border: `2px solid ${CHART_COLORS.CPU}`,
-                            marginTop: '4px',
-                            opacity:
-                                selectedMetric === undefined || selectedMetric === 'cpu' ? 1 : 0.3
-                        }}
-                    />
-                    <Stack
-                        className="transition-opacity overflow-hidden"
-                        style={{
-                            opacity:
-                                selectedMetric === undefined || selectedMetric === 'cpu' ? 1 : 0.5
-                        }}
+                {/* CPU and the system pool, one row-rhythm group. The memory
+                    row is a row and not a hardware block — it has no semibold
+                    name of its own — so it must not sit at the gap this column
+                    uses between hardware blocks. Left as a sibling of the CPU
+                    block it would: a `Stack gap="1"` wrapped around that single
+                    row changes nothing at all, because a gap only spaces a
+                    container's children from each other, and the row would
+                    still be one child of the block-gap column. Grouping it with
+                    the CPU block is how the collapsed card already composes the
+                    same pair on the shapes where a node draws no GPU rows. */}
+                <Stack gap="1">
+                    <Flex
+                        align="start"
+                        gap="2"
+                        className="cursor-pointer"
+                        onClick={() => handleLegendClick('cpu')}
                     >
-                        <Text
-                            kind="body/semibold/sm"
-                            className="text-nowrap text-ellipsis overflow-hidden"
-                            title={hardwareInfo.cpuModel}
+                        <div
+                            className="w-3 h-3 min-w-3 min-h-3 max-w-3 max-h-3 rounded-full transition-opacity"
+                            style={{
+                                backgroundColor: `${CHART_COLORS.CPU}BF`,
+                                border: `2px solid ${CHART_COLORS.CPU}`,
+                                marginTop: '4px',
+                                opacity:
+                                    selectedMetric === undefined || selectedMetric === 'cpu'
+                                        ? 1
+                                        : 0.3
+                            }}
+                        />
+                        <Stack
+                            className="transition-opacity overflow-hidden"
+                            style={{
+                                opacity:
+                                    selectedMetric === undefined || selectedMetric === 'cpu'
+                                        ? 1
+                                        : 0.5
+                            }}
                         >
-                            {hardwareInfo.cpuModel}
-                        </Text>
-                        <Text kind="body/regular/sm">
-                            {Math.floor(hardwareInfo.cpuUtilization)}%{' '}
-                            {hardwareInfo.cpuCores ? `(${hardwareInfo.cpuCores} cores)` : ''}
-                        </Text>
-                    </Stack>
-                </Flex>
+                            <Text
+                                kind="body/semibold/sm"
+                                className="text-nowrap text-ellipsis overflow-hidden"
+                                title={hardwareInfo.cpuModel}
+                            >
+                                {hardwareInfo.cpuModel}
+                            </Text>
+                            <Text kind="body/regular/sm">
+                                {Math.floor(hardwareInfo.cpuUtilization)}%{' '}
+                                {hardwareInfo.cpuCores ? `(${hardwareInfo.cpuCores} cores)` : ''}
+                            </Text>
+                        </Stack>
+                    </Flex>
 
-                {/* Memory */}
-                <Flex
-                    align="start"
-                    gap="2"
-                    className="cursor-pointer"
-                    onClick={() => handleLegendClick('memory')}
-                >
-                    <div
-                        className="w-3 h-3 min-w-3 min-h-3 max-w-3 max-h-3 rounded-full transition-opacity"
-                        style={{
-                            backgroundColor: `${CHART_COLORS.MEMORY}BF`,
-                            border: `2px solid ${CHART_COLORS.MEMORY}`,
-                            marginTop: '4px',
-                            opacity:
-                                selectedMetric === undefined || selectedMetric === 'memory'
-                                    ? 1
-                                    : 0.3
-                        }}
+                    {/* Memory: the node's memory pool meter — on a unified host
+                    this is the pool's own occupancy, beside the adapter row
+                    above that measures what the GPU holds of the same pool;
+                    the two rows describe one pool and never add up. */}
+                    <MemoryMeterRow
+                        meter={hostMeter}
+                        color={CHART_COLORS.MEMORY}
+                        sharedPoolBytes={sharedPoolBytes}
+                        showDot={hasMemorySeries}
+                        onClick={hasMemorySeries ? () => handleLegendClick('memory') : undefined}
+                        dimmed={
+                            hasMemorySeries &&
+                            selectedMetric !== undefined &&
+                            selectedMetric !== 'memory'
+                        }
                     />
-                    <Stack
-                        className="transition-opacity"
-                        style={{
-                            opacity:
-                                selectedMetric === undefined || selectedMetric === 'memory'
-                                    ? 1
-                                    : 0.5
-                        }}
-                    >
-                        <Text kind="body/semibold/sm">Memory</Text>
-                        <Text kind="body/regular/sm">
-                            {formatBytes(
-                                Math.floor(
-                                    (hardwareInfo.memoryTotal * hardwareInfo.memoryUsage) / 100
-                                ),
-                                1
-                            )}{' '}
-                            / {hardwareInfo.memory}
-                        </Text>
-                    </Stack>
-                </Flex>
+                </Stack>
             </Stack>
         </Flex>
     )

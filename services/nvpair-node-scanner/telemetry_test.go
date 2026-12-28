@@ -89,16 +89,25 @@ func TestTelemetryDispatch_UsageChangesEmitMeasurementsWithoutDirectoryUpdates(t
 	f.info.GPUs[0].VramBytes = 8192
 	f.info.GPUs[0].VramUsedBytes = 1024
 	f.info.CPU = &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 10}
-	f.info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048}
+	// Both served frames carry the pools the producer would emit for this
+	// inventory: the device pool's used bytes track the GPU's vram_used_bytes
+	// and the single host pool carries the memory totals.
+	f.info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 2048, Pools: []noderec.MemoryPool{
+		{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 1024},
+		{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 16384, UsedBytes: 2048},
+	}}
 	f.discover(t)
 	node, present := f.daemon.dir.get("2abc3d03-84cc-4e2f-85ca-c2eae6594e7d")
 	require.True(t, present)
 	node.LastSeen = 1
 	f.daemon.dir.upsert(node)
 
-	f.info.GPUs = []GPUInfo{{Name: "verified GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73}}
+	f.info.GPUs = []GPUInfo{{Name: "verified GPU", VramBytes: 8192, VramUsedBytes: 4096, UtilizationPercent: 73, PoolID: "device:0"}}
 	f.info.CPU = &CPUInfo{Name: "CPU", Cores: 8, UtilizationPercent: 25}
-	f.info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 8192}
+	f.info.Memory = &MemoryInfo{TotalBytes: 16384, UsedBytes: 8192, Pools: []noderec.MemoryPool{
+		{ID: "device:0", Kind: noderec.MemoryPoolDevice, TotalBytes: 8192, UsedBytes: 4096},
+		{ID: "host", Kind: noderec.MemoryPoolHost, TotalBytes: 16384, UsedBytes: 8192},
+	}}
 	var output bytes.Buffer
 	f.daemon.codec = NewCodec(&output)
 	f.daemon.refreshTelemetryOnce(context.Background())

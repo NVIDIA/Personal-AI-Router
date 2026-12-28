@@ -267,9 +267,15 @@ func detectGPUs() []GPUInfo {
 			continue
 		}
 
+		// DedicatedVideoMemory is the only Windows figure that proves an
+		// adapter has its own memory: positive means a device pool, zero means
+		// the platform cannot prove one and the adapter claims no pool (see
+		// poolKindForDesc — Windows has no unified-memory signal).
+		dedicatedVideoMemory := uint64(desc.DedicatedVideoMemory)
 		gpus = append(gpus, GPUInfo{
 			Name:      name,
-			VramBytes: uint64(desc.DedicatedVideoMemory),
+			VramBytes: dedicatedVideoMemory,
+			poolKind:  poolKindForDesc(dedicatedVideoMemory),
 			statsKey:  luidKey(desc.AdapterLuidLow, desc.AdapterLuidHigh),
 		})
 	}

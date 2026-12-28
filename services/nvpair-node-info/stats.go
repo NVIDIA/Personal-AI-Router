@@ -10,15 +10,26 @@ import (
 )
 
 // gpuStat is the per-adapter dynamic state the service layers on top of the
-// static detectGPUs() output. Both fields are zero when the underlying OS
-// counter is unavailable; upstream code maps zeros back to "omit from JSON"
-// via the omitempty tags on GPUInfo, so clients see a missing field rather
-// than a misleading literal zero. The residual ambiguity for UtilizationPct
-// (0 could mean "GPU is actually idle" or "we couldn't read") is benign
-// because the two cases are visually identical to a user.
+// static detectGPUs() output. VRAMUsed and UtilizationPct are zero when the
+// underlying OS counter is unavailable; upstream code maps zeros back to
+// "omit from JSON" via the omitempty tags on GPUInfo, so clients see a missing
+// field rather than a misleading literal zero. The residual ambiguity for
+// UtilizationPct (0 could mean "GPU is actually idle" or "we couldn't read")
+// is benign because the two cases are visually identical to a user.
+//
+// Map presence is not field validity: a Linux row whose memory.used is [N/A]
+// still creates an entry with VRAMUsed zero, and a Windows entry can exist
+// from the engine counter alone. VRAMUsedSampled is what keeps that ambiguity
+// honest — it is true only when this sample's per-adapter memory figure was
+// actually read, a measured zero included, so downstream headroom math never
+// runs on a figure the node did not report.
 type gpuStat struct {
-	VRAMUsed       uint64
-	UtilizationPct uint32
+	VRAMUsed uint64
+	// VRAMUsedSampled is true only when VRAMUsed is a figure this collector
+	// actually read from the adapter. It never rides the wire; response
+	// assembly threads it onto GPUInfo.vramUsedSampled to gate pool headroom.
+	VRAMUsedSampled bool
+	UtilizationPct  uint32
 }
 
 // statsSnapshot is the dynamic bundle the HTTP handler reads without locking.
@@ -30,9 +41,10 @@ type gpuStat struct {
 //
 // Unsupported collectors publish a zero-valued snapshot — GPU is a nil map
 // (omitempty semantics for downstream lookups come from the per-GPU omitempty
-// tags, not from an empty-map check here), CPUUtilPct is 0, MemUsedBytes is 0.
-// buildResponse treats each subsystem's zero-value as "unknown" and drops the
-// corresponding field per the normal omitempty rules.
+// tags, not from an empty-map check here), CPUUtilPct is 0, MemUsedBytes is 0
+// with MemUsedSampled false. buildResponse treats each subsystem's zero-value
+// as "unknown" and drops the corresponding field per the normal omitempty
+// rules.
 type statsSnapshot struct {
 	GPU          map[string]gpuStat
 	GPUInventory []GPUInfo
@@ -43,6 +55,12 @@ type statsSnapshot struct {
 	GPUSampledAt time.Time
 	CPUUtilPct   uint32
 	MemUsedBytes uint64
+	// MemUsedSampled is true only when the snapshot's memory reader returned
+	// a figure this tick. The wire publishes MemUsedBytes with omitempty, so a
+	// published 0 cannot be told apart from a failed read on its own, and
+	// memory headroom (total − used) must never be computed from a failed
+	// read; this bit is what keeps "measured idle" and "reader failed" apart.
+	MemUsedSampled bool
 }
 
 // applyGPUStats publishes a usable GPU sample or preserves the last usable

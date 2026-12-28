@@ -89,7 +89,7 @@ func TestNodeInfoHandler_RequiresPinnedClients(t *testing.T) {
 	require.True(t, meshC.Clustered(), "a populated cluster dir must read as clustered")
 
 	principal := "39d19921-e31d-4cf9-8361-266223440d30"
-	wantInfo := buildResponse(nil, nil, 0, statsSnapshot{}, principal, &principal)
+	wantInfo := buildResponse(nil, nil, 0, 0, statsSnapshot{}, principal, &principal)
 	metadata := &peerMetadata{value: nodeInfoMetadataForTest(14318)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/node-info", nodeInfoHandler(meshA, metadata, func() NodeInfoResponse { return wantInfo }))

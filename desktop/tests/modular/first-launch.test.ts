@@ -164,6 +164,7 @@ describe('first launch', () => {
                 cpu: { model: 'CPU', cores: 8, threads: 16 },
                 gpus: [],
                 ram: 32,
+                pools: [],
                 storage: []
             },
             os: 'Windows'

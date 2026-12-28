@@ -15,7 +15,13 @@ function offlineMemberNode(member: ClusterNode): NodeItem {
         ipAddress: member.ipAddress,
         port: member.port,
         allIpAddresses: member.ipAddress ? [member.ipAddress] : [],
-        topology: { cpu: { model: '', cores: 0, threads: 0 }, gpus: [], ram: 0, storage: [] },
+        topology: {
+            cpu: { model: '', cores: 0, threads: 0 },
+            gpus: [],
+            ram: 0,
+            pools: [],
+            storage: []
+        },
         os: 'Windows'
     }
 }
@@ -28,7 +34,13 @@ function localPlaceholderNode(id: string, name: string, os: PlatformDisplayName)
         ipAddress: '',
         port: 0,
         allIpAddresses: [],
-        topology: { cpu: { model: '', cores: 0, threads: 0 }, gpus: [], ram: 0, storage: [] },
+        topology: {
+            cpu: { model: '', cores: 0, threads: 0 },
+            gpus: [],
+            ram: 0,
+            pools: [],
+            storage: []
+        },
         os
     }
 }
