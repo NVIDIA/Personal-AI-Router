@@ -5,7 +5,7 @@
 // scan-and-diff state machine.
 //
 // The core is a scan-and-diff state machine: each scan browses a service type
-// over grandcat/zeroconf, re-sends the PTR query from a per-interface unicast
+// over grandcat/zeroconf, sends a PTR query from a per-interface unicast
 // UDP 5353 socket (the Windows send workaround — zeroconf sends from a
 // multicast-bound socket Windows refuses to transmit on), and reconciles the
 // result against the known-node map. Address/TXT comparison is order-insensitive
@@ -491,22 +491,25 @@ func (b *Browser) probeLiveness(nodes []Node) []verdict {
 	return verdicts
 }
 
-// browse performs one real mDNS browse cycle over zeroconf plus the
-// per-interface unicast query re-send, returning the seen set keyed like the
-// node map.
+// browse collects nodes from one mDNS scan, keyed like the node map.
 func (b *Browser) browse(ctx context.Context) map[string]Node {
-	seen := make(map[string]Node)
-
 	resolver, err := zeroconf.NewResolver(nil)
 	if err != nil {
 		slog.Warn("failed to create mDNS resolver", "err", err)
-		return seen
+		return map[string]Node{}
 	}
+	return b.browseWith(ctx, resolver.Browse, sendMulticastQuery)
+}
 
+func (b *Browser) browseWith(
+	ctx context.Context,
+	browse func(context.Context, string, string, chan<- *zeroconf.ServiceEntry) error,
+	query func(string, string) map[string]bool,
+) map[string]Node {
+	seen := make(map[string]Node)
 	entries := make(chan *zeroconf.ServiceEntry)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	var wg sync.WaitGroup
+	wg.Go(func() {
 		for entry := range entries {
 			if b.opt.selfInstance != "" && entry.Instance == b.opt.selfInstance {
 				continue // our own advertisement
@@ -529,24 +532,23 @@ func (b *Browser) browse(ctx context.Context) map[string]Node {
 			}
 			seen[b.key(node)] = node
 		}
-	}()
+	})
 
 	scanCtx, cancel := context.WithTimeout(ctx, b.opt.scanTimeout)
 	defer cancel()
 
-	if err := resolver.Browse(scanCtx, b.service, b.domain, entries); err != nil {
+	// NewResolver has already joined the multicast groups. On macOS,
+	// Browse can spend the entire scan sending on multiple interfaces.
+	// Start both queries independently so either can elicit a reply in time.
+	// Windows also needs the query from a unicast-bound socket.
+	wg.Go(func() {
+		b.recordSendOutcomes(query(b.service, b.domain))
+	})
+	if err := browse(scanCtx, b.service, b.domain, entries); err != nil {
 		slog.Warn("mDNS browse error", "service", b.service, "err", err)
 	}
-	// grandcat/zeroconf binds its single send/receive socket to the multicast
-	// wildcard 224.0.0.0:5353. Windows refuses to send from a socket whose local
-	// address is a multicast group, so the library's outgoing PTR query is
-	// silently dropped there (the WriteTo error is swallowed inside zeroconf).
-	// We re-send the query from a per-interface unicast-bound socket, which
-	// Windows delivers; receive works fine on Windows (joined sockets receive
-	// multicast regardless of local binding), so we keep zeroconf for that.
-	b.recordSendOutcomes(sendMulticastQuery(b.service, b.domain))
 	<-scanCtx.Done()
-	<-done
+	wg.Wait()
 
 	return seen
 }

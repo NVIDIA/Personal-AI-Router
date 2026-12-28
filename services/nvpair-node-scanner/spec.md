@@ -260,6 +260,11 @@ updates or advance `lastSeen`. Local and authenticated peer samples still produc
 full hardware updates and compact scheduling telemetry. `lastSeen` records the
 time the directory record last changed.
 
+During each mDNS scan, the resolver and the per-interface IPv4 queries run
+concurrently. This lets the scanner receive replies while a slow interface
+is still sending. The scanner records the send results for address selection
+before completing the scan.
+
 `ready` is sent before network discovery starts. It reports worker startup,
 not successful advertising, peer authentication, or availability of other
 services. Closing the control connection or receiving an operating-system
