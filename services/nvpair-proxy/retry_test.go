@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -364,6 +366,37 @@ func TestHandleHTTP_WaitsForAnOwnerWithoutSpendingAttempts(t *testing.T) {
 	require.Equal(t, want, decodeJSONBody(t, rec.Body.String())["error"], "body error (%v)", want)
 	// It waited rather than giving up at once, which is the point of the wait.
 	require.GreaterOrEqual(t, elapsed, jobDeadline/2, "returned after (%v, %v)", elapsed, jobDeadline)
+}
+
+func TestHandleHTTP_Returns503WhenBackoffReachesDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Even with jitter the first backoff is longer than the entire budget.
+		setForTest(t, &jobDeadline, time.Second)
+		setForTest(t, &retryBackoff, []time.Duration{2 * time.Second})
+
+		tc := anyCase(t)
+		disc := NewDiscovery()
+		disc.AddManual(nodeForModel(t, "owner", "http://127.0.0.1:12345", tc.advertisedModel))
+		p := testProxy(tc.profile, disc, tc.profile.FacadePort)
+		p.SetPriority([]string{"owner"})
+		var attempts atomic.Int32
+		p.plainHTTPTransport().DialContext = func(context.Context, string, string) (net.Conn, error) {
+			attempts.Add(1)
+			return nil, net.ErrClosed
+		}
+
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		p.soleFacade().handleHTTP(rec, tc.inferenceRequest())
+
+		require.Equal(t, time.Second, time.Since(start))
+		require.Equal(t, int32(1), attempts.Load())
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "1", rec.Header().Get("Retry-After"))
+		const want = "the retry deadline passed while dispatch attempts were still failing"
+		assert.Equal(t, want, decodeJSONBody(t, rec.Body.String())["error"])
+		assert.Zero(t, reservationCount(p, "owner"))
+	})
 }
 
 // TestHandleHTTP_DeadlineWithAnOwnerPresentSaysSo is the other way to run out

@@ -404,8 +404,8 @@ Its body names which, because the two call for different responses from the
 caller:
 
 - **the deadline passed while attempts were still failing** — an owner was
-  present throughout, and slow attempts reached 10 minutes before they reached
-  five dispatches (§5.1);
+  available, but a failed attempt or the backoff that followed used the
+  remaining time before the fifth dispatch (§5.1);
 - **no owner became available** — the candidate set was empty and the wait for
   a node to come back timed out.
 
