@@ -11,6 +11,10 @@ published releases on GitHub.
 Builds from this repository are unsigned and configure no update feed, so
 automatic updates are unavailable in them.
 
+## 1.2.2 — Improve automatic discovery on Macs with multiple network interfaces (#310)
+
+- PAIR can find nearby computers even when a slow network interface delays a discovery query.
+
 ## 1.2.1 — Clear stale discovery records when PAIR quits on macOS (#294)
 
 - When PAIR quits normally on macOS, it can now tell nearby computers to expire its cached discovery records promptly.
