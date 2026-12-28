@@ -7,9 +7,8 @@ import "fmt"
 
 const (
 	// DefaultPortBase is the canonical first port of the six-port service block
-	// (ni, er, wl, cl, em, ec) and what every installer firewall rule, desktop
-	// pairing flow, and standalone worker default assumes. A shifted block —
-	// e.g. a test harness running beside a live deployment — keeps the offsets.
+	// (ni, er, wl, cl, em, ec). Standalone workers and installer firewall rules
+	// use this default. Each service keeps its offset when the block moves.
 	DefaultPortBase = 14318
 	// PortBlockSize is the number of consecutive ports the block occupies.
 	PortBlockSize = 6

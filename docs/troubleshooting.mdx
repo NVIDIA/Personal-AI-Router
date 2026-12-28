@@ -48,7 +48,21 @@ PAIR discovers peers on the local network. If **Add node** or
 - Confirm PAIR is running on each intended peer.
 - Confirm the systems are on the same local network.
 - Allow PAIR through host firewalls on each system.
-- Retry with the peer's IP address in **Add node**.
+- Retry with the peer's IP address in **Add node**. For a custom port use
+  `host:port` or `[IPv6]:port`, using the port shown in the peer's **Settings > Cluster**.
+
+## A Paired Node Goes Offline or Changes Address
+
+A paired node stays in **Overview** when it disconnects. After about a minute
+without a successful inventory check or inference request, the next failed
+check withdraws its services from routing. Its cluster membership is retained.
+
+If the node returns on a new IP, start PAIR and make sure it can reach at least
+one existing member. That member can recognize its paired certificate and share
+the updated location. Other members verify the peer directly before routing
+requests to its engines. The existing pairing works without a new PIN. If all
+known addresses have changed and local discovery is blocked, restore discovery
+or connectivity to one known member address so the nodes can find each other.
 
 ## Pairing Fails or Stalls
 
@@ -69,7 +83,7 @@ If a fresh invitation also fails:
   again.
 - Confirm both systems appear to each other. If they do not, treat it as a
   discovery problem first and work through the section above.
-- Allow PAIR through the firewall on both systems. Pairing uses TCP `14321`.
+- Allow PAIR through the firewall on both systems. Pairing uses the TCP port shown in **Settings > Cluster** (default `14321`).
   Refer to [Ports](getting-started.mdx#7-connecting-your-agents-and-port-information).
 
 ## No Engine or Model Is Available

@@ -7,12 +7,6 @@
 // (surfaced as null) — we do not fabricate a default, since a wrong port
 // misleads the user and can route requests to the wrong place.
 
-// nvpair-cluster-manager pairing (EAP-NOOB) HTTP port. `cluster:invite-node` and
-// the PIN handshake are driven against this port. Hardcoded pending backend
-// exposure on the discovery channel; see the current client-side
-// responsibilities in docs/services-parity.md.
-export const MODULAR_CLUSTER_MANAGER_PORT = 14321
-
 export const MODULAR_OPENAI_API_BASE_PATH = '/v1'
 
 // Log levels accepted by every backend binary's shared `applog` package

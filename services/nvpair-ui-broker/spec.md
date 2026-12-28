@@ -76,8 +76,9 @@ The single front door every PAIR client talks to, and the supervisor of every ot
 - **Edge case — private method reached from outside**: `engine:set-reserved-port` and `internal:set-reserved-port` are the engine manager's internal port-coordination methods and are refused with `-32601` at the boundary instead of being relayed. So is `engine:configure-launch`, which would change a launch without the journal entry, port reservation, and proxy rebind `engine:apply-settings` owns, and so is `<engine>-proxy:shutdown` on every facade namespace, which would let a client kill a process the broker owns.
 - **Edge case — a manual node proves its identity**: a manual configuration
   keeps an independent record until pinned mTLS and matching response identities
-  prove its host UUID. The broker then rekeys and rebridges that source. A public
-  preview's UUID cannot cause this promotion.
+  prove its host UUID. The broker supplies the verified endpoint to the scanner.
+  After authenticating the peer, the scanner advertises its service ports to
+  local workers and refreshes its per-engine model inventory.
 - **Edge case — scanner restart**: the broker withdraws the retired scanner's
   complete directory and rejects its late callbacks. It replays registrations
   and owned local hardware with the original sample age; remote records must
@@ -127,6 +128,7 @@ The single front door every PAIR client talks to, and the supervisor of every ot
 - Maintain a source-aware discovery store keyed by host UUID for local/pinned
   records and by independent discovery record ID for unverified records. Claimed
   UUIDs, names, and addresses cannot merge unverified data into verified records.
+  When a saved address loses verification for its bound peer, it stays in `nodes/list` for removal or editing. Discovery and scheduling omit the alias so it cannot appear as a new invitation target.
 - Cache full accepted hardware with source receipt time, retain elapsed sample
   age across queries/replay and unrelated directory changes, and withdraw it
   when its source, proof, or target changes. Expose `info` only on client views.
@@ -396,7 +398,8 @@ Each worker's reader goroutine invokes a forwarder. Every forwarder calls `dispa
 | `forwardProxyProcessNotification` | `nvpair-proxy` | an engine-addressed notification goes to that engine's handler, with that engine's spawn generation for Ollama and LM Studio; an unaddressed one is process-scoped and handled once — `workload:*` is stamped and routed to the workload manager, and `node/activity` is forwarded to the scanner as `discovery:node-activity` |
 | `forwardProxyNotificationForGeneration` / `forwardLMStudioProxyNotificationForGeneration` | one facade | stale generations dropped; a `bind-failed` on the managed facade port blocks the facade, otherwise selects a fallback port unless the user set the port explicitly; `ready` triggers port reconciliation; the remainder is emitted as `<engine>-proxy:<method>` to that namespace's subscribers |
 | `forwardDefaultEngineProxyNotification` | the llama.cpp and vLLM facades | no port reconciliation and no generation check: error-pipeline frames are claimed, and the remainder is emitted as `llamacpp-proxy:<method>` or `vllm-proxy:<method>` to that namespace's subscribers |
-| `handleManualNodesNotification` | `nvpair-manual-nodes` | source events upsert full authenticated hardware or separate display previews into `AvailableNode.info`; only pinned measurements feed scheduling; explicit reachable engine routes bridge independently; clients receive merged `discovery:nodes-changed` snapshots, not a separate manual `discovery:node-info` event |
+| `handleManualNodesNotification` | `nvpair-manual-nodes` | supplies verified manual peer endpoints to the scanner for authenticated service discovery and publishes hardware or display previews through `AvailableNode.info`. Standalone engine endpoints use the manual proxy bridge. Clients receive merged `discovery:nodes-changed` snapshots. |
+| `watchRosterEndpoints` | `nvpair-cluster-manager` | reads the confirmed roster on startup and on membership, identity, and trust changes. The scanner independently verifies each pinned member's node-info endpoint before publishing service addresses. |
 | `forwardSettingsNotification` | `nvpair-node-settings` | only `connection/cluster-identity` and `connection/cluster-auto-sync` are re-emitted, verbatim and unconditionally; everything else is debug-logged and dropped |
 | `forwardClusterManagerNotification` | `nvpair-cluster-manager` | notifications relayed verbatim; identity changes persist settings and reconverge advertisement; trust changes invalidate obsolete scanner/manual proofs and prompt scanner reauthentication; node-info follows live mesh membership |
 | `forwardWorkloadManagerNotification` | `nvpair-workload-manager` | only `workloads:upsert` and `workloads:remove` are applied to the store and re-emitted to subscribers; `ready` and anything else are internal and dropped |

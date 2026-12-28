@@ -80,6 +80,8 @@ export interface ClusterNode {
 
 /** This node's own identity (`cluster:get-node-id`). */
 export interface ClusterNodeIdentity {
+    /** Local cluster-manager listening port. */
+    pairingPort?: number
     nodeUuid: string
     nodeId: string
     name: string

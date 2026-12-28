@@ -376,7 +376,7 @@ cannot yet be reported are centralized in
 `src/shared/constants/modular-runtime.ts`.
 
 - Ollama-compatible clients use the proxy port reported by the broker.
-- Cluster pairing currently uses port `14321`.
+- The cluster manager reports its local pairing port (default `14321`). Selected peers use their advertised cluster port. A typed endpoint can include an explicit remote port.
 - Desktop and TUI receive hardware snapshots and updates through broker IPC.
 - `nvpair-node-info` collects hardware measurements. Workers use owned IPC for
   local measurements, pinned mTLS for approved peers, and public HTTP for

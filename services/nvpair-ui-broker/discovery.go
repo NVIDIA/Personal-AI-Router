@@ -78,6 +78,7 @@ type EnrichedNode struct {
 	// engine-manager /v1/models downloadedByEngine field. Carried through to
 	// AvailableNode so a remote node's model manager keeps its rows.
 	DownloadedByEngine map[string][]string `json:"downloadedByEngine,omitempty"`
+	manualPeerHostUUID string
 }
 
 // directoryToEnriched preserves scanner provenance in the client-facing store.
@@ -392,6 +393,11 @@ func (s *discoveryStore) snapshot(scheduling bool) []AvailableNode {
 	s.mu.RLock()
 	out := make([]AvailableNode, 0, len(s.nodes))
 	for _, sn := range s.nodes {
+		if sn.scanner == nil && sn.manual != nil && sn.manual.manualPeerHostUUID != "" && sn.manual.IdentityVerification != noderec.IdentityPinned {
+			// A saved address stays in nodes/list for management. Only its verified
+			// peer belongs in discovery and can be presented as a cluster node.
+			continue
+		}
 		// Explicit manual configurations independently authorize engine routing.
 		if scheduling && sn.manual == nil {
 			verification := sn.scanner.IdentityVerification
@@ -509,6 +515,7 @@ type scannerProcess struct {
 	onLocalNode        func(noderec.DirectoryNode)
 	onNodeInfo         func(noderec.NodeInfoEvent)
 	localInfo          chan localInfoObservation
+	manualPeerHints    chan []noderec.ManualPeerHint
 	// activity queues peer liveness reports for the scanner. It exists so the
 	// proxy-reader goroutine that receives them never waits on the scanner's
 	// pipe: reports arrive while inference is streaming, and a wedged scanner
@@ -594,6 +601,7 @@ func startScanner(
 		onLocalNode:        onLocalNode,
 		onNodeInfo:         onNodeInfo,
 		localInfo:          make(chan localInfoObservation, 1),
+		manualPeerHints:    make(chan []noderec.ManualPeerHint, 1),
 		activity:           make(chan nodeActivityReport, activityQueueDepth),
 		done:               make(chan struct{}),
 	}
@@ -697,17 +705,52 @@ func (s *scannerProcess) reportLocalInfo(observation localInfoObservation) {
 	}
 }
 
-// drainNodeActivity forwards queued liveness reports and owned inventory to the
-// daemon until the scanner exits.
-//
-// They go as notifications, not requests. The daemon has nothing to say back —
-// it records the report and returns — so an id-bearing call would buy a pending
-// entry and a blocked goroutine per report in exchange for an ack nobody reads.
+// queueManualPeerHints replaces any unsent snapshot with the latest one. The
+// broker serializes producers through discoveryMu. Scanner I/O runs outside it.
+func (s *scannerProcess) queueManualPeerHints(hints []noderec.ManualPeerHint) {
+	select {
+	case <-s.manualPeerHints:
+	default:
+	}
+	select {
+	case s.manualPeerHints <- hints:
+	default:
+	}
+}
+
+func (s *scannerProcess) pushManualPeerHints(hints []noderec.ManualPeerHint) bool {
+	params, err := json.Marshal(noderec.ManualPeerHintsParams{Hints: hints})
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pushRegisterTimeout)
+	defer cancel()
+	if _, rpcErr, err := s.peer.Call(ctx, noderec.MethodSetManualPeerHints, params); err != nil {
+		slog.Warn("relay manual peer hints to scanner failed", "err", err)
+		return false
+	} else if rpcErr != nil {
+		slog.Warn("scanner rejected manual peer hints", "code", rpcErr.Code, "msg", rpcErr.Message)
+		return false
+	}
+	return true
+}
+
+// drainNodeActivity forwards queued discovery input until the scanner exits.
 func (s *scannerProcess) drainNodeActivity() {
+	var hints []noderec.ManualPeerHint
+	var retry <-chan time.Time
 	for {
 		select {
 		case <-s.done:
 			return
+		case hints = <-s.manualPeerHints:
+		case <-retry:
+			// Prefer a newer snapshot, including an empty withdrawal, if it
+			// arrived while the failed send was waiting to retry.
+			select {
+			case hints = <-s.manualPeerHints:
+			default:
+			}
 		case observation := <-s.localInfo:
 			capturedAt := time.Now()
 			params := noderec.LocalNodeInfoParams{
@@ -717,6 +760,7 @@ func (s *scannerProcess) drainNodeActivity() {
 			if err := s.peer.Notify(noderec.MethodLocalNodeInfo, params); err != nil {
 				slog.Debug("relay local node-info to daemon failed", "err", err)
 			}
+			continue
 		case report := <-s.activity:
 			// Aged at send time, not enqueue time, so any wait in the queue is
 			// included: the daemon measures freshness against this number.
@@ -726,6 +770,11 @@ func (s *scannerProcess) drainNodeActivity() {
 			}); err != nil {
 				slog.Debug("relay node activity to daemon failed", "host_uuid", report.hostUUID, "err", err)
 			}
+			continue
+		}
+		retry = nil
+		if !s.pushManualPeerHints(hints) {
+			retry = time.After(pushRegisterTimeout)
 		}
 	}
 }

@@ -15,6 +15,7 @@
 package tests
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +34,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"nvpair-shared/appdir"
+	"nvpair-shared/clustertrust"
 	"nvpair-shared/noderec"
 )
 
@@ -90,27 +95,6 @@ func persistLMStudioProxyPort(t *testing.T, port int) string {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf(`{"port":%d}`, port)), 0o644))
 	return root
-}
-
-// fakePinnedNodeInfo serves the manual peer's UUID over mutually pinned TLS.
-func fakePinnedNodeInfo(t *testing.T, cluster *interNodeCluster) int {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/node-info", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := cluster.peer.VerifyClientPin(r); !ok {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(noderec.NodeInfo{HostUUID: cluster.peerUUID, ClusterUUID: &cluster.peerUUID}); err != nil {
-			t.Errorf("encode peer node-info: %v", err)
-		}
-	})
-	srv := httptest.NewUnstartedServer(mux)
-	srv.TLS = cluster.peer.ServerTLSConfig()
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	return srv.Listener.Addr().(*net.TCPAddr).Port
 }
 
 // proxyNode mirrors the proxy's nodes/list element (ollama-proxy Node).
@@ -190,57 +174,193 @@ func TestBroker_BridgesManualNodeIntoProxy(t *testing.T) {
 	}
 }
 
-// Once authenticated node-info reports a manual node's stable hostUuid, the
-// proxy candidate must
-// be keyed by that UUID — the same operational key the discovery store and
-// scheduler use — so scheduler priority (node/set-priority) and scheduledOn
-// resolve to it. The candidate must therefore appear in ollama-proxy:nodes/list under
-// the learned hostUuid, not the user-supplied manual name.
-func TestBroker_BridgesManualNodeUnderLearnedUUID(t *testing.T) {
-	if portBusy(11435) {
-		t.Skip("ollama-proxy port 11435 already in use; skipping")
-	}
-	stopOllama := fakeOllama(t) // skips if 11434 unavailable
-	t.Cleanup(stopOllama)
+func TestBroker_UsesPairedManualNodeWithoutMulticast(t *testing.T) {
+	const model = "org/manual-peer-model"
 	cluster := newInterNodeCluster(t)
-	nodeInfoPort := fakePinnedNodeInfo(t, cluster)
+	routes := http.NewServeMux()
+	routes.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"models":         []string{model},
+			"modelsByEngine": map[string][]string{"vllm": {model}},
+		}))
+	})
+	var controlUnavailable atomic.Bool
+	const installed = `{"engines":[{"engine":"vllm","installed":true}]}`
+	routes.HandleFunc("GET /v1/engines", func(w http.ResponseWriter, r *http.Request) {
+		if controlUnavailable.Load() {
+			http.Error(w, "engine control unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, err := io.WriteString(w, installed)
+		assert.NoError(t, err)
+	})
+	routes.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"model": model}))
+	})
+	// Only the manual address reaches this listener. The paired node reports
+	// a different interface address and never announces itself over multicast.
+	port := cluster.servePeer(t, "remote-DGX", "127.0.0.2", []noderec.ServiceKey{
+		noderec.ServiceNodeInfo, noderec.ServiceEngineManager, noderec.ServiceEngineControl, noderec.ServiceVLLM,
+	}, routes)
 
 	stdin, msgs, _, cleanup := startBrokerWithDirs(t, t.TempDir(), cluster.nodeDir,
 		"--manual-nodes-path", manualNodesBin,
-		"--proxy-path", proxyBin, "--proxy-engines", "ollama",
+		"--proxy-path", proxyBin, "--proxy-engines", "vllm",
+		"--engine-manager-path", engineMgrBin,
 	)
 	t.Cleanup(cleanup)
+	waitForMethod(t, msgs, "app:ready", 30*time.Second)
+	proxyPort := waitEngineProxyReady(t, "vllm-proxy", stdin, msgs, 15*time.Second)
+	callBrokerRPC(t, stdin, msgs, 940, "node/add", map[string]any{
+		"address": "127.0.0.1", "name": "manual-DGX", "tls_port": port,
+	})
+	pollForNode(t, stdin, msgs, cluster.peerUUID, 30*time.Second, func(n availableNode) bool {
+		return slices.Contains(n.ModelsByEngine["vllm"], model)
+	})
 
-	waitForMethod(t, msgs, "app:ready", 10*time.Second)
+	t.Run("routes inference while remote engine control is unavailable", func(t *testing.T) {
+		controlUnavailable.Store(true)
+		t.Cleanup(func() { controlUnavailable.Store(false) })
+		result := callRPC(t, stdin, msgs, "engine:remote-get-installed", map[string]string{"node": cluster.peerUUID}, 10*time.Second)
+		require.NotNil(t, result.Error)
+		assert.Contains(t, result.Error.Message, "remote engines: HTTP 503")
 
-	const nodeName = "609bf71e-18f0-4444-86d7-c0928255ed32"
-	addReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":940,"method":"node/add","params":{"address":"127.0.0.1","name":%q,"tls_port":%d}}`, nodeName, nodeInfoPort) + "\n"
-	_, err := stdin.Write([]byte(addReq))
-	require.NoError(t, err, "write node/add")
+		endpoint := fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", proxyPort)
+		resp := postInference(t, endpoint, []byte(fmt.Sprintf(`{"model":%q,"messages":[]}`, model)))
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var completion struct{ Model string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&completion))
+		assert.Equal(t, model, completion.Model)
+	})
+	t.Run("reads installed engines through remote control", func(t *testing.T) {
+		result := callRPC(t, stdin, msgs, "engine:remote-get-installed", map[string]string{"node": cluster.peerUUID}, 10*time.Second)
+		require.Nil(t, result.Error)
+		assert.JSONEq(t, installed, string(result.Result))
+	})
+}
 
-	deadline := time.After(25 * time.Second)
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
-	reqID := 941
-	sendReq(t, stdin, reqID, "ollama-proxy:nodes/list")
-	for {
-		select {
-		case msg, ok := <-msgs:
-			require.True(t, ok, "broker stream closed before the manual node bridged under its learned UUID")
-			if msg.Method == "" && msg.ID != nil {
-				if proxyNodesHas(t, msg.Result, cluster.peerUUID) {
-					t.Logf("manual node bridged into proxy under learned hostUuid")
-					return
-				}
-				require.False(t, proxyNodesHas(t, msg.Result, nodeName), "proxy candidate keyed by manual name (%v)", nodeName)
-			}
-		case <-ticker.C:
-			reqID++
-			sendReq(t, stdin, reqID, "ollama-proxy:nodes/list")
-		case <-deadline:
-			require.FailNow(t, "timed out waiting for manual node under learned hostUuid in ollama-proxy:nodes/list")
+func TestBroker_RediscoversMovedPeerAfterAuthenticatedRosterContact(t *testing.T) {
+	const model = "org/qwen"
+	hostDir, remoteDir := t.TempDir(), t.TempDir()
+	peerBase := newPortBlock(t)
+	remotePort := blockPort(t, peerBase, noderec.ServiceCluster)
+	hostPort := blockPort(t, testPortBase, noderec.ServiceCluster)
+	host := startCM(t, hostDir, hostPort)
+	stopHost := sync.OnceFunc(host.stop)
+	t.Cleanup(stopHost)
+	remote := startCM(t, remoteDir, remotePort)
+	stopRemote := sync.OnceFunc(remote.stop)
+	t.Cleanup(stopRemote)
+	waitForPort(t, "127.0.0.1", remotePort, 10*time.Second)
+	host.call("cluster:create", map[string]string{"clusterFriendlyName": "recovery test"})
+	pairNodes(t, host, remote, remotePort, "remote")
+	hostID := decodeResult[cmNodeID](t, host.call("cluster:get-node-id", nil))
+	remoteID := decodeResult[cmNodeID](t, remote.call("cluster:get-node-id", nil))
+	stopHost()
+	stopRemote()
+	cluster := &interNodeCluster{
+		nodeDir: filepath.Join(hostDir, "cluster"), nodeUUID: hostID.NodeUUID, peerUUID: remoteID.NodeUUID,
+		peer: clustertrust.Open(filepath.Join(remoteDir, "cluster")),
+	}
+	// Seed the old, unreachable IP in the disposable paired profile. This
+	// exercises DHCP recovery without reconfiguring a runner's interfaces.
+	path := filepath.Join(cluster.nodeDir, "members.json")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var members []map[string]any
+	require.NoError(t, json.Unmarshal(raw, &members))
+	for _, member := range members {
+		if member["nodeUuid"] == remoteID.NodeUUID {
+			member["ipAddress"] = "127.0.0.2"
 		}
 	}
+	raw, err = json.Marshal(members)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+
+	server := httptest.NewUnstartedServer(nil)
+	require.NoError(t, server.Listener.Close())
+	server.Listener, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", peerBase))
+	require.NoError(t, err)
+	routes := http.NewServeMux()
+	routes.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"models": []string{model}, "modelsByEngine": map[string][]string{"vllm": {model}},
+		}))
+	})
+	routes.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"model": model}))
+	})
+	cluster.startPeerServer(t, server, "returned DGX", "127.0.0.1", []noderec.ServiceKey{
+		noderec.ServiceNodeInfo, noderec.ServiceEngineManager, noderec.ServiceVLLM,
+	}, routes)
+	configDir := t.TempDir()
+	args := []string{"--cluster-manager-path", clusterMgrBin, "--proxy-path", proxyBin, "--proxy-engines", "vllm"}
+	stdin, msgs, _, cleanup := startBrokerWithDirs(t, configDir, cluster.nodeDir, args...)
+	stopBroker := sync.OnceFunc(cleanup)
+	t.Cleanup(stopBroker)
+	waitForMethod(t, msgs, "app:ready", 30*time.Second)
+	proxyPort := waitEngineProxyReady(t, "vllm-proxy", stdin, msgs, 15*time.Second)
+	savedAddress := func() string {
+		result := callRPC(t, stdin, msgs, "nodes:get-initial", nil, 5*time.Second)
+		require.Nil(t, result.Error)
+		roster := decodeResult[struct {
+			Nodes []struct{ NodeUUID, IPAddress string }
+		}](t, result)
+		for _, member := range roster.Nodes {
+			if member.NodeUUID == remoteID.NodeUUID {
+				return member.IPAddress
+			}
+		}
+		t.Fatal("paired member missing from the roster")
+		return ""
+	}
+	require.Equal(t, "127.0.0.2", savedAddress())
+	waitForPort(t, "127.0.0.1", hostPort, 10*time.Second)
+
+	client := cluster.clientAsPeer(t)
+	t.Cleanup(client.CloseIdleConnections)
+	request, err := json.Marshal(map[string]string{"clusterId": hostID.ClusterID})
+	require.NoError(t, err)
+	endpoint := "https://" + blockHostPort(t, noderec.ServiceCluster) + "/v1/cluster/roster"
+	// The same UUID and address under another certificate cannot move a member.
+	impostorDir := t.TempDir()
+	mintClusterIdentity(t, impostorDir, remoteID.NodeUUID)
+	hostCert, err := os.ReadFile(filepath.Join(cluster.nodeDir, "node.crt"))
+	require.NoError(t, err)
+	writePin(t, impostorDir, hostID.NodeUUID, string(hostCert))
+	writeActiveAdmission(t, impostorDir)
+	impostor := interNodeCluster{nodeUUID: hostID.NodeUUID, peer: clustertrust.Open(impostorDir)}
+	impostorClient := impostor.clientAsPeer(t)
+	t.Cleanup(impostorClient.CloseIdleConnections)
+	denied, err := impostorClient.Post(endpoint, "application/json", bytes.NewReader(request))
+	require.NoError(t, err)
+	require.NoError(t, denied.Body.Close())
+	require.Equal(t, http.StatusForbidden, denied.StatusCode)
+	require.Equal(t, "127.0.0.2", savedAddress())
+
+	resp, err := client.Post(endpoint, "application/json", bytes.NewReader(request))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	hasModel := func(n availableNode) bool {
+		return n.IPAddress == "127.0.0.1" && n.Port == peerBase && slices.Contains(n.ModelsByEngine["vllm"], model)
+	}
+	pollForNode(t, stdin, msgs, remoteID.NodeUUID, 25*time.Second, hasModel)
+	resp = postInference(t, fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", proxyPort), []byte(`{"model":"org/qwen","messages":[]}`))
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var completion struct{ Model string }
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&completion))
+	assert.Equal(t, model, completion.Model)
+	stopBroker()
+
+	stdin, msgs, _, cleanup = startBrokerWithDirs(t, configDir, cluster.nodeDir, args...)
+	t.Cleanup(cleanup)
+	waitForMethod(t, msgs, "app:ready", 30*time.Second)
+	pollForNode(t, stdin, msgs, remoteID.NodeUUID, 25*time.Second, hasModel)
+	require.Equal(t, "127.0.0.1", savedAddress())
 }
 
 // TestBrokerBridgesManualNodeIntoLMStudioProxy is the LM Studio counterpart of

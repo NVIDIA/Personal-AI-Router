@@ -349,16 +349,6 @@ func TestDispatchHardwarePreviews_SamplesVerifiedPeersWhilePreviewWorkersAreBusy
 // still allow only four HTTP reads in total, rather than four nodes each reading
 // several addresses. Releasing them must let every discovery publish a preview.
 func TestDispatchHardwarePreviews_LimitsConcurrentReadsAcrossNodesAndAddresses(t *testing.T) {
-	// The fan-out under test needs a second bindable loopback address. Linux
-	// aliases all of 127.0.0.0/8 to lo so this runs there and in CI; macOS
-	// answers only 127.0.0.1 until an alias is added by hand. Skip rather
-	// than fail, so the suite stays green on a Mac without reconfiguring
-	// its network stack.
-	probe, err := net.Listen("tcp", "127.0.0.2:0")
-	if err != nil {
-		t.Skipf("no second loopback address on this host: %v (enable with `sudo ifconfig lo0 alias 127.0.0.2`)", err)
-	}
-	require.NoError(t, probe.Close())
 	const readerLimit = 4
 	started := make(chan struct{}, 10)
 	release := make(chan struct{})
@@ -376,15 +366,23 @@ func TestDispatchHardwarePreviews_LimitsConcurrentReadsAcrossNodesAndAddresses(t
 	}
 	d, raw := newHardwarePreviewDiscovery(t, handler)
 	port := noderec.ParseTXT(raw.TXT).Services[noderec.ServiceNodeInfo]
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.2", fmt.Sprint(port)))
-	require.NoError(t, err)
+	// macOS may expose only one IPv4 loopback address.
+	alternateIP := "127.0.0.2"
+	listener, err := net.Listen("tcp4", net.JoinHostPort(alternateIP, fmt.Sprint(port)))
+	if err != nil {
+		alternateIP = "::1"
+		listener, err = net.Listen("tcp6", net.JoinHostPort(alternateIP, fmt.Sprint(port)))
+		if err != nil {
+			t.Skipf("no second loopback address for the parallel preview test: %v", err)
+		}
+	}
 	alternative := httptest.NewUnstartedServer(http.HandlerFunc(handler))
 	require.NoError(t, alternative.Listener.Close())
 	alternative.Listener = listener
 	alternative.Start()
 	t.Cleanup(alternative.Close)
 	d.onBrowse(DiscoveryEvent{Type: "removed", Node: raw})
-	raw.Addresses = []string{"127.0.0.1", "127.0.0.2"}
+	raw.Addresses = []string{"127.0.0.1", alternateIP}
 	d.onBrowse(DiscoveryEvent{Type: "discovered", Node: raw})
 	for i := range 4 {
 		alias := raw

@@ -82,7 +82,10 @@ export interface WsInvokeChannelMap {
 
     // Cluster — PIN-pairing handshake (nvpair-cluster-manager)
     'cluster:get-initial': { request: void; response: ClusterInitialSnapshot }
-    'cluster:invite-node': { request: { ipAddress: string }; response: Invite }
+    'cluster:invite-node': {
+        request: { ipAddress: string; discoveryRecordId?: string }
+        response: Invite
+    }
     'cluster:invite-status': { request: { inviteId: string }; response: Invite }
     'cluster:respond-to-invite': {
         request: { inviteId: string; accept: boolean; pin?: string }

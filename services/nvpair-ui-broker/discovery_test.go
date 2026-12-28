@@ -848,10 +848,6 @@ func TestManualAliases_KeepSharedKeyUntilLastAliasIsRemoved(t *testing.T) {
 	test("remove B first", "alias-b", "alias-a", "10.0.0.1")
 }
 
-// TestManualRekeyReprojectsSharedOldKey: when one of two aliases sharing a key
-// rekeys onto its own distinct UUID (host replacement), the shared old key must
-// stay — reprojected from the alias that still owns it — alongside the rekeyed
-// alias's new record.
 func TestManualRekey_ReprojectsSharedOldKey(t *testing.T) {
 	b := newManualTestBroker()
 	const shared = "bf2c617b-b4b9-4164-84c9-f4d9a2fc8643"
@@ -859,11 +855,12 @@ func TestManualRekey_ReprojectsSharedOldKey(t *testing.T) {
 	b.upsertManualNode(manualStatus("alias-a", "10.0.0.1", shared))
 	b.upsertManualNode(manualStatus("alias-b", "10.0.0.2", shared))
 
-	// alias-a rekeys onto its own UUID; alias-b still owns the shared key.
+	// A different host answers alias-a. Its saved binding prevents it from
+	// becoming a second node. The valid alias still owns the shared key.
 	b.upsertManualNode(manualStatus("alias-a", "10.0.0.1", "a9fa101b-5b48-47e4-8af0-4878ba9863bd"))
 
 	snap := b.store.Snapshot()
-	require.Len(t, snap, 2, "want two records (shared survivor + rekeyed alias)")
+	require.Len(t, snap, 1, "only the still-verified alias is discoverable")
 	// The shared key must now project alias-b (the surviving owner).
 	var sharedNode *AvailableNode
 	for i := range snap {

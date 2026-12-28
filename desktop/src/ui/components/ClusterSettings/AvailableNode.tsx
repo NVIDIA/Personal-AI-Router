@@ -27,16 +27,14 @@ export default function AvailableNode({ node }: { node: AvailableNodeType }) {
                             {(node.name || node.ipAddress).toUpperCase()}
                         </Text>
                         <Text kind="body/regular/sm" className="text-subtle-color">
-                            {node.clustered
-                                ? 'In another cluster'
-                                : `${node.ipAddress}:${node.port}`}
+                            {node.clustered ? 'In another cluster' : node.ipAddress}
                         </Text>
                     </Stack>
                     <Button
                         kind="primary"
                         color="brand"
                         size="small"
-                        onClick={() => void pairing.start(node.ipAddress)}
+                        onClick={() => void pairing.start(node.ipAddress, node.discoveryRecordId)}
                         // A node already in a cluster cannot join another; the
                         // backend rejects the invite (`rejected`/`already-clustered`).
                         disabled={inviteInFlight || node.clustered}

@@ -72,6 +72,29 @@ describe('cluster pairing RPC timeouts', () => {
         expect(timeoutFor('cluster:invite-node')).toBe(35_000)
     })
 
+    it('sends the selected discovery record to resolve its advertised port', async () => {
+        await handleServiceBridgeInvoke('cluster:invite-node', {
+            ipAddress: '192.0.2.3',
+            discoveryRecordId: 'observation:selected-peer'
+        })
+        expect(mocks.supervisor.callProcess).toHaveBeenCalledWith(
+            'broker',
+            'cluster:invite-node',
+            { address: '192.0.2.3', nodeId: 'observation:selected-peer' },
+            35_000
+        )
+    })
+
+    it('preserves the explicit port in a typed IPv6 endpoint', async () => {
+        await handleServiceBridgeInvoke('cluster:invite-node', { ipAddress: '[::1]:30500' })
+        expect(mocks.supervisor.callProcess).toHaveBeenCalledWith(
+            'broker',
+            'cluster:invite-node',
+            { address: '[::1]:30500' },
+            35_000
+        )
+    })
+
     it('allows an invite response to finish beyond the default RPC timeout', async () => {
         await handleServiceBridgeInvoke('cluster:respond-to-invite', {
             inviteId: 'invite-1',

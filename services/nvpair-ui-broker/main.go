@@ -37,7 +37,7 @@ func main() {
 	clusterMgrPath := flag.String("cluster-manager-path", "", "path to nvpair-cluster-manager binary (default: ./nvpair-cluster-manager in the current working directory)")
 	schedulerPath := flag.String("scheduler-path", "", "path to nvpair-job-scheduler binary (default: ./nvpair-job-scheduler in the current working directory)")
 	clusterDirFlag := flag.String("cluster-dir", "", "cluster config dir (node.crt/node.key + trusted/) the broker passes to its mDNS workers (nvpair-errors, nvpair-workload-manager, nvpair-node-info, nvpair-node-scanner, nvpair-manual-nodes) to enable cluster-scoped inter-node mTLS; defaults to the per-user Nvidia Corporation/Personal AI Router cluster/ dir, where nvpair-cluster-manager mints them")
-	portBase := flag.Int("port-base", noderec.DefaultPortBase, "first port of the six-port block this broker tells its workers to bind (node-info, errors, workload-manager, cluster-manager, engine-manager models and remote control); shift it only to run a second broker or a test harness beside a live one, since installer firewall rules and desktop pairing assume the default block")
+	portBase := flag.Int("port-base", noderec.DefaultPortBase, "first port of the six-port block this broker tells its workers to bind (node-info, errors, workload-manager, cluster-manager, engine-manager models and remote control); shift it only to run a second broker or a test harness beside a live one, since installer firewall rules use the default block")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	resolveLevel := applog.RegisterFlag(nil, slog.LevelInfo)
 	flag.Parse()

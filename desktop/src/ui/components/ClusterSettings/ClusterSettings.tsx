@@ -5,7 +5,6 @@ import { useCallback, useMemo, useState } from 'react'
 import { Button, Flex, Stack, Text } from '@nvidia/foundations-react-core'
 import { useConnectionStore } from '@/ui/stores/connection.store'
 import { useNodesStore } from '@/ui/stores/nodes.store'
-import { MODULAR_CLUSTER_MANAGER_PORT } from '@/shared/constants/modular-runtime'
 import getErrorString from '@/shared/utils/get-error-string'
 import { useClusterInvitationsStore } from '@/ui/stores/cluster-invitations.store'
 import { useInvitablePeers } from '@/ui/hooks/useInvitablePeers'
@@ -15,7 +14,7 @@ import PendingInviteCard from './PendingInviteCard'
 import { InlineErrorBanner } from '@/ui/components/InlineErrorBanner'
 
 export default function ClusterSettings() {
-    const { connected, selfId, clusterId } = useConnectionStore()
+    const { connected, selfId, clusterId, pairingPort } = useConnectionStore()
     const members = useClusterInvitationsStore(state => state.members)
     const pendingInvites = useClusterInvitationsStore(state => state.pendingInvites)
     const selfNode = useNodesStore(state => (selfId ? (state.nodes.get(selfId) ?? null) : null))
@@ -78,7 +77,7 @@ export default function ClusterSettings() {
                         <Stack gap="1">
                             <Text kind="body/semibold/md">Pairing port</Text>
                             <Text kind="body/regular/sm" className="text-subtle-color">
-                                {MODULAR_CLUSTER_MANAGER_PORT}
+                                {pairingPort ?? '—'}
                             </Text>
                         </Stack>
                     </Flex>

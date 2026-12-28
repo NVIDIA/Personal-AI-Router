@@ -43,8 +43,13 @@ func TestReconcileWith_FailsOverToAnAnsweringAddress(t *testing.T) {
 	mB.upsertMember(&ClusterNode{NodeUUID: mA.identity.NodeUUID, ID: "node-a", IPAddress: "192.0.2.1", Port: 15031, AdmissionEpoch: 1, State: stateMember})
 
 	working := net.JoinHostPort("127.0.0.1", strconv.Itoa(15031))
+	mB.browser = newBrowser()
+	mB.browser.seed(mA.identity.NodeUUID, "127.0.0.1", 15031)
 	outcome, _ := mB.reconcileWith([]string{unreachableAddr, working}, mA.identity.NodeUUID)
 	require.Equal(t, reconcileAccepted, outcome, "reconcile outcome")
+	member, ok := mB.memberByNodeID(mA.identity.NodeUUID)
+	require.True(t, ok)
+	require.Equal(t, "127.0.0.1", member.IPAddress)
 }
 
 // TestReconcileBudgetCoversTheWholeCandidateWalk: failover is worth one round
@@ -90,37 +95,26 @@ func TestResolvePeerAddrs_PutsTheRecordedAddressFirst(t *testing.T) {
 	require.Equal(t, []string{"10.172.55.129:14321", "192.168.240.1:14321"}, got, "resolvePeerAddrs")
 }
 
-// TestRefreshMemberAddrsFromMDNSKeepsAStillAdvertisedAddress: the stored address
-// was proven from this host, while the peer's own first choice is ranked from its
-// vantage point, so a peer that still advertises what we hold must not be
-// redirected onto a link only its neighbour can use.
-func TestRefreshMemberAddrsFromMDNS_KeepsAStillAdvertisedAddress(t *testing.T) {
-	m := newTestManagerPort(t, 14321)
-	peer := "44444444-4444-4444-4444-444444444444"
-	m.upsertMember(&ClusterNode{NodeUUID: peer, ID: "peer", IPAddress: "10.172.55.129", Port: 14321, State: stateMember})
+func TestReconcile_CachedScannerInventoryCannotOverwriteLastContact(t *testing.T) {
+	m := newTestManager(t)
+	peer, cert, fp, _ := makeNode(t, "peer")
+	pinTrusted(t, m, peer, cert, fp)
+	m.mesh.Refresh()
+	recordID := m.mesh.PeerRecordID(peer)
+	require.NotEmpty(t, recordID)
+	m.upsertMember(&ClusterNode{NodeUUID: peer, ID: "peer", IPAddress: "127.0.0.2", Port: 1, State: stateMember})
 	m.browser = newBrowser()
-	m.browser.setRelay([]noderec.DirectoryNode{{
-		HostUUID: peer,
-		Name:     "peer",
-		IP:       "192.168.240.1",
-		IPs:      []string{"192.168.240.1", "10.172.55.129"},
-		Services: map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceCluster: {Port: 14321}},
-	}})
-
-	m.refreshMemberAddrsFromMDNS()
-	n, _ := m.memberByNodeID(peer)
-	require.Equal(t, "10.172.55.129", n.IPAddress, "stored address")
-
-	// A peer that has stopped advertising the stored address really moved.
-	m.browser.setRelay([]noderec.DirectoryNode{{
-		HostUUID: peer,
-		Name:     "peer",
-		IP:       "10.172.55.200",
-		Services: map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceCluster: {Port: 14321}},
-	}})
-	m.refreshMemberAddrsFromMDNS()
-	n, _ = m.memberByNodeID(peer)
-	require.Equal(t, "10.172.55.200", n.IPAddress, "stored address")
+	for _, addresses := range [][]string{{"127.0.0.3", "127.0.0.2"}, {"127.0.0.4"}} {
+		// Even authenticated scanner inventory can predate the last roster contact.
+		m.browser.setRelay([]noderec.DirectoryNode{{
+			IdentityVerification: noderec.IdentityPinned, Trusted: true, ClusterUUID: peer, DiscoveryRecordID: recordID,
+			HostUUID: peer, IPs: addresses, Services: map[noderec.ServiceKey]noderec.ServiceStatus{noderec.ServiceCluster: {Port: 1}},
+		}})
+		m.reconcilePass()
+		n, ok := m.memberByNodeID(peer)
+		require.True(t, ok)
+		require.Equal(t, "127.0.0.2", n.IPAddress)
+	}
 }
 
 func TestConfirmedFirst_PromotesConfirmedAddressAndPreservesOtherRanks(t *testing.T) {

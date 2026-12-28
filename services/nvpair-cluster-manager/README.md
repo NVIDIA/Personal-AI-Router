@@ -42,7 +42,7 @@ an inbound-request handler — only a notification handler.
 |---|---|---|
 | `--ipc <path>` | _(stdio)_ | IPC endpoint: Unix socket or Windows named pipe instead of stdio |
 | `--config-dir <path>` | shared per-user config dir | Where the `cluster/` identity + trusted-store subtree lives (§7.4) |
-| `--port <n>` | `14321` | Inter-node HTTP listener port |
+| `--port <n>` | `14321` | Inter-node listener port. Use `0` for an OS-assigned port and read `pairingPort` from `cluster:get-node-id`. |
 | `--log-level <level>` | `info` | One of `error`/`warn`/`info`/`debug`; mutable at runtime via `log/set-level` |
 | `--version` | | Print version and exit |
 
@@ -110,7 +110,7 @@ as a JSON-RPC `error`. See [Errors](#errors).
 ```jsonc
 // --- identity ---
 {"jsonrpc":"2.0","id":1,"method":"cluster:get-node-id"}
-//   -> {"nodeUuid":"b3d4...","nodeId":"NODE-A","name":"Lab desk A","certFingerprint":"sha256:...","clusterId":""}
+//   -> {"nodeUuid":"b3d4...","nodeId":"NODE-A","name":"Lab desk A","certFingerprint":"sha256:...","clusterId":"","pairingPort":14321}
 
 {"jsonrpc":"2.0","id":2,"method":"cluster:set-identity","params":{"clusterId":"cluster-xyz","clusterFriendlyName":"Lab 3 desks"}}
 //   -> {"clusterId":"cluster-xyz","clusterFriendlyName":"Lab 3 desks"}   (reflects node-settings; no identity-changed push)
@@ -327,12 +327,13 @@ trust fabric other inter-node services (`nvpair-workload-manager`,
 
 ## Inter-node networking
 
-- One HTTP listener on TCP **`14321`** serves both the plain-HTTP **pairing
+- One TCP listener (default **`14321`**) serves both the plain-HTTP **pairing
   channel** (`POST /v1/cluster/pairing`, used only during a pairing, before
   any pin exists, authenticated by the PIN) and the **mTLS trusted
   endpoints** (`POST /v1/cluster/members/remove` and `POST /v1/cluster/roster`,
-  reachable only by already-paired peers). Open `14321/tcp` in the firewall
-  / installer rules.
+  reachable only by already-paired peers). Allow the chosen port through
+  the firewall. The manager binds it before accepting RPCs. A bind error
+  fails startup.
 - The manager no longer runs its own `_nvpair-cluster-manager` mDNS
   advertise/browse. Its `cl` port is registered with the
   `nvpair-node-scanner` discovery daemon (carried on this node's one
@@ -350,6 +351,13 @@ each pairing both sides sign an **endorsement** of the peer's cert (Ed25519,
 stored with the pin); members then exchange **rosters** over the mTLS
 `POST /v1/cluster/roster` endpoint and pin any peer endorsed by a node they
 already trust, iterating to a fixpoint.
+
+After a peer changes IP, its next authenticated roster request refreshes its
+saved source host. Other members can learn the new cluster endpoint through
+roster exchange. For a known peer, each member keeps a relayed address as a
+dial candidate and saves it after a successful roster exchange with that
+peer's current certificate. The broker then asks scanner to verify node-info
+at the new address and refresh services and model inventory.
 
 Pairing also assigns each node a durable, monotonic **admission epoch**. A
 removal is an admission-targeted proof containing the original remover's

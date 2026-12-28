@@ -14,7 +14,7 @@ interface InvitePairing {
     submitting: boolean
     error: string | null
     /** Begin PIN pairing with a node, then poll its status until it resolves. */
-    start: (ipAddress: string) => Promise<void>
+    start: (ipAddress: string, discoveryRecordId?: string) => Promise<void>
     /**
      * Cancel a still-pending outbound invite: tell the backend to tear down the
      * pairing session (invalidating the PIN so a remote user can no longer
@@ -73,12 +73,12 @@ export function useInvitePairing(): InvitePairing {
     }, [reset, stopPolling])
 
     const start = useCallback(
-        async (ipAddress: string) => {
+        async (ipAddress: string, discoveryRecordId?: string) => {
             setSubmitting(true)
             setError(null)
             stopPolling()
             try {
-                const result = await window.pairApi.cluster.inviteNode(ipAddress)
+                const result = await window.pairApi.cluster.inviteNode(ipAddress, discoveryRecordId)
                 setInvite(result)
                 if (result.state === 'pending' && result.inviteId) {
                     inviteIdRef.current = result.inviteId

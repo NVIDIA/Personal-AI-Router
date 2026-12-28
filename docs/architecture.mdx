@@ -736,12 +736,32 @@ identity reports and open TCP ports cannot remove or retain verified peers.
 
 ### Manual Nodes
 
-Some networks block or filter multicast, so discovery is not the only path in.
-`nvpair-manual-nodes` takes an address you enter directly and probes it on a
-fixed interval, and a manual node that answers is folded into the same directory
-as a discovered one. A manual configuration has its own key until a pinned mTLS
-read proves the peer's UUID. Public hardware responses remain display-only;
-explicit manual engine configuration does not authorize their use for scheduling.
+On networks that filter multicast, a saved address can locate a paired node.
+After the manual-node worker verifies the peer at its node-info endpoint, the
+broker supplies that endpoint to the scanner. The scanner independently verifies
+the current pin and reads the peer's service ports and model inventory through
+the same discovery path used for peers found on the LAN. It retains the address
+that worked for this caller, including when the peer advertises another interface.
+Requests, engine controls and workload reporting then use the verified peer ID.
+
+An outage preserves membership and the saved certificate. Once multicast
+discovery has expired, scanner withdraws the peer's services on a failed
+refresh after one minute without an authenticated node-info response or recent
+inference activity. Retry backoff can delay the refresh by up to 30 seconds.
+An address saved in manual configuration or cluster membership does not
+extend that grace period.
+
+When a member next contacts a cluster manager over pinned roster mTLS, the
+manager saves the source IP and preserves the member's listening port. The
+broker gives scanner the member's address on startup and after roster changes.
+Scanner authenticates node-info at that address against the member's current
+certificate before updating services. It then fetches model inventory for the
+new endpoints. A member that learns an address through roster reconciliation
+does the same direct verification from its own network.
+
+An explicitly configured standalone Ollama or LM Studio endpoint can also serve
+inference. Its manual configuration has a separate identity. Public hardware
+previews are for display only.
 
 ## Trust Boundaries
 
