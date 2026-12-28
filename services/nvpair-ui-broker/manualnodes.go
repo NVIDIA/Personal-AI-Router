@@ -221,17 +221,13 @@ func (b *Broker) manualAliasForKey(key string) string {
 }
 
 func manualNodeTelemetry(status manualNodeStatus, hostUUID string) noderec.NodeTelemetry {
-	var utilization uint32
-	for i := range status.GPUs {
-		if status.GPUs[i].UtilizationPercent > utilization {
-			utilization = status.GPUs[i].UtilizationPercent
-		}
-	}
+	utilization, utilizationKnown := noderec.PeakGPUUtilization(status.GPUs)
 	return noderec.NodeTelemetry{
-		HostUUID:          hostUUID,
-		GPUUtilizationPct: utilization,
-		TelemetryValid:    status.TelemetryValid,
-		MSSince:           status.MSSince,
+		HostUUID:            hostUUID,
+		GPUUtilizationPct:   utilization,
+		GPUUtilizationKnown: utilizationKnown,
+		TelemetryValid:      status.TelemetryValid,
+		MSSince:             status.MSSince,
 	}
 }
 

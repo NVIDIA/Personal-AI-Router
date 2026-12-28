@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,11 +37,13 @@ func TestDarwinMemorySnapshot_ReportsInitialSystemUsage(t *testing.T) {
 		return 12 << 30, true
 	})
 	require.Equal(t, uint64(12<<30), snap.MemUsedBytes, "MemUsedBytes")
+	require.True(t, snap.MemUsedKnown, "a successful read is a measured reading")
 
 	snap = initialDarwinMemorySnapshot(func() (uint64, bool) {
 		return 0, false
 	})
 	require.Equal(t, uint64(0), snap.MemUsedBytes, "failed read published")
+	require.False(t, snap.MemUsedKnown, "a failed read is unknown, not zero bytes in use")
 }
 
 func TestDarwinCollector_PublishesAndStops(t *testing.T) {
@@ -112,7 +115,7 @@ func TestDarwinCollector_RetriesGPUAfterFailure(t *testing.T) {
 			}
 			return darwinGPUReading{
 				inventory:          []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-				stats:              map[string]gpuStat{"ioreg:2a": {UtilizationPct: 77}},
+				stats:              map[string]gpuStat{"ioreg:2a": {UtilizationPct: 77, UtilizationKnown: true}},
 				utilizationSamples: 1,
 			}, nil
 		},
@@ -126,19 +129,24 @@ func TestDarwinCollector_RetriesGPUAfterFailure(t *testing.T) {
 }
 
 func TestDarwinCollector_RequiresUtilizationSample(t *testing.T) {
+	// Each reading is shaped the way the IORegistry reader builds one: a field
+	// carries its provenance flag only when a counter answered for it, and
+	// utilizationSamples counts the adapters whose utilization did.
 	readings := []darwinGPUReading{
 		{
 			inventory: []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 2 << 30}},
+			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 2 << 30, VRAMKnown: true}},
 		},
 		{
-			inventory:          []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-			stats:              map[string]gpuStat{"ioreg:2a": {VRAMUsed: 3 << 30, UtilizationPct: 0}},
+			inventory: []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
+			stats: map[string]gpuStat{
+				"ioreg:2a": {VRAMUsed: 3 << 30, VRAMKnown: true, UtilizationPct: 0, UtilizationKnown: true},
+			},
 			utilizationSamples: 1,
 		},
 		{
 			inventory: []GPUInfo{{Name: "Apple M3 Max", statsKey: "ioreg:2a"}},
-			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 4 << 30}},
+			stats:     map[string]gpuStat{"ioreg:2a": {VRAMUsed: 4 << 30, VRAMKnown: true}},
 		},
 	}
 	call := 0
@@ -203,6 +211,42 @@ func TestDarwinCollector_PublishesSystemStatsWhileGPUBlocks(t *testing.T) {
 	case <-time.After(250 * time.Millisecond):
 		require.FailNow(t, "Stop did not cancel blocked GPU reader")
 	}
+}
+
+// TestDynamicGPUReading_MarksFieldProvenance proves the Darwin collector carries
+// ioreg's per-field validity into the snapshot the response joins against, so a
+// Mac missing one counter is not read by the scheduler as an idle GPU.
+func TestDynamicGPUReading_MarksFieldProvenance(t *testing.T) {
+	fixture := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array>
+<dict>
+  <key>IORegistryEntryID</key><integer>42</integer>
+  <key>IOObjectClass</key><string>AGXAcceleratorG15X</string>
+  <key>PerformanceStatistics</key><dict>
+    <key>Device Utilization %</key><integer>30</integer>
+    <key>In use system memory</key><integer>4294967296</integer>
+  </dict>
+</dict>
+<dict>
+  <key>IORegistryEntryID</key><integer>43</integer>
+  <key>IOObjectClass</key><string>AGXAcceleratorG15X</string>
+  <key>PerformanceStatistics</key><dict/>
+</dict>
+</array></plist>`
+
+	reading, err := dynamicGPUReadingFromIORegistry([]byte(fixture), 16<<30)
+	require.NoError(t, err, "dynamicGPUReadingFromIORegistry() error")
+	require.Len(t, reading.stats, 2)
+
+	measured := reading.stats["ioreg:2a"]
+	assert.True(t, measured.VRAMKnown, "ioreg supplied the in-use counter")
+	assert.Equal(t, uint64(4<<30), measured.VRAMUsed)
+	assert.True(t, measured.UtilizationKnown, "ioreg supplied the utilization counter")
+	assert.Equal(t, uint32(30), measured.UtilizationPct)
+
+	unmeasured := reading.stats["ioreg:2b"]
+	assert.False(t, unmeasured.VRAMKnown, "ioreg supplied no in-use counter")
+	assert.False(t, unmeasured.UtilizationKnown, "ioreg supplied no utilization counter")
 }
 
 func TestDynamicGPUReading_ExtractsIORegistryMetrics(t *testing.T) {

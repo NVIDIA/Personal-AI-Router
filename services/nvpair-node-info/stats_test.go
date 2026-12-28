@@ -215,7 +215,7 @@ func TestBuildResponse_MergesStaticInventoryAndDynamicGPUReadings(t *testing.T) 
 	}
 	snap := statsSnapshot{
 		GPU: map[string]gpuStat{
-			"luid_a": {VRAMUsed: 4 << 30, UtilizationPct: 27},
+			"luid_a": {VRAMUsed: 4 << 30, VRAMKnown: true, UtilizationPct: 27, UtilizationKnown: true},
 			// luid_b intentionally absent — must stay zero.
 		},
 	}
@@ -243,7 +243,7 @@ func TestBuildResponseUnifiedMemory_UsesSystemSnapshot(t *testing.T) {
 	}}
 	test := func(name string, gpuStats map[string]gpuStat, wantUtil uint32) {
 		t.Run(name, func(t *testing.T) {
-			snap := statsSnapshot{GPU: gpuStats, MemUsedBytes: sysMemUsed}
+			snap := statsSnapshot{GPU: gpuStats, MemUsedBytes: sysMemUsed, MemUsedKnown: true}
 			typed, raw := buildResponseDecode(t, static, nil, 0, snap)
 			assert.Equal(t, sysMemUsed, typed.GPUs[0].VramUsedBytes)
 			assert.Equal(t, wantUtil, typed.GPUs[0].UtilizationPercent)
@@ -257,7 +257,7 @@ func TestBuildResponseUnifiedMemory_UsesSystemSnapshot(t *testing.T) {
 		})
 	}
 	test("without dynamic nvidia-smi row", nil, 0)
-	test("with dynamic utilization row", map[string]gpuStat{"GPU-spark": {VRAMUsed: 1 << 30, UtilizationPct: 42}}, 42)
+	test("with dynamic utilization row", map[string]gpuStat{"GPU-spark": {VRAMUsed: 1 << 30, UtilizationPct: 42, UtilizationKnown: true}}, 42)
 }
 
 // Apple Silicon shares physical memory but ioreg reports the GPU-specific
@@ -271,7 +271,7 @@ func TestBuildResponseAppleUnifiedMemory_UsesGPUInUseMemory(t *testing.T) {
 	}}
 	snap := statsSnapshot{
 		GPU: map[string]gpuStat{
-			"ioreg:2a": {VRAMUsed: 8 << 30, UtilizationPct: 73},
+			"ioreg:2a": {VRAMUsed: 8 << 30, VRAMKnown: true, UtilizationPct: 73, UtilizationKnown: true},
 		},
 		MemUsedBytes: 24 << 30,
 	}
@@ -281,10 +281,175 @@ func TestBuildResponseAppleUnifiedMemory_UsesGPUInUseMemory(t *testing.T) {
 	require.Equal(t, uint32(73), gpu.UtilizationPercent, "unexpected Apple GPU metrics (%v)", gpu)
 }
 
+// TestBuildResponseAt_ReportsGPUFieldProvenance proves every dynamic GPU reading
+// travels with whether the operating system actually supplied it, so a missing
+// counter cannot leave this process claiming a GPU it never measured.
+func TestBuildResponseAt_ReportsGPUFieldProvenance(t *testing.T) {
+	static := []GPUInfo{{Name: "GPU 0", VramBytes: 16 << 30, statsKey: "luid_a"}}
+	respond := func(t *testing.T, stats map[string]gpuStat) (GPUInfo, map[string]any) {
+		t.Helper()
+		typed, raw := buildResponseDecode(t, static, nil, 0, statsSnapshot{GPU: stats})
+		require.Len(t, typed.GPUs, 1)
+		gpus, ok := raw["GPUs"].([]any)
+		require.True(t, ok, "unexpected GPUs payload")
+		require.Len(t, gpus, 1)
+		gpu, ok := gpus[0].(map[string]any)
+		require.True(t, ok, "gpu 0 not an object")
+		return typed.GPUs[0], gpu
+	}
+
+	t.Run("marks both readings the collector measured", func(t *testing.T) {
+		gpu, _ := respond(t, map[string]gpuStat{
+			"luid_a": {
+				VRAMUsed:         4 << 30,
+				VRAMKnown:        true,
+				UtilizationPct:   27,
+				UtilizationKnown: true,
+			},
+		})
+		assert.Equal(t, uint64(4<<30), gpu.VramUsedBytes)
+		assert.True(t, gpu.VramUsedKnown, "vram_used_known")
+		assert.Equal(t, uint32(27), gpu.UtilizationPercent)
+		assert.True(t, gpu.UtilizationKnown, "utilization_known")
+	})
+
+	// Windows reads GPU memory and engine utilization from separate PDH
+	// counters, so a memory reading with no engine reading is normal. Publishing
+	// that zero as measured would claim the busiest engine is idle.
+	t.Run("marks utilization unmeasured for a memory-only reading", func(t *testing.T) {
+		gpu, raw := respond(t, map[string]gpuStat{
+			"luid_a": {VRAMUsed: 4 << 30, VRAMKnown: true},
+		})
+		assert.True(t, gpu.VramUsedKnown, "vram_used_known")
+		assert.False(t, gpu.UtilizationKnown, "utilization_known")
+		assert.NotContains(t, raw, "utilization_percent", "an unmeasured utilization must not reach the wire")
+	})
+
+	// An NVIDIA driver update moves the adapter's PDH key while the reported
+	// inventory keeps the key read at startup, so every lookup misses even
+	// though the counters are healthy under the new key.
+	t.Run("marks both unmeasured when no reading matches the adapter", func(t *testing.T) {
+		gpu, raw := respond(t, map[string]gpuStat{
+			"luid_moved": {VRAMUsed: 4 << 30, VRAMKnown: true, UtilizationPct: 98, UtilizationKnown: true},
+		})
+		assert.False(t, gpu.VramUsedKnown, "vram_used_known")
+		assert.False(t, gpu.UtilizationKnown, "utilization_known")
+		assert.NotContains(t, raw, "vram_used_bytes", "an unmeasured reading must not reach the wire")
+		assert.NotContains(t, raw, "utilization_percent", "an unmeasured reading must not reach the wire")
+	})
+
+	// Presence of the field is the contract every consumer reads, including the
+	// display path that divides vram_used_bytes by vram_bytes. So a leftover
+	// value from an unmeasured counter must not be published at all, or the UI
+	// would show a reading the scheduler is told to ignore.
+	t.Run("drops an unmeasured reading that still carries a value", func(t *testing.T) {
+		gpu, raw := respond(t, map[string]gpuStat{
+			"luid_a": {VRAMUsed: 9 << 30, UtilizationPct: 88},
+		})
+		assert.False(t, gpu.VramUsedKnown, "vram_used_known")
+		assert.False(t, gpu.UtilizationKnown, "utilization_known")
+		assert.Equal(t, uint64(0), gpu.VramUsedBytes, "an unmeasured reading must not be published")
+		assert.Equal(t, uint32(0), gpu.UtilizationPercent, "an unmeasured reading must not be published")
+		assert.NotContains(t, raw, "vram_used_bytes")
+		assert.NotContains(t, raw, "utilization_percent")
+	})
+
+	t.Run("marks a zero reading measured when the counter answered", func(t *testing.T) {
+		gpu, raw := respond(t, map[string]gpuStat{
+			"luid_a": {VRAMUsed: 0, VRAMKnown: true, UtilizationPct: 0, UtilizationKnown: true},
+		})
+		assert.True(t, gpu.VramUsedKnown, "a genuinely idle GPU is measured, not unknown")
+		assert.True(t, gpu.UtilizationKnown, "a genuinely idle GPU is measured, not unknown")
+		assert.True(t, raw["vram_used_known"].(bool), "idle provenance must survive encoding")
+		assert.True(t, raw["utilization_known"].(bool), "idle provenance must survive encoding")
+	})
+}
+
+// TestGPUStatsFromCounters_MarksWhichCounterSuppliedEachField proves the join of
+// the two Windows PDH counter streams records what each one supplied. Memory and
+// engine utilization are separate counters, so a node can legitimately have one
+// and not the other, and the missing half must not read as a measured zero.
+func TestGPUStatsFromCounters_MarksWhichCounterSuppliedEachField(t *testing.T) {
+	t.Run("records both fields when both counters answered", func(t *testing.T) {
+		stats := gpuStatsFromCounters(
+			map[string]uint64{"luid_a": 4 << 30},
+			map[string]uint32{"luid_a": 27},
+		)
+		assert.Equal(t, gpuStat{
+			VRAMUsed: 4 << 30, VRAMKnown: true,
+			UtilizationPct: 27, UtilizationKnown: true,
+		}, stats["luid_a"])
+	})
+
+	t.Run("records a memory-only reading", func(t *testing.T) {
+		stats := gpuStatsFromCounters(map[string]uint64{"luid_a": 4 << 30}, nil)
+		assert.Equal(t, gpuStat{VRAMUsed: 4 << 30, VRAMKnown: true}, stats["luid_a"])
+	})
+
+	t.Run("records a utilization-only reading", func(t *testing.T) {
+		stats := gpuStatsFromCounters(nil, map[string]uint32{"luid_a": 27})
+		assert.Equal(t, gpuStat{UtilizationPct: 27, UtilizationKnown: true}, stats["luid_a"])
+	})
+
+	t.Run("records a measured zero as measured", func(t *testing.T) {
+		stats := gpuStatsFromCounters(
+			map[string]uint64{"luid_a": 0},
+			map[string]uint32{"luid_a": 0},
+		)
+		assert.True(t, stats["luid_a"].VRAMKnown, "an idle GPU holding nothing is still a reading")
+		assert.True(t, stats["luid_a"].UtilizationKnown, "an idle GPU is still a reading")
+	})
+
+	// A driver update moves the adapter's PDH key, so the engine stream keys on
+	// an adapter the memory stream never mentioned. Both must survive as their
+	// own adapter rather than being merged onto the stale key.
+	t.Run("keeps counters keyed on different adapters separate", func(t *testing.T) {
+		stats := gpuStatsFromCounters(
+			map[string]uint64{"luid_stale": 1 << 30},
+			map[string]uint32{"luid_moved": 98},
+		)
+		assert.Equal(t, gpuStat{VRAMUsed: 1 << 30, VRAMKnown: true}, stats["luid_stale"])
+		assert.Equal(t, gpuStat{UtilizationPct: 98, UtilizationKnown: true}, stats["luid_moved"])
+	})
+}
+
+// TestBuildResponseUnifiedMemory_MarksSystemMemoryProvenance proves that a
+// unified-memory adapter's VRAM provenance follows the independently collected
+// system-memory sample rather than the per-adapter reading, because that is the
+// source its vram_used_bytes value comes from.
+func TestBuildResponseUnifiedMemory_MarksSystemMemoryProvenance(t *testing.T) {
+	static := []GPUInfo{{
+		Name:                  "NVIDIA GB10",
+		VramBytes:             128 << 30,
+		statsKey:              "GPU-spark",
+		usesSystemMemoryUsage: true,
+	}}
+
+	t.Run("marks vram known when system memory was sampled", func(t *testing.T) {
+		snap := statsSnapshot{MemUsedBytes: 48 << 30, MemUsedKnown: true}
+		typed, _ := buildResponseDecode(t, static, nil, 0, snap)
+		require.Len(t, typed.GPUs, 1)
+		assert.True(t, typed.GPUs[0].VramUsedKnown)
+		assert.False(t, typed.GPUs[0].UtilizationKnown, "no per-adapter reading exists")
+	})
+
+	t.Run("marks vram unknown before system memory is sampled", func(t *testing.T) {
+		snap := statsSnapshot{}
+		typed, raw := buildResponseDecode(t, static, nil, 0, snap)
+		require.Len(t, typed.GPUs, 1)
+		assert.False(t, typed.GPUs[0].VramUsedKnown)
+		gpus, ok := raw["GPUs"].([]any)
+		require.True(t, ok, "unexpected GPUs payload")
+		gpu, ok := gpus[0].(map[string]any)
+		require.True(t, ok, "gpu 0 not an object")
+		assert.NotContains(t, gpu, "vram_used_bytes", "an unmeasured reading must not reach the wire")
+	})
+}
+
 func TestBuildResponse_RecoversDarwinGPUInventory(t *testing.T) {
 	snap := statsSnapshot{
 		GPU: map[string]gpuStat{
-			"ioreg:2a": {VRAMUsed: 8 << 30, UtilizationPct: 73},
+			"ioreg:2a": {VRAMUsed: 8 << 30, VRAMKnown: true, UtilizationPct: 73, UtilizationKnown: true},
 		},
 		GPUInventory: []GPUInfo{{
 			Name:      "Apple M3 Max",

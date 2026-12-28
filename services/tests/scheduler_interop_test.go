@@ -135,9 +135,9 @@ func TestScheduler_RanksFreshUnknownAndStaleTelemetry(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	waitForMethod(t, msgs, "ready", 10*time.Second)
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"a","gpuUtilizationPercent":0,"telemetryValid":true,"msSince":0}}`)
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"c","gpuUtilizationPercent":100,"telemetryValid":true,"msSince":10001}}`)
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"d","gpuUtilizationPercent":90,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"a","gpuUtilizationKnown":true,"gpuUtilizationPercent":0,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"c","gpuUtilizationKnown":true,"gpuUtilizationPercent":100,"telemetryValid":true,"msSince":10001}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"d","gpuUtilizationKnown":true,"gpuUtilizationPercent":90,"telemetryValid":true,"msSince":0}}`)
 	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"discovery:nodes-changed","params":[{"hostUuid":"a"},{"hostUuid":"b"},{"hostUuid":"c"},{"hostUuid":"d"}]}`)
 
 	initial := waitForPriorityPair(t, msgs, 5*time.Second)
@@ -150,7 +150,7 @@ func TestScheduler_RanksFreshUnknownAndStaleTelemetry(t *testing.T) {
 
 	// A fresh sample promotes c from stale/unknown pressure 1 to pressure 2.
 	// Its order is unchanged, but the complete rank snapshot must still emit.
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"c","gpuUtilizationPercent":75,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"c","gpuUtilizationKnown":true,"gpuUtilizationPercent":75,"telemetryValid":true,"msSince":0}}`)
 	fresh := waitForPriorityPair(t, msgs, 5*time.Second)
 	assertPriorityPair(t, fresh, []string{"a", "b", "c", "d"}, map[string]int{
 		"a": 0,
@@ -161,7 +161,7 @@ func TestScheduler_RanksFreshUnknownAndStaleTelemetry(t *testing.T) {
 
 	// Invalidating d immediately returns it to neutral pressure and moves it
 	// ahead of c without waiting for the one-hour reconciliation timer.
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"d","gpuUtilizationPercent":90,"telemetryValid":false,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"d","gpuUtilizationKnown":true,"gpuUtilizationPercent":90,"telemetryValid":false,"msSince":0}}`)
 	invalid := waitForPriorityPair(t, msgs, 5*time.Second)
 	assertPriorityPair(t, invalid, []string{"a", "b", "d", "c"}, map[string]int{
 		"a": 0,
@@ -171,13 +171,63 @@ func TestScheduler_RanksFreshUnknownAndStaleTelemetry(t *testing.T) {
 	})
 }
 
+// TestScheduler_KeepsAnUnmeasuredGPUOutOfTheIdleBand reproduces the incident at
+// the process boundary. A Windows node whose GPU counters fall out of reach keeps
+// certifying fresh, valid telemetry, and the pre-fix scanner framed that as a
+// confident "0% utilized". Such a frame must land on neutral pressure, behind a
+// node measured idle, instead of ahead of it.
+func TestScheduler_KeepsAnUnmeasuredGPUOutOfTheIdleBand(t *testing.T) {
+	stdin, msgs, cleanup := startSchedulerProc(t, "--interval", "1h")
+	t.Cleanup(cleanup)
+	waitForMethod(t, msgs, "ready", 10*time.Second)
+
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"idle","gpuUtilizationKnown":true,"gpuUtilizationPercent":0,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"unmeasured","gpuUtilizationPercent":0,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"discovery:nodes-changed","params":[{"hostUuid":"idle"},{"hostUuid":"unmeasured"}]}`)
+
+	initial := waitForPriorityPair(t, msgs, 5*time.Second)
+	assertPriorityPair(t, initial, []string{"idle", "unmeasured"}, map[string]int{
+		"idle":       0,
+		"unmeasured": 1,
+	})
+}
+
+// TestScheduler_RanksALegacyPeerOverAHotMeasuredPeer pins what happens during an
+// upgrade window, when one node runs a PAIR that predates gpuUtilizationKnown and
+// therefore sends no flag at all. Such a frame decodes as "no reading", so the
+// legacy node lands on neutral pressure 1 however busy it is, while a peer that
+// reports its utilization honestly lands on 3 and ranks behind it.
+//
+// This is the behavior, not an aspiration: a missing flag is indistinguishable
+// from a GPU whose counters went unread, and guessing that an unflagged number is
+// real would reintroduce the confident-zero this pair of fixes removed. The test
+// exists so the consequence stays visible and documented in docs/known-issues.mdx
+// rather than surfacing as a mystery during a rollout.
+func TestScheduler_RanksALegacyPeerOverAHotMeasuredPeer(t *testing.T) {
+	stdin, msgs, cleanup := startSchedulerProc(t, "--interval", "1h")
+	t.Cleanup(cleanup)
+	waitForMethod(t, msgs, "ready", 10*time.Second)
+
+	// A pre-flag peer: utilization present, provenance absent.
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"legacy","gpuUtilizationPercent":95,"telemetryValid":true,"msSince":0}}`)
+	// An upgraded peer running just as hot, and saying so.
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"upgraded","gpuUtilizationKnown":true,"gpuUtilizationPercent":95,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"discovery:nodes-changed","params":[{"hostUuid":"legacy"},{"hostUuid":"upgraded"}]}`)
+
+	initial := waitForPriorityPair(t, msgs, 5*time.Second)
+	assertPriorityPair(t, initial, []string{"legacy", "upgraded"}, map[string]int{
+		"legacy":   1,
+		"upgraded": 3,
+	})
+}
+
 func TestSchedulerRestartBaseline_UsesTelemetryReplay(t *testing.T) {
 	stdin, msgs, stopFirst := startSchedulerProc(t, "--interval", "1h")
 	t.Cleanup(stopFirst)
 	waitForMethod(t, msgs, "ready", 10*time.Second)
 	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"discovery:nodes-changed","params":[{"hostUuid":"a"},{"hostUuid":"b"}]}`)
 	waitForSchedulePair(t, msgs, 5*time.Second)
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"a","gpuUtilizationPercent":90,"telemetryValid":true,"msSince":0}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"a","gpuUtilizationKnown":true,"gpuUtilizationPercent":90,"telemetryValid":true,"msSince":0}}`)
 	assertSchedulePair(t, waitForSchedulePair(t, msgs, 5*time.Second), []string{"b", "a"})
 	stopFirst()
 
@@ -186,7 +236,7 @@ func TestSchedulerRestartBaseline_UsesTelemetryReplay(t *testing.T) {
 	stdin, msgs, stopSecond := startSchedulerProc(t, "--interval", "1h")
 	t.Cleanup(stopSecond)
 	waitForMethod(t, msgs, "ready", 10*time.Second)
-	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"a","gpuUtilizationPercent":90,"telemetryValid":true,"msSince":250}}`)
+	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"scheduler:telemetry","params":{"hostUuid":"a","gpuUtilizationKnown":true,"gpuUtilizationPercent":90,"telemetryValid":true,"msSince":250}}`)
 	writeRawFrame(t, stdin, `{"jsonrpc":"2.0","method":"discovery:nodes-changed","params":[{"hostUuid":"a"},{"hostUuid":"b"}]}`)
 	assertSchedulePair(t, waitForSchedulePair(t, msgs, 5*time.Second), []string{"b", "a"})
 }

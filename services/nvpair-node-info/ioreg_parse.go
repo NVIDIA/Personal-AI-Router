@@ -11,10 +11,12 @@ import (
 )
 
 type ioRegistryPerformance struct {
-	DeviceUtilization   *uint64 `plist:"Device Utilization %"`
-	GPUActivity         *uint64 `plist:"GPU Activity(%)"`
-	AllocSystemMemory   uint64  `plist:"Alloc system memory"`
-	InUseSystemMemory   uint64  `plist:"In use system memory"`
+	DeviceUtilization *uint64 `plist:"Device Utilization %"`
+	GPUActivity       *uint64 `plist:"GPU Activity(%)"`
+	AllocSystemMemory uint64  `plist:"Alloc system memory"`
+	// InUseSystemMemory is a pointer so an entry that omits the counter is
+	// distinguishable from one reporting zero bytes in use.
+	InUseSystemMemory   *uint64 `plist:"In use system memory"`
 	VRAMUsedBytes       *uint64 `plist:"vramUsedBytes"`
 	InUseVidMemoryBytes *uint64 `plist:"inUseVidMemoryBytes"`
 	VRAMFreeBytes       *uint64 `plist:"vramFreeBytes"`
@@ -35,6 +37,7 @@ type darwinGPURecord struct {
 	name             string
 	vramTotal        uint64
 	vramUsed         uint64
+	vramValid        bool
 	utilizationPct   uint32
 	utilizationValid bool
 }
@@ -79,17 +82,25 @@ func normalizeIORegistryGPU(entry ioRegistryEntry, name string, systemMemory uin
 	}
 	if isApple {
 		record.vramTotal = systemMemory
-		record.vramUsed = entry.Performance.InUseSystemMemory
+		if entry.Performance.InUseSystemMemory != nil {
+			record.vramUsed = *entry.Performance.InUseSystemMemory
+			record.vramValid = true
+		}
 	} else {
 		record.vramTotal = entry.VRAMTotalMB * 1024 * 1024
 		dedicatedUsed := entry.Performance.VRAMUsedBytes
 		if dedicatedUsed == nil {
 			dedicatedUsed = entry.Performance.InUseVidMemoryBytes
 		}
-		if dedicatedUsed != nil {
+		switch {
+		case dedicatedUsed != nil:
 			record.vramUsed = *dedicatedUsed
-		} else {
+			record.vramValid = true
+		case entry.Performance.AllocSystemMemory > 0:
+			// Discrete cards with no in-use counter report allocation, which is
+			// the value this service has always surfaced as memory in use.
 			record.vramUsed = entry.Performance.AllocSystemMemory
+			record.vramValid = true
 		}
 		if record.vramTotal == 0 && dedicatedUsed != nil &&
 			entry.Performance.VRAMFreeBytes != nil {

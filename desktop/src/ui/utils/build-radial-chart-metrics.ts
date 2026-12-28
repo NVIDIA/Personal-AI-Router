@@ -4,12 +4,18 @@
 import type { NodeItem } from '@/shared/types/nodes'
 import type { RadialMetric } from '@/ui/components/GpuRadialChartSvg'
 import type { NodeMetricsHistory } from '@/ui/stores/metrics.store'
+import type { PerformanceMetric } from '@/ui/types/types'
 import { CHART_COLORS } from '@/ui/constants/colors'
 import { getGpuColor, getVramColor } from '@/ui/utils/colors'
 import { hasInferenceReadyGpu, isGpuInferenceReady } from '@/ui/utils/gpu-inference'
+import { latestMetricValue } from '@/ui/utils/metric-value'
 
-function getLatest(data: { timestamp: number; value: number }[]): number {
-    return data.length === 0 ? 0 : (data[data.length - 1].value ?? 0)
+// A ring has no way to distinguish an unmeasured device from an idle one: both
+// draw an empty arc. The numbers beside the rings are where that difference is
+// shown, so this is the one place an absent reading is folded to zero, and the
+// chart component itself never interprets the value it is handed.
+function ringValue(data: PerformanceMetric[]): number {
+    return latestMetricValue(data) ?? 0
 }
 
 export function buildRadialChartMetrics(
@@ -23,12 +29,12 @@ export function buildRadialChartMetrics(
     if (!hasGpu) {
         return [
             {
-                value: nodeMetrics ? getLatest(nodeMetrics.cpuUtilization) : 0,
+                value: ringValue(nodeMetrics?.cpuUtilization ?? []),
                 color: CHART_COLORS.CPU,
                 shown: true
             },
             {
-                value: nodeMetrics ? getLatest(nodeMetrics.memoryUsage) : 0,
+                value: ringValue(nodeMetrics?.memoryUsage ?? []),
                 color: CHART_COLORS.MEMORY,
                 shown: true
             }
@@ -44,12 +50,12 @@ export function buildRadialChartMetrics(
         const gpuVram = nodeMetrics?.gpuVramUsage[gpuIdx]
         return [
             {
-                value: gpuUtil ? getLatest(gpuUtil.data) : 0,
+                value: ringValue(gpuUtil?.data ?? []),
                 color: getGpuColor(gpuIdx),
                 shown: true
             },
             {
-                value: gpuVram ? getLatest(gpuVram.data) : 0,
+                value: ringValue(gpuVram?.data ?? []),
                 color: getVramColor(gpuIdx),
                 shown: true
             }
