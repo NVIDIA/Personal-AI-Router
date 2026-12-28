@@ -92,6 +92,7 @@ func TestRoleFor_ClassifiesOnlyDeclaredRoutes(t *testing.T) {
 
 	accept("llamacpp responses", llamacpp, http.MethodPost, "/v1/responses", roleInferencePOST)
 	accept("llamacpp openai responses", llamacpp, http.MethodPost, "/v1/responses", roleInferencePOST)
+	accept("llamacpp anthropic messages", llamacpp, http.MethodPost, "/v1/messages", roleInferencePOST)
 
 	reject("ollama passthrough", ollama, http.MethodPost, "/api/pull")
 	reject("ollama version passthrough", ollama, http.MethodGet, "/api/version")

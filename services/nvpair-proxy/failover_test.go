@@ -826,6 +826,8 @@ func TestHandleHTTP_SelectsEligibleNodeForInference(t *testing.T) {
 
 	ollama := ollamaCase(t).profile
 	lmstudio := lmstudioCase(t).profile
+	llamacpp, ok := profileFor("llamacpp")
+	require.True(t, ok, "llamacpp profile missing")
 	test("native Ollama generate", "/api/generate", ollama)
 	test("native Ollama chat", "/api/chat", ollama)
 	test("native Ollama embeddings", "/api/embeddings", ollama)
@@ -833,7 +835,7 @@ func TestHandleHTTP_SelectsEligibleNodeForInference(t *testing.T) {
 	test("OpenAI chat completions", "/v1/chat/completions", ollama, lmstudio)
 	test("OpenAI completions", "/v1/completions", ollama, lmstudio)
 	test("OpenAI embeddings", "/v1/embeddings", ollama, lmstudio)
-	test("Anthropic messages", "/v1/messages", ollama, lmstudio)
+	test("Anthropic messages", "/v1/messages", ollama, lmstudio, llamacpp)
 }
 
 func TestHandleHTTP_RejectsLocallyWhenNoNodeAdvertisesModel(t *testing.T) {
