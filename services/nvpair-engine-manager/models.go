@@ -342,12 +342,14 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string
 		return nil, false
 	}
 	out := make([]string, 0)
+	matched := 0
 	var excluded []string
 	for _, el := range arr {
 		if spec.Match != nil && !matchRow(el, spec.Match) {
 			excluded = append(excluded, matchRowLabel(el, spec))
 			continue
 		}
+		matched++
 		fv, ok := el[spec.Field]
 		if !ok {
 			continue
@@ -361,7 +363,11 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string
 		slog.Debug("engine model list rows excluded by result.match",
 			"engine", engine, "match_field", spec.Match.Field, "excluded", excluded)
 	}
-	if spec.Match == nil && len(arr) > 0 && len(out) == 0 {
+	// Rows that were there to name something and named nothing mean the response
+	// was not read, not that the engine has no models. With a filter in place the
+	// rows that count are the ones the filter vouched for, so an inventory whose
+	// every row was excluded stays a successful empty.
+	if matched > 0 && len(out) == 0 {
 		return nil, false
 	}
 	return out, true
@@ -370,9 +376,9 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string
 // matchRowLabel names a row that a result.match filter excluded, for the log
 // line that explains a model missing from a list: the identifier the list would
 // have carried, and the value the filter judged. A value that cannot be
-// classified — a non-string for a string filter, a non-array for an array
-// filter — is reported as unclassifiable rather than guessed, which is also why
-// matchRow excludes the row.
+// classified — JSON null, a non-string for a string filter, a non-array for an
+// array filter — is reported as unclassifiable rather than guessed, which is also
+// why matchRow excludes the row.
 func matchRowLabel(el map[string]json.RawMessage, spec *ActionResult) string {
 	id := "<no id>"
 	if fv, ok := el[spec.Field]; ok {
@@ -382,16 +388,16 @@ func matchRowLabel(el map[string]json.RawMessage, spec *ActionResult) string {
 		}
 	}
 	status := "unclassifiable"
-	if fv, ok := resolveObjectPath(el, spec.Match.Field); ok {
+	value, found := resolveObjectPath(el, spec.Match.Field)
+	if found && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 		if spec.Match.Nonempty {
 			var items []json.RawMessage
-			status = "unclassifiable"
-			if json.Unmarshal(fv, &items) == nil {
+			if json.Unmarshal(value, &items) == nil {
 				status = fmt.Sprintf("%d entries", len(items))
 			}
 		} else {
 			var s string
-			if json.Unmarshal(fv, &s) == nil {
+			if json.Unmarshal(value, &s) == nil && s != "" {
 				status = s
 			}
 		}

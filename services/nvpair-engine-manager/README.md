@@ -371,17 +371,22 @@ launch text as it stands, and `strata launch` fetches any model that text names
 and the machine lacks, so the reviewed controls deliberately do not touch
 `--family` or `--model`: someone editing them is choosing weights, and Strata's
 own `models list` (or `launch --plan`, which downloads nothing) says what is
-there. A row is kept only when its `component_status` is `present`, so a leftover
-run config whose weights were deleted is not offered as a model to load; the
-engine's own output still lists it, which makes
+there. A row is kept only when its `component_status` is `present`, so a
+leftover run config whose weights were deleted is not offered as a model to
+load; the engine's own output still lists it, which makes
 `strata models list --output json` the way to compare what the engine knows with
-what PAIR offers. Note that the two Strata commands that name models do not
-always agree on
-the name: on a host whose run configs were made by the desktop app, `models list`
-reports short tags (`iq3_s`) while the record of a running instance names the
-model canonically (`qwen3.8-flash-next-unsloth-ud-iq3_xxs`). PAIR reports each as
-the engine gives it, so a model it reports as loaded is not necessarily one of
-the listed ids.
+what PAIR offers. That filter is strict in one direction worth remembering: the
+manifest names the field, so a Strata that renames or stops reporting
+`component_status` leaves every row unclassifiable and PAIR's Strata inventory
+empty while `models list` still names them all. An empty PAIR list beside a full
+`models list` means the two disagree about the field name, not that the machine
+has no models; the debug line `engine model list rows excluded by result.match`
+names the rows and the value it judged. Note that the two Strata commands that
+name models do not always agree on the name: on a host whose run configs were
+made by the desktop app, `models list` reports short tags (`iq3_s`) while the
+record of a running instance names the model canonically
+(`qwen3.8-flash-next-unsloth-ud-iq3_xxs`). PAIR reports each as the engine gives
+it, so a model it reports as loaded is not necessarily one of the listed ids.
 
 Three manifest mechanisms stand in for the process ownership PAIR does not have:
 

@@ -130,7 +130,8 @@ loading is provided by the PAIR proxy endpoint.
   successful **empty** inventory, not an unknown one. The desktop parses the raw
   `engine:action list_models` result for the local engine's own model list and
   applies the same exclusion, so the manifest filter and that parser change
-  together.
+  together. The manifest names the field, so an engine that stops reporting it
+  yields an empty inventory rather than an unfiltered one.
 - The bundled llama.cpp launch fixes `--sleep-idle-seconds 300`: after five
   minutes without inference work, a loaded model releases its model and
   KV-cache memory and wakes on the next request. The router child remains alive

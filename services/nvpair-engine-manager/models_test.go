@@ -122,6 +122,92 @@ func TestExtractStringsResult_AllRowsExcludedByMatchIsAKnownEmptyInventory(t *te
 	assert.Empty(t, got)
 }
 
+// A row the row filter vouched for must still name itself. An engine whose rows
+// pass the filter and carry no usable identifier was not read successfully: the
+// inventory is unknown, not "this engine has no models". Without the identifier
+// the list cannot be routed to, so calling that authoritative empty would hide
+// the engine from peers rather than report it unreadable.
+func TestExtractStringsResult_RowsThatPassMatchButNameNothingAreNotAnInventory(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{"no id field", `{"models":[{"id":"gone","component_status":"missing"},{"component_status":"present"}]}`},
+		{"empty id", `{"models":[{"id":"gone","component_status":"missing"},{"id":"","component_status":"present"}]}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := extractStringsResult(
+				json.RawMessage(tc.raw),
+				&ActionResult{Array: "models", Field: "id",
+					Match: &ResultMatch{Field: "component_status", In: []string{"present"}}},
+				"strata",
+			)
+			assert.False(t, ok, "rows that name nothing must remain unknown, got %v", got)
+			assert.Nil(t, got, "unknown must not return model names")
+		})
+	}
+}
+
+// The debug line naming excluded rows is the only answer to "where did my model
+// go", so each shape of excluded row has to say something true about why.
+func TestMatchRowLabel_NamesEachExcludedRowByWhatWasJudged(t *testing.T) {
+	strataSpec := &ActionResult{Array: "models", Field: "id",
+		Match: &ResultMatch{Field: "component_status", In: []string{"present"}}}
+	lmstudioSpec := &ActionResult{Array: "models", Field: "key",
+		Match: &ResultMatch{Field: "loaded_instances", Nonempty: true}}
+	tests := []struct {
+		name string
+		spec *ActionResult
+		raw  string
+		want string
+	}{
+		{
+			name: "string filter reports the value it judged",
+			spec: strataSpec,
+			raw:  `{"id":"inkling-2-mini","component_status":"missing"}`,
+			want: "inkling-2-mini component_status=missing",
+		},
+		{
+			name: "null is not a status",
+			spec: strataSpec,
+			raw:  `{"id":"gone","component_status":null}`,
+			want: "gone component_status=unclassifiable",
+		},
+		{
+			name: "a wrong-typed value is not a status",
+			spec: strataSpec,
+			raw:  `{"id":"gone","component_status":2}`,
+			want: "gone component_status=unclassifiable",
+		},
+		{
+			name: "a row without the identifier field is still named",
+			spec: strataSpec,
+			raw:  `{"component_status":"missing"}`,
+			want: "<no id> component_status=missing",
+		},
+		{
+			name: "array filter reports the entry count, not the array's contents",
+			spec: lmstudioSpec,
+			raw:  `{"key":"phi-3","loaded_instances":[]}`,
+			want: "phi-3 loaded_instances=0 entries",
+		},
+		{
+			name: "null is not an empty array either",
+			spec: lmstudioSpec,
+			raw:  `{"key":"phi-3","loaded_instances":null}`,
+			want: "phi-3 loaded_instances=unclassifiable",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var row map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(tc.raw), &row))
+			assert.Equal(t, tc.want, matchRowLabel(row, tc.spec))
+		})
+	}
+}
+
 func TestExtractStringsResult_DistinguishesEmptyFromUnknown(t *testing.T) {
 	spec := &ActionResult{Array: "models", Field: "key"}
 	got, ok := extractStringsResult(json.RawMessage(`{"models":[]}`), spec, "lmstudio")

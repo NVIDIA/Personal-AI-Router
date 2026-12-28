@@ -171,6 +171,17 @@ func TestStrataManifest_DeclaresCommandLifecycleAndGuardedModelOps(t *testing.T)
 	require.NotNil(t, list.Result)
 	assert.Equal(t, "models", list.Result.Array)
 	assert.Equal(t, "id", list.Result.Field)
+	// The run-config list must carry the file-state filter. A model whose weights
+	// were deleted is still listed by Strata, and offering it makes Load a
+	// re-download. The desktop parses the same command's raw output and applies
+	// the same rule (desktop/src/electron/service-bridge/modular-supervisor.ts
+	// parseListModelNames), so this field name is the contract between the two.
+	// Pinned here rather than only in the cross-process test, which skips on the
+	// CI hosts where Strata ships for neither platform.
+	require.NotNil(t, list.Result.Match,
+		"Strata's model list must drop rows the engine does not report present")
+	assert.Equal(t, "component_status", list.Result.Match.Field)
+	assert.Equal(t, []string{"present"}, list.Result.Match.In)
 
 	require.NotNil(t, manifest.Actions["loaded_models"].HTTP)
 	assert.Equal(t, "/v1/models", manifest.Actions["loaded_models"].HTTP.Path)
