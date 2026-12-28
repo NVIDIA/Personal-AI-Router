@@ -53,6 +53,10 @@ type proxyProcess struct {
 	// (including "ready") so the broker can forward its event stream.
 	onNotify func(method string, params json.RawMessage)
 
+	// All facades share one run ID. The read pump learns it from the first
+	// workload and the supervisor reads it only after Done closes.
+	workloadRunID string
+
 	// relayDir is the broker's LAN directory. When a facade sends a
 	// discovery:subscribe, the broker subscribes it here and pushes
 	// discovery:nodes snapshots back down for that facade's routing set. nil
@@ -152,10 +156,11 @@ func startProxy(name, binaryPath, logLevel string, relayDir *relay.Directory, on
 		relayDir: relayDir,
 	}
 
-	go pp.peer.Serve(nil, pp.handleNotify)
 	go func() {
+		// Drain final workload notifications before Wait closes StdoutPipe
+		// and before the supervisor decides which jobs were interrupted.
+		pp.peer.Serve(nil, pp.handleNotify)
 		_ = cmd.Wait()
-		pp.peer.Close()
 		// Every facade's subscription goes, not just one: the process is gone,
 		// so a surviving registration would push snapshots at a closed peer.
 		pp.subMu.Lock()
@@ -183,6 +188,16 @@ func startProxy(name, binaryPath, logLevel string, relayDir *relay.Directory, on
 // rather than trusting a bare method to have come from the engine it expected.
 func (p *proxyProcess) handleNotify(method string, params json.RawMessage) {
 	engine, bare := engines.SplitAddressedMethod(method)
+	if p.workloadRunID == "" && proxyWorkloadMethods[bare] {
+		var event struct {
+			WorkloadInfo struct {
+				RunID string `json:"runId"`
+			} `json:"workloadInfo"`
+		}
+		if json.Unmarshal(params, &event) == nil {
+			p.workloadRunID = event.WorkloadInfo.RunID
+		}
+	}
 	if bare == "ready" {
 		var rp proxyReadyParams
 		if err := json.Unmarshal(params, &rp); err != nil {

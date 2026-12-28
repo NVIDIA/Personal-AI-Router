@@ -1,22 +1,24 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Cross-process tests for the two identity/anti-entropy guarantees the
+// Cross-process tests for the identity and recovery guarantees the
 // workload store + workload-manager must uphold:
 //
 //   - Cross-engine identity: Ollama and LM Studio each begin their request
 //     counter at 1, so two concurrent cross-engine jobs both mint workload id
 //     "1". They must remain DISTINCT records all the way to the client stream
 //     ((origin,engine,runId,id) key), not collapse into one.
+//
 //   - Rehydration on restart: when the supervised workload-manager crashes and
 //     the supervisor respawns it, the broker replays its still-active local
 //     workloads so the fresh manager can keep re-asserting them to peers. Kill
 //     the manager mid-flight and assert a discovered peer hears the active
 //     workload again from the restarted process.
 //
-// Both drive the real binaries TestMain builds. Test B needs mDNS (it
-// advertises a stub peer over zeroconf), so it runs outside the network
-// sandbox.
+//   - Proxy crash: a replacement proxy cannot finish its predecessor's jobs.
+//
+// These drive the real binaries TestMain builds. Manager rehydration uses
+// mDNS to advertise a stub peer, so it runs outside the network sandbox.
 package tests
 
 import (
@@ -145,6 +147,77 @@ func TestWorkloadIdentity_DistinguishesEnginesAcrossProcesses(t *testing.T) {
 
 	require.Equal(t, engineIDs["lmstudio"], engineIDs["ollama"], "expected the two proxies to collide on one workload id (both counters start at 1)")
 	t.Logf("cross-engine OK: ollama and lmstudio both tracked distinct workloads sharing id %q", engineIDs["ollama"])
+}
+
+func TestBroker_FailsRunningWorkloadWhenProxyCrashes(t *testing.T) {
+	if portBusy(11435) {
+		t.Skip("Ollama proxy port 11435 is in use")
+	}
+
+	// Flush one chunk to commit the inference. Hold the response open so
+	// the proxy cannot send its normal terminal event before it dies.
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := io.Copy(io.Discard, r.Body)
+		assert.NoError(t, err)
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, err = io.WriteString(w, `{"done":false}`+"\n")
+		assert.NoError(t, err)
+		assert.NoError(t, http.NewResponseController(w).Flush())
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	}))
+	t.Cleanup(engine.Close)
+
+	stdin, msgs, stderr, cleanup := startBrokerWith(t, "--proxy-path", proxyBin, "--proxy-engines", "ollama")
+	t.Cleanup(cleanup)
+	waitForMethod(t, msgs, "app:ready", 10*time.Second)
+	port := waitProxyReady(t, stdin, msgs, 15*time.Second)
+	pid := mustPid(t, waitForStderr(t, stderr, proxyPidRe, 10*time.Second))
+	callBrokerRPC(t, stdin, msgs, 1, "workloads:subscribe", nil)
+	callBrokerRPC(t, stdin, msgs, 2, "ollama-proxy:node/add-manual", map[string]any{
+		"id": "fake-ollama", "host": "127.0.0.1", "port": portOfURL(t, engine.URL),
+		"addresses": []string{"127.0.0.1"}, "models": []string{"crash-test"},
+	})
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d/api/chat", port),
+		"application/json", strings.NewReader(`{"model":"crash-test","messages":[]}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var running wlParams
+	for {
+		msg := waitForMethod(t, msgs, "workloads:upsert", 5*time.Second)
+		require.NoError(t, json.Unmarshal(msg.Params, &running))
+		if running.WorkloadInfo.State != "queued" {
+			break
+		}
+	}
+	require.Equal(t, "running", running.WorkloadInfo.State)
+	require.Equal(t, "crash-test", running.WorkloadInfo.Model)
+
+	proxy, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	defer proxy.Release()
+	require.NoError(t, proxy.Kill())
+	restarted := mustPid(t, waitForStderr(t, stderr, proxyPidRe, 15*time.Second))
+	require.NotEqual(t, pid, restarted)
+
+	want := running.WorkloadInfo
+	want.State = "failed"
+	failed := waitForWorkloadEvent(t, msgs, "workloads:upsert", want.ID, 5*time.Second)
+	require.Equal(t, want, failed.WorkloadInfo)
+
+	snapshot := callRPC(t, stdin, msgs, "workloads:get-initial", nil, 5*time.Second)
+	require.Nil(t, snapshot.Error)
+	var result struct {
+		Workloads []wlInfo `json:"workloads"`
+	}
+	require.NoError(t, json.Unmarshal(snapshot.Result, &result))
+	require.Equal(t, []wlInfo{want}, result.Workloads)
 }
 
 // TestWorkloadManagerRehydratesActiveWorkloadOnRestart drives the rehydration

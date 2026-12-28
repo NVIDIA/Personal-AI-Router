@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -26,6 +27,75 @@ func storeIncoming(t *testing.T, id, origin, engine, runID, state, scheduledOn s
 	require.NoError(t, err)
 	in, _ := workloadstore.ParseIncoming(b)
 	return in
+}
+
+func TestProxyCrash_FailsOnlyUnfinishedJobsFromThatRun(t *testing.T) {
+	b := &Broker{workloads: workloadstore.New(), nodeID: "host"}
+	proxy := &proxyProcess{onNotify: b.routeProxyWorkload}
+	b.setLMStudioProxy(proxy)
+	proxy.handleNotify("workload:submitted", json.RawMessage(`{"workloadInfo":{
+		"id":"1","engine":"lmstudio","runId":"r1","model":"m","state":"queued","createdAt":1,"seq":1
+	}}`))
+	peer := storeIncoming(t, "1", "peer", "lmstudio", "r1", "running", "host")
+	otherRun := storeIncoming(t, "1", "host", "lmstudio", "r2", "running", "host")
+	require.True(t, b.workloads.Apply(peer))
+	require.True(t, b.workloads.Apply(otherRun))
+	require.True(t, b.workloads.Apply(storeIncoming(t, "2", "host", "lmstudio", "r1", "completed", "peer")))
+	require.Len(t, b.workloads.ActiveSnapshot(), 3)
+
+	sup := &supervisor{}
+	b.configureProxySupervisorCallbacks(sup)
+	sup.onCrash(1)
+
+	active := b.workloads.ActiveSnapshot()
+	require.Len(t, active, 2)
+	require.ElementsMatch(t, []json.RawMessage{peer.Info, otherRun.Info}, active)
+	completed, ok := b.workloads.Get("host", "2")
+	require.True(t, ok)
+	require.Equal(t, "completed", completed.State)
+}
+
+func TestProxyCrash_PublishesFailureEvenAfterInferredNodeLoss(t *testing.T) {
+	b := &Broker{workloads: workloadstore.New(), nodeID: "host"}
+	proxy := &proxyProcess{onNotify: b.routeProxyWorkload}
+	b.setProxy(proxy)
+	proxy.handleNotify("workload:started", json.RawMessage(`{"workloadInfo":{
+		"id":"1","engine":"ollama","runId":"r1","model":"m","state":"running",
+		"scheduledOn":"peer","createdAt":1,"startedAt":2,"seq":3
+	}}`))
+	b.failWorkloadsForNode("peer", "peer")
+	before, ok := b.workloads.Get("host", "1")
+	require.True(t, ok)
+	require.True(t, before.Inferred)
+
+	var scheduler bytes.Buffer
+	b.setScheduler(&rpcWorker{peer: NewPeer(NewCodec(&scheduler))})
+	writer := &nodeInfoFrameWriter{frames: make(chan []byte, 2)}
+	b.setWorkloadMgr(&workloadManagerProcess{stdin: writer})
+
+	sup := &supervisor{}
+	b.configureProxySupervisorCallbacks(sup)
+	sup.onCrash(1)
+
+	job, ok := b.workloads.Get("host", "1")
+	require.True(t, ok)
+	require.False(t, job.Inferred)
+	require.Equal(t, "failed", job.State)
+	require.Positive(t, job.CompletedAt)
+	var info struct {
+		Seq   int64  `json:"seq"`
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(job.Info, &info))
+	require.Equal(t, int64(4), info.Seq)
+	require.NotEmpty(t, info.Error)
+	require.Len(t, writer.frames, 1)
+	var broadcast Message
+	require.NoError(t, json.Unmarshal(<-writer.frames, &broadcast))
+	require.Equal(t, "workload:errored", broadcast.Method)
+	update := readSchedulerTestMessage(t, NewCodec(&scheduler))
+	require.Equal(t, "workloads:upsert", update.Method)
+	require.JSONEq(t, string(broadcast.Params), string(update.Params))
 }
 
 // TestActiveLocalReplayFrames verifies the rehydration set the broker replays to

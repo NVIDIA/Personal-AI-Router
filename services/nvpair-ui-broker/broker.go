@@ -3172,6 +3172,17 @@ func (b *Broker) applyWorkloadEvent(method string, params json.RawMessage, infer
 	}
 }
 
+// failProxyWorkloads runs after the proxy's last notification and before
+// respawn. The local origin can now publish a definitive failure to peers.
+func (b *Broker) failProxyWorkloads(runID string) {
+	now := time.Now()
+	for _, wl := range b.workloads.UnfinishedForRun(b.nodeID, runID) {
+		if params := markWorkloadFailed(wl.Info, now, "inference proxy exited unexpectedly", false); params != nil {
+			b.routeProxyWorkload("workload:errored", params)
+		}
+	}
+}
+
 // failWorkloadsForNode marks non-terminal workloads for a node as failed after
 // the scanner's liveness guard declares it offline or its cluster trust is
 // withdrawn. Callers must not use a local scanner crash as evidence of peer loss.
@@ -3224,7 +3235,7 @@ func (b *Broker) failWorkloadsForNode(nodeUUID, nodeName string) {
 	// the node was only briefly unreachable.
 	var failed []json.RawMessage
 	for _, wl := range b.workloads.ActiveForNode(nodeUUID) {
-		if params := markWorkloadFailed(wl.Info, now, errMsg); params != nil {
+		if params := markWorkloadFailed(wl.Info, now, errMsg, true); params != nil {
 			failed = append(failed, params)
 		}
 	}
@@ -3302,7 +3313,7 @@ func (b *Broker) failStaleForeignWorkloads(staleAfter time.Duration) {
 		if name, ok := names[wl.Origin]; ok && name != "" {
 			display = name
 		}
-		params := markWorkloadFailed(wl.Info, now, fmt.Sprintf("node %s stopped reporting this workload", display))
+		params := markWorkloadFailed(wl.Info, now, fmt.Sprintf("node %s stopped reporting this workload", display), true)
 		if params == nil {
 			continue
 		}
@@ -3338,7 +3349,8 @@ func (b *Broker) nodeDisplayNames() map[string]string {
 
 // markWorkloadFailed rewrites a stored workloadInfo into a terminal "failed"
 // transition and wraps it in the workloads:upsert params envelope. It edits
-// the object as generic JSON — setting state/completedAt/error and leaving
+// the object as generic JSON — setting state/completedAt/error, advancing
+// the sequence only for a new event from the origin, and leaving
 // every other field (id, model, engine, originatedFrom, scheduledOn,
 // createdAt, startedAt, requesterId) untouched — so the broker never
 // duplicates the Workload schema. Returns nil if the stored info can't be
@@ -3347,7 +3359,7 @@ func (b *Broker) nodeDisplayNames() map[string]string {
 // It takes a time.Time and converts to epoch ms itself: this is the only place
 // that serializes the Workload wire format, so it is the only place that should
 // know the format's representation. Callers stay in time.Time.
-func markWorkloadFailed(info json.RawMessage, completedAt time.Time, errMsg string) json.RawMessage {
+func markWorkloadFailed(info json.RawMessage, completedAt time.Time, errMsg string, inferred bool) json.RawMessage {
 	var wi map[string]json.RawMessage
 	if err := json.Unmarshal(info, &wi); err != nil {
 		return nil
@@ -3360,6 +3372,12 @@ func markWorkloadFailed(info json.RawMessage, completedAt time.Time, errMsg stri
 	set("state", "failed")
 	set("completedAt", completedAt.UnixMilli())
 	set("error", errMsg)
+	if !inferred {
+		var seq int64
+		if json.Unmarshal(wi["seq"], &seq) == nil {
+			set("seq", seq+1)
+		}
+	}
 	newWI, err := json.Marshal(wi)
 	if err != nil {
 		return nil
