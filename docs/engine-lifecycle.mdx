@@ -232,6 +232,10 @@ successful check if one is known, and gives the next scheduled retry in your
 local time. A previously confirmed update can still appear alongside the
 warning. The warning clears after a successful check.
 
+PAIR offers no update for a llama.cpp server it did not start when that server
+reports no build number, as a build made without Git metadata does. That is not
+a failed check.
+
 If GitHub rate-limits an engine update and PAIR cannot obtain verified release
 metadata, the desktop error dialog shows when you can retry in your local time
 zone, including when you update another node. **Retry** becomes available at

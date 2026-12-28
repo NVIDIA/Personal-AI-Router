@@ -162,6 +162,12 @@ func (e *Executor) CheckLlamaCppUpdate(ctx context.Context) (*EngineUpdateInfo, 
 			}
 			tag, _, _ := strings.Cut(props.BuildInfo, "-")
 			current, err = parseLlamaBuild(tag)
+			if err != nil && s.adopted {
+				// A server PAIR did not start need not report a numbered build:
+				// llama.cpp built without Git metadata reports b0. There is no
+				// release to compare, so there is no offer and no failed check.
+				return nil, nil
+			}
 		} else {
 			current, err = llamaBinaryBuild(ctx, s.binPath)
 		}
