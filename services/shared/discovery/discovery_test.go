@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grandcat/zeroconf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -354,6 +355,76 @@ func TestRun_EmitsAndCloses(t *testing.T) {
 			require.FailNow(t, "timed out", "events seen: %v", got)
 		}
 	}
+}
+
+func TestBrowse_DiscoversPeerWhenTheResolverSendStalls(t *testing.T) {
+	b := New("_nvpair-test._tcp", "local", WithScanTimeout(time.Second))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// The resolver already joined the group. While its own write is blocked,
+	// the independent query can still elicit a reply on the same socket.
+	inbox := make(chan *zeroconf.ServiceEntry, 1)
+	query := func(service, domain string) map[string]bool {
+		assert.Equal(t, "_nvpair-test._tcp", service)
+		assert.Equal(t, "local", domain)
+		peer := zeroconf.NewServiceEntry("studio", service, domain)
+		peer.Port = 14318
+		peer.AddrIPv4 = []net.IP{net.IPv4(192, 0, 2, 1)}
+		inbox <- peer
+		return map[string]bool{"lan": true}
+	}
+	browse := func(scan context.Context, service, domain string, entries chan<- *zeroconf.ServiceEntry) error {
+		defer close(entries)
+		select {
+		case reply := <-inbox:
+			entries <- reply
+			cancel()
+		case <-scan.Done():
+		}
+		return nil
+	}
+
+	seen := b.browseWith(ctx, browse, query)
+	require.Contains(t, seen, "studio")
+	assert.Equal(t, []string{"192.0.2.1"}, seen["studio"].Addresses)
+	assert.Equal(t, 14318, seen["studio"].Port)
+}
+
+func TestBrowse_ReceivesPeersDuringASlowInterfaceQuery(t *testing.T) {
+	b := New("_nvpair-test._tcp", "local", WithScanTimeout(time.Second))
+	for range sendFailureThreshold {
+		b.recordSendOutcomes(map[string]bool{"lan": false})
+	}
+	require.True(t, b.SendFailures()["lan"])
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	received := make(chan struct{})
+	query := func(service, domain string) map[string]bool {
+		close(started)
+		select {
+		case <-received:
+		case <-time.After(2 * time.Second):
+			t.Error("the resolver did not receive the advertisement during the interface query")
+		}
+		return map[string]bool{"lan": true}
+	}
+	browse := func(scan context.Context, service, domain string, entries chan<- *zeroconf.ServiceEntry) error {
+		defer close(entries)
+		select {
+		case <-started:
+			entries <- zeroconf.NewServiceEntry("studio", service, domain)
+			close(received)
+			cancel()
+		case <-scan.Done():
+		}
+		return nil
+	}
+
+	seen := b.browseWith(ctx, browse, query)
+	require.Contains(t, seen, "studio")
+	assert.False(t, b.SendFailures()["lan"], "the scan must record the successful send before returning")
 }
 
 func TestSendMulticastQueryOnInterface_UsesFirstIPv4AndMDNSTarget(t *testing.T) {
