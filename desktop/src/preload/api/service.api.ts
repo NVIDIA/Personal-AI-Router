@@ -23,6 +23,10 @@ export interface IServiceApi {
     getStartup(): Promise<StartupState>
     /** Persist the given keys and write the login item for the one that changed; resolves with the state read back from the OS. */
     setStartup(settings: Partial<StartupSettings>): Promise<StartupState>
+    /** The persisted performance-mode flag, as stored. */
+    getPerformanceMode(): Promise<boolean>
+    /** Persist the performance-mode flag; resolves with the stored value. */
+    setPerformanceMode(enabled: boolean): Promise<boolean>
     openLogFile(): Promise<void>
     openLogDir(): Promise<void>
     openLicense(): Promise<void>
@@ -43,6 +47,10 @@ export const serviceApi: IServiceApi = {
     getStartup: () => invokeAndUnwrap<StartupState>(ipcRenderer.invoke('service:get-startup')),
     setStartup: settings =>
         invokeAndUnwrap<StartupState>(ipcRenderer.invoke('service:set-startup', settings)),
+    getPerformanceMode: () =>
+        invokeAndUnwrap<boolean>(ipcRenderer.invoke('service:get-performance-mode')),
+    setPerformanceMode: enabled =>
+        invokeAndUnwrap<boolean>(ipcRenderer.invoke('service:set-performance-mode', enabled)),
     openLogFile: () => invokeAndUnwrap<void>(ipcRenderer.invoke('service:open-log-file')),
     openLogDir: () => invokeAndUnwrap<void>(ipcRenderer.invoke('service:open-log-dir')),
     openLicense: () => invokeAndUnwrap<void>(ipcRenderer.invoke('service:open-license')),

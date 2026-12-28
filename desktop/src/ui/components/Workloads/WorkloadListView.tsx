@@ -13,6 +13,7 @@ import {
     useFailedWorkloads
 } from '@/ui/stores/workloads.store'
 import WorkloadItemCard from './WorkloadItemCard'
+import { usePerformanceModeStore } from '@/ui/stores/performance-mode.store'
 import JobsFilter from '@/ui/components/JobsFilter'
 import { CONNECTIONS_WIDTH, MAX_HISTORY_ITEMS } from '@/ui/constants/app'
 import type { Workload, WorkloadState } from '@/shared/types/workloads'
@@ -87,6 +88,32 @@ function WorkloadListView({ filter, setFilter }: WorkloadListViewProps) {
         return `${filterKey}-${workloadsKey}`
     }, [filter, currentWorkloads])
 
+    const performanceMode = usePerformanceModeStore(state => state.enabled)
+
+    const listContent = (
+        <Stack className={`min-w-0 min-h-full pt-2`} gap="2" data-workload-list-content>
+            {currentWorkloads.map(workload => {
+                const key = workloadKey(workload.originatedFrom, workload.id)
+                const card = (
+                    <div>
+                        <WorkloadItemCard workload={workload} />
+                    </div>
+                )
+                // Performance mode builds the card without `Flipped` at all:
+                // an orphaned Flipped would still stamp data-flip-* attributes
+                // and register with the library's module-level context every
+                // render, none of it cleaned up while no Flipper exists.
+                return performanceMode ? (
+                    <div key={key}>{card}</div>
+                ) : (
+                    <Flipped key={key} flipId={key}>
+                        {card}
+                    </Flipped>
+                )
+            })}
+        </Stack>
+    )
+
     return (
         <Stack
             className={`min-w-0 w-84 h-full workloads-list-container gradient-column border-r`}
@@ -118,27 +145,19 @@ function WorkloadListView({ filter, setFilter }: WorkloadListViewProps) {
                         options={SCROLLBAR_OPTIONS}
                         defer
                     >
-                        <Flipper flipKey={flipKey} spring="gentle">
-                            {/* Top gap lives on the scrolling content (not the
-                                viewport) so cards clip flush at the divider as
-                                they scroll instead of floating above it. */}
-                            <Stack
-                                className={`min-w-0 min-h-full pt-2`}
-                                gap="2"
-                                data-workload-list-content
-                            >
-                                {currentWorkloads.map(workload => {
-                                    const key = workloadKey(workload.originatedFrom, workload.id)
-                                    return (
-                                        <Flipped key={key} flipId={key}>
-                                            <div>
-                                                <WorkloadItemCard workload={workload} />
-                                            </div>
-                                        </Flipped>
-                                    )
-                                })}
-                            </Stack>
-                        </Flipper>
+                        {/* Performance mode drops the FLIP wrapper: cards snap
+                            into place. Swapping the wrapper in or out remounts
+                            the list subtree once per settings change. */}
+                        {performanceMode ? (
+                            listContent
+                        ) : (
+                            <Flipper flipKey={flipKey} spring="gentle">
+                                {/* Top gap lives on the scrolling content (not
+                                    the viewport) so cards clip flush at the
+                                    divider as they scroll. */}
+                                {listContent}
+                            </Flipper>
+                        )}
                     </OverlayScrollbarsComponent>
                 )}
             </Stack>

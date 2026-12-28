@@ -18,8 +18,10 @@ import {
 } from '@/electron/connector'
 import {
     getModularLogLevel,
+    getPerformanceMode,
     getStartupSettings,
     setModularLogLevel,
+    setPerformanceMode,
     setStartupSettings
 } from '@/electron/config/ui-config'
 import { applyStartupChange, isLoginItemSupported, readLaunchAtLogin } from '@/electron/login-item'
@@ -138,6 +140,18 @@ export function registerServiceIpc(): void {
         const next = setStartupSettings(payload)
         applyStartupChange({ requested: payload, previous, next, registered })
         return startupState()
+    })
+
+    safeHandle('service:get-performance-mode', async (): Promise<boolean> => {
+        return getPerformanceMode()
+    })
+
+    safeHandle('service:set-performance-mode', async (_event, payload): Promise<boolean> => {
+        // The payload crosses IPC, so only a real boolean is a request; anything
+        // else stores the off default. The response reads the store back rather
+        // than echoing the payload for the same reason.
+        setPerformanceMode(payload === true)
+        return getPerformanceMode()
     })
 
     safeHandle('service:open-log-file', async () => {
