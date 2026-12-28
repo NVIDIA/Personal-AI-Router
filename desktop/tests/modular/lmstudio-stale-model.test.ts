@@ -96,6 +96,12 @@ describe('engine model wire formats', () => {
             'no usable model names'
         )
     })
+
+    it('rejects a row the presence marker vouches for but that carries no name', () => {
+        expect(() => parseListModelNames({ models: [{ component_status: 'present' }] })).toThrow(
+            'no usable model names'
+        )
+    })
 })
 
 describe('LM Studio model reconciliation', () => {
