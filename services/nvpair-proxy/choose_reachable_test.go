@@ -4,6 +4,7 @@
 package main
 
 import (
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -151,7 +152,22 @@ func TestTargetURL_FailsOverToAReachableAddress(t *testing.T) {
 // TestNodeCandidatesKeepsPublishedOrder: the node ranked its addresses from
 // evidence no observer has, so routing must try them in that order rather than
 // re-sorting by address class.
+//
+// The local address set is pinned to empty for the test because nodeCandidates
+// rewrites any candidate that is one of this host's own interface IPs to
+// loopback and floats it to the front — real product behavior, but not what
+// this order assertion means to exercise. A GitHub win-x64 runner's Hyper-V
+// adapter once held the fixture address 192.168.240.1, the rewrite fired, and
+// the ordering failed on that host alone. With no candidate able to be local,
+// the test proves the published ranking on any machine.
 func TestNodeCandidates_KeepsPublishedOrder(t *testing.T) {
+	localAddrsMu.RLock()
+	original := make(map[string]bool, len(localAddrs))
+	maps.Copy(original, localAddrs)
+	localAddrsMu.RUnlock()
+	t.Cleanup(func() { setLocalAddrs(original) })
+	setLocalAddrs(map[string]bool{})
+
 	n := Node{
 		ID:        "spark",
 		Port:      11434,
