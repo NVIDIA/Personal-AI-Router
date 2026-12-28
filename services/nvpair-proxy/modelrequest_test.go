@@ -5,7 +5,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"io"
@@ -782,17 +785,75 @@ func TestClusterIngress_PreparesTheRequestedModelOnTheServingNode(t *testing.T) 
 	assert.Equal(t, "org/requested-model", prepared.Model)
 }
 
+// The ingress used to discover an over-cap body only by reading it, so a peer
+// had to upload the whole 32 MiB to be refused — and the check of that refusal
+// failed whenever a CI runner could not move it inside the client's deadline.
+// What the peer declares is enough: it is refused without a single body byte
+// being read, nothing is forwarded, and no model is prepared. The handler is
+// called directly so the assertion cannot depend on how fast a host transfers.
+// TestClusterIngress_PreparesTheRequestedModelOnTheServingNode keeps covering
+// the same ingress over a real mTLS listener.
 func TestClusterIngress_RejectsOversizedRequestsBeforeModelPreparation(t *testing.T) {
-	caller, ingressURL, preparations := modelRequestCluster(t)
-	client := &http.Client{Transport: caller.host.candidateTransport(candidate{peerUUID: "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2"}), Timeout: 5 * time.Second}
-	body := `{"model":"org/requested-model","messages":[]}` + strings.Repeat(" ", maxInferenceBodyBytes)
-
-	response, err := client.Post(ingressURL+"/v1/chat/completions", "application/json", strings.NewReader(body))
-
+	callerDir, servingDir := t.TempDir(), t.TempDir()
+	clustertrusttest.Join(t, callerDir, "cluster", "e06b1ef9-9e59-43e7-8658-49a60a74e7f7")
+	clustertrusttest.Join(t, servingDir, "cluster", "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2")
+	pin := func(destination, source, id string) {
+		t.Helper()
+		certificate, err := os.ReadFile(filepath.Join(source, "node.crt"))
+		require.NoError(t, err)
+		raw, err := json.Marshal(map[string]string{"nodeUuid": id, "certPem": string(certificate)})
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Join(destination, "trusted"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(destination, "trusted", id+".json"), raw, 0o600))
+	}
+	pin(servingDir, callerDir, "e06b1ef9-9e59-43e7-8658-49a60a74e7f7")
+	pin(callerDir, servingDir, "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2")
+	callerCertificate, err := os.ReadFile(filepath.Join(callerDir, "node.crt"))
 	require.NoError(t, err)
-	defer func() { assert.NoError(t, response.Body.Close()) }()
-	assert.Equal(t, http.StatusRequestEntityTooLarge, response.StatusCode)
+	callerBlock, _ := pem.Decode(callerCertificate)
+	require.NotNil(t, callerBlock, "the cluster fixture must hand out a PEM certificate")
+	callerLeaf, err := x509.ParseCertificate(callerBlock.Bytes)
+	require.NoError(t, err)
+
+	// A forwarded oversized request would reach the local backend, so a hit
+	// here records the failure without logging after the test has finished.
+	var forwarded atomic.Bool
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded.Store(true)
+	}))
+	t.Cleanup(native.Close)
+	serving, preparations := modelRequestFacade(t, native.URL, "")
+	serving.host.mesh = clustertrust.Open(servingDir)
+
+	body := &blockingBodyReader{release: make(chan struct{})}
+	t.Cleanup(func() { close(body.release) })
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", body)
+	request.ContentLength = maxInferenceBodyBytes + 1
+	request.Header.Set("Content-Type", "application/json")
+	// The ingress authorizes the caller from the certificate the handshake
+	// verified, so presenting the pinned caller leaf is what clears that gate.
+	request.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{callerLeaf}}
+	recorder := httptest.NewRecorder()
+	handled := make(chan struct{})
+	go func() {
+		defer close(handled)
+		serving.handleClusterIngress(recorder, request)
+	}()
+
+	select {
+	case <-handled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the ingress waited for the declared body instead of answering from its size")
+	}
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
+	var payload map[string]string
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	assert.Equal(t, "request body exceeds 32 MiB limit", payload["error"])
+	assert.Equal(t, "request-body", payload["code"])
+	assert.Equal(t, 0, body.reads, "refusing a declared size must not consume the body")
 	assert.Empty(t, preparations.requests)
+	assert.False(t, forwarded.Load())
 }
 
 func TestLocalModelInventory_RestoresCachedRoutesImmediatelyAfterEnabling(t *testing.T) {
