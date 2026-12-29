@@ -231,9 +231,13 @@ type Executor struct {
 	updateNoticesChanged chan struct{}
 	githubReleases       map[string]*cachedGitHubRelease
 	githubLimit          githubRateLimit
-	engines              map[string]*engineState
-	modelScope           *http.Server
-	modelScopeURL        string
+	// modelCache shares concurrent model-inventory sweeps and reuses
+	// read-only CLI list results, so cluster fan-in never re-asks the same
+	// question with a fresh subprocess (see modelscache.go).
+	modelCache    *modelCache
+	engines       map[string]*engineState
+	modelScope    *http.Server
+	modelScopeURL string
 }
 
 func NewExecutor(reg *Registry, reporter *Reporter, emit func(string, any), baseDir string) *Executor {
@@ -255,6 +259,7 @@ func NewExecutor(reg *Registry, reporter *Reporter, emit func(string, any), base
 		loadedPoke:          make(chan struct{}, 1),
 		githubReleases:      make(map[string]*cachedGitHubRelease),
 		engines:             make(map[string]*engineState),
+		modelCache:          newModelCache(),
 	}
 }
 

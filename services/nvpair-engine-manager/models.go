@@ -104,7 +104,15 @@ func (e *Executor) ModelsResult(ctx context.Context) ModelsResult {
 
 // modelsResult also reports a canceled sweep to HTTP callers, which must not
 // replace a peer's last-good inventory with a successful partial response.
+// Concurrent callers, and callers arriving within modelsSweepShare of a
+// completed sweep, share one sweep instead of each spawning fresh engine
+// queries: the watcher tick, this node's scanner, and every peer's scanner
+// otherwise pile up subprocesses asking the same question at once.
 func (e *Executor) modelsResult(ctx context.Context) (ModelsResult, error) {
+	return e.modelCache.sweep(ctx, e.runModelsSweep)
+}
+
+func (e *Executor) runModelsSweep(ctx context.Context) (ModelsResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
 

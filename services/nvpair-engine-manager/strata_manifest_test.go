@@ -342,3 +342,19 @@ func TestStrataManifest_PinsAppHostGatewayProbe(t *testing.T) {
 		})
 	}
 }
+
+// TestStrataManifest_CachesTheListModelsInventory pins the knob that
+// silences the field report of loaded Linux nodes cold-starting the Strata
+// CLI every few seconds: this disk inventory changes only on pull/delete,
+// so one CLI run per minute plus an immediate re-ask after such an action
+// is the whole answer.
+func TestStrataManifest_CachesTheListModelsInventory(t *testing.T) {
+	reg := NewRegistry()
+	require.NoError(t, reg.LoadFS(bundledManifests, "manifests"))
+	manifest, ok := reg.Get("strata")
+	require.True(t, ok, "no bundled strata manifest")
+	require.Equal(t, 60, manifest.Actions["list_models"].CacheTTLSeconds,
+		"the downloaded inventory must reuse one CLI run for a minute, not re-spawn per poll")
+	assert.Zero(t, manifest.Actions["loaded_models"].CacheTTLSeconds,
+		"what the instance serves right now must never be answered from the cache")
+}

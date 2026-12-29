@@ -114,6 +114,14 @@ func (e *Executor) dispatchAction(ctx context.Context, st *engineState, engine, 
 		return e.runHFCacheAction(ctx, st, engine, act, params)
 	}
 	if len(act.Cmd) > 0 {
+		if act.CacheTTLSeconds > 0 {
+			// A read-only list action may reuse its answer: a disk
+			// inventory does not change between two questions unless a
+			// list-changing action poked the cache in between.
+			return e.modelCache.cmdResult(engine, action, port, params,
+				time.Duration(act.CacheTTLSeconds)*time.Second,
+				func() (json.RawMessage, error) { return e.runCmdAction(ctx, st, act, port, params) })
+		}
 		return e.runCmdAction(ctx, st, act, port, params)
 	}
 	if !running {

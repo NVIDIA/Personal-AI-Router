@@ -474,6 +474,22 @@ platform that declares the rule. `reason` is shown to the user. Validation
 requires a known format and a reason. The bundled vLLM manifest declares it for
 `darwin/arm64` only.
 
+An optional **`cache_ttl_seconds`** reuses the action's raw reply for that
+many seconds, so repeated inventory questions do not re-spawn a slow CLI.
+Declare it on a disk inventory that changes only through pull and delete —
+Strata's `list_models` declares 60, because its CLI cold-starts a Python
+interpreter and stats every model file, while every node's watcher and every
+peer's scanner ask what the node has. An action that can change a model list
+(load, unload, pull, delete, a chat that JIT-loads) invalidates every cached
+list at once, so an operation made through PAIR is visible to the very next
+question however young the cache is; the TTL only bounds staleness from a
+change made outside PAIR. Validation rejects the field on any action other
+than the read-only list actions (`list_models`, `list_downloaded`,
+`loaded_models`): a cached reply from a state-changing action would lie about
+what just happened. Do not declare it on `loaded_models` even though
+validation allows it — residency is exactly what consumers poll for, and an
+HTTP answer is cheap.
+
 An optional **`restart_after`** restarts the engine once the action succeeds.
 Declare it on an action that changes state the engine only reads at startup:
 LM Studio's `delete_model` removes the files, but its server answers

@@ -473,6 +473,12 @@ type Action struct {
 	// and keep running, but stopping it frees all of its GPU memory. Only
 	// unload_model may set it.
 	StopEngine bool `json:"stop_engine,omitempty"`
+	// CacheTTLSeconds reuses the action's raw result for this many seconds, so
+	// repeated inventory questions never re-spawn a slow CLI. Only the
+	// read-only list actions may set it (see residencyNeutralActions: they
+	// can never change a model list), and an action that does change one
+	// invalidates the cache at once.
+	CacheTTLSeconds int `json:"cache_ttl_seconds,omitempty"`
 	// ProgressProtocol selects a narrowly defined streaming adapter for an
 	// asynchronous pull HTTP action. Empty keeps the ordinary response-stream
 	// behavior; named protocols are validated so a typo cannot silently fall
@@ -1370,6 +1376,12 @@ func (a *Action) validate(name string) error {
 	}
 	if kinds != 1 {
 		return fmt.Errorf("action %q: exactly one of http, cmd, remove_path, hf_cache, launch_model, hf_pull, or stop_engine is required", name)
+	}
+	if a.CacheTTLSeconds < 0 {
+		return fmt.Errorf("action %q: cache_ttl_seconds must not be negative", name)
+	}
+	if a.CacheTTLSeconds > 0 && !residencyNeutralActions[name] {
+		return fmt.Errorf("action %q: cache_ttl_seconds is only valid on a read-only list action", name)
 	}
 	if a.StopEngine && name != "unload_model" {
 		return fmt.Errorf("action %q: stop_engine belongs to unload_model", name)

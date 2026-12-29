@@ -407,6 +407,12 @@ queries. If that time expires or a status check cannot complete, this RPC can
 return a partial list. `GET /v1/models` instead returns 503 in those cases, so
 peers keep their previous model list. If only one engine's model-list action
 fails, the HTTP response still includes results from engines that succeeded.
+Concurrent callers share one live sweep instead of each starting another —
+the watcher tick, this node's scanner, and every peer's scanner otherwise
+pile up a CLI subprocess each. A completed action that can change a model
+list invalidates both a still-running sweep (it predated the change) and any
+`cache_ttl_seconds` CLI cache, so that action's effect is visible to the very
+next question.
 
 Pinned peers can subscribe to `GET /v1/engine-settings/events?include=update-notices`.
 In addition to the settings snapshots and heartbeats, the stream sends

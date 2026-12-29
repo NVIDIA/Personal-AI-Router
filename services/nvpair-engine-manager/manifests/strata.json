@@ -69,8 +69,9 @@
   },
   "actions": {
     "list_models": {
-      "description": "List Strata's installed model run configs (ids are Strata's model tags, such as qwen3.8-flash-next-q2_0), keeping only rows whose model files the engine reports present. Needs no running engine.",
+      "description": "List Strata's installed model run configs (ids are Strata's model tags, such as qwen3.8-flash-next-q2_0), keeping only rows whose model files the engine reports present. Needs no running engine. This is the engine's disk inventory: it changes only when a model is pulled or deleted, so PAIR reuses the answer for a minute instead of cold-starting the CLI on every cluster poll, and re-asks at once after its own pull or delete.",
       "cmd": ["{cli}", "models", "list", "--output", "json"],
+      "cache_ttl_seconds": 60,
       "result": {
         "array": "models",
         "field": "id",
