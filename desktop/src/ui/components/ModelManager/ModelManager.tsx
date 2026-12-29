@@ -172,7 +172,10 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
         [caps?.hasModelSearchOnlyWhenRunning]
     )
     const supportsSearch = useMemo(
-        () => caps !== undefined && (!hasModelSearchOnlyWhenRunning || canManageModels),
+        () =>
+            caps !== undefined &&
+            !caps.detectedOnly &&
+            (!hasModelSearchOnlyWhenRunning || canManageModels),
         [caps, hasModelSearchOnlyWhenRunning, canManageModels]
     )
 

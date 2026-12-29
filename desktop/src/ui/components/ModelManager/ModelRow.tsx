@@ -43,6 +43,10 @@ function ModelRowInner({
 
     const actionItems = useMemo(() => {
         const items: { id: string; children: string; disabled?: boolean; danger?: boolean }[] = []
+        // A detected-only engine (Basalt-Ampere) manages no model store: its models
+        // come from the engine's own config, so PAIR offers no model actions at all
+        // and the row renders no action menu.
+        if (capabilities.detectedOnly) return items
         // A command is already in flight for this model -- lock the whole menu so
         // the user cannot fire a second conflicting op before it resolves.
         const busy = !isRunning || pendingAction !== undefined
@@ -72,6 +76,7 @@ function ModelRowInner({
         }
         return items
     }, [
+        capabilities.detectedOnly,
         capabilities.hasEject,
         capabilities.hasDeleteModel,
         capabilities.deleteBlockedWhileLoaded,

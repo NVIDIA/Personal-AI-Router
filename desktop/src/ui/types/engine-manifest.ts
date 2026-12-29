@@ -57,4 +57,11 @@ export interface EngineCaps {
      * hub config here. Presence doubles as the truthy flag for the hub source selector.
      */
     engineHub?: EngineHubConfig
+    /**
+     * When true, PAIR only detects the engine and adopts an already-running server:
+     * it never installs, stops, or manages the engine's models. The UI hides every
+     * lifecycle and model operation the backend would refuse (no Load/Eject/Delete,
+     * no Add model, no install affordance, no start/stop switch).
+     */
+    detectedOnly: boolean
 }

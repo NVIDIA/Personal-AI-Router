@@ -120,14 +120,19 @@ They do not imply a WebSocket connection. Browser clients are not supported.
 - `onSettingsDisconnected(callback)` reports that a node's settings authority
   became unreachable, so its cached snapshot is stale.
 
-`EngineType` currently includes `ollama`, `lm-studio`, `llama-cpp`, and `vllm`.
-vLLM serves one model per process, so `unloadModel` (Eject) stops the engine,
+`EngineType` currently includes `ollama`, `lm-studio`, `llama-cpp`, `vllm`, and
+`basalt-ampere`. vLLM serves one model per process, so `unloadModel` (Eject) stops the engine,
 which frees its GPU memory, and `loadModel` on a stopped engine starts it. Its model
 list is the Hugging Face cache, which stays available while the engine is stopped, `deleteModel` removes a cached model (not the one
 loaded in vLLM; deleting an ejected or stopped vLLM's model leaves it with no model
 selected until `loadModel` picks one), `pullModel` downloads a Hugging Face repo into
 that cache (no running engine needed), and `loadModel` on a cached model switches
 the served model by restarting vLLM on it.
+
+Basalt-Ampere is detected-only: PAIR adopts a running Basalt server but never
+installs, stops, or owns its model store. `loadModel`, `unloadModel`, `deleteModel`, and
+`pullModel` all refuse Basalt's models — the engine's models come from Basalt's own
+configuration. `searchHub` serves no catalog for Basalt-Ampere.
 `searchHub(engineType, nodeId, query?)` serves Ollama's locked local catalog,
 cached live Hugging Face catalogs for LM Studio and vLLM, and llama.cpp's
 catalog from the node's selected download source. For a peer's llama.cpp

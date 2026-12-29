@@ -16,19 +16,26 @@ import { gatewayEndpointDisplayUrl } from '@/ui/utils/gateway-inference-paths'
 
 describe('engine identity', () => {
     it('enables llama.cpp workflows on every platform', () => {
-        expect(EngineTypes).toEqual(['ollama', 'lm-studio', 'llama-cpp', 'vllm'])
-        expect(EnabledEngineTypes).toEqual(['ollama', 'lm-studio', 'llama-cpp', 'vllm'])
+        expect(EngineTypes).toEqual(['ollama', 'lm-studio', 'llama-cpp', 'vllm', 'basalt-ampere'])
+        expect(EnabledEngineTypes).toEqual([
+            'ollama',
+            'lm-studio',
+            'llama-cpp',
+            'vllm',
+            'basalt-ampere'
+        ])
         expect(getWelcomeEngineCandidates('Windows')).toContain('llama-cpp')
         expect(getWelcomeEngineCandidates('MacOS')).toContain('llama-cpp')
         expect(getWelcomeEngineCandidates('Linux')).toContain('llama-cpp')
     })
 
-    it('preselects every engine during onboarding', () => {
+    it('preselects every installable engine during onboarding', () => {
         expect(WELCOME_ENGINE_DEFAULT_SELECTED).toEqual({
             ollama: true,
             'lm-studio': true,
             'llama-cpp': true,
-            vllm: true
+            vllm: true,
+            'basalt-ampere': false
         })
     })
 
@@ -65,12 +72,40 @@ describe('engine identity', () => {
         expect(isEngineType('llama-cpp')).toBe(true)
     })
 
+    it('maps Basalt-Ampere to its wire id and detected-only capabilities', () => {
+        expect(EngineManagerNames['basalt-ampere']).toBe('basaltampere')
+        expect(engineManagerName('basalt-ampere')).toBe('basaltampere')
+        expect(engineTypeFromManagerName('basaltampere')).toBe('basalt-ampere')
+        expect(isEngineType('basalt-ampere')).toBe(true)
+        expect(EngineDisplayNames['basalt-ampere']).toBe('Basalt-Ampere')
+        // Basalt-Ampere is detected-only: PAIR adopts a running server but never
+        // installs, stops, or owns its model store. No install, no model ops.
+        expect(EngineCapabilities['basalt-ampere']).toMatchObject({
+            hasEject: false,
+            hasInstall: [],
+            hasEnginePort: true,
+            hasModelSearchOnlyWhenRunning: false,
+            hasDeleteModel: false,
+            detectedOnly: true
+        })
+        // Detected-only engines have no vendor docs/download page to link.
+        expect(EngineDefaultLinks['basalt-ampere']).toEqual({ docsUrl: '', installUrl: '' })
+        // Detected-only engines are never welcome install candidates.
+        expect(getWelcomeEngineCandidates('Linux')).not.toContain('basalt-ampere')
+        expect(getWelcomeEngineCandidates('Windows')).not.toContain('basalt-ampere')
+        expect(getWelcomeEngineCandidates('MacOS')).not.toContain('basalt-ampere')
+    })
+
     it('provides complete display metadata and capabilities', () => {
         for (const engineType of EngineTypes) {
             expect(EngineDisplayNames[engineType]).toBeTruthy()
-            expect(EngineDefaultLinks[engineType].docsUrl).toMatch(/^https:\/\//)
-            expect(EngineDefaultLinks[engineType].installUrl).toMatch(/^https:\/\//)
             expect(EngineCapabilities[engineType]).toBeDefined()
+            // Installable engines point at vendor docs and a download page. A
+            // detected-only engine has neither: its users bring their own install.
+            if (EngineCapabilities[engineType].hasInstall.length > 0) {
+                expect(EngineDefaultLinks[engineType].docsUrl).toMatch(/^https:\/\//)
+                expect(EngineDefaultLinks[engineType].installUrl).toMatch(/^https:\/\//)
+            }
         }
 
         expect(EngineDisplayNames['llama-cpp']).toBe('llama.cpp')

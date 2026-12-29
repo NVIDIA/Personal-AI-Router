@@ -13,6 +13,13 @@ import type { EngineProgress, ModelItemStatus } from '@/shared/types/engines'
 import type { BackendInfo, ModelItem } from '@/ui/types/engine-info'
 import { useEngineProgressStore } from '@/ui/stores/engine-progress.store'
 import { usePendingActionsStore } from '@/ui/stores/pending-actions.store'
+import { EngineCapabilities } from '@/ui/constants/engine-capabilities'
+
+// Engines PAIR manages (install/start/stop/models). Detected-only engines
+// (Basalt-Ampere) have their own describe below: they never offer lifecycle or
+// model-operation controls.
+const managedEngineTypes = EngineTypes.filter(t => !EngineCapabilities[t].detectedOnly)
+const detectedOnlyEngineTypes = EngineTypes.filter(t => EngineCapabilities[t].detectedOnly)
 
 function cachedModel(): ModelItem {
     return {
@@ -62,7 +69,9 @@ describe.each(EngineTypes)('%s model visibility', engineType => {
         expect(html).toContain('Downloaded models unavailable')
         expect(html).not.toContain('No model/weight files downloaded')
     })
+})
 
+describe.each(managedEngineTypes)('%s model visibility (managed)', engineType => {
     it.each(['local-node', 'peer-node'])('shows the start message when stopped on %s', nodeId => {
         const html = renderToStaticMarkup(
             createElement(ModelManager, { backend: engineInfo(engineType), nodeId })
@@ -231,6 +240,45 @@ describe.each(['local-node', 'peer-node'])('vLLM state details on %s', nodeId =>
         expect(html).toContain('No model/weight files downloaded')
         expect(html).not.toContain('org/other-node-model')
     })
+})
+
+describe.each(detectedOnlyEngineTypes)('%s model visibility (detected only)', engineType => {
+    it.each(['local-node', 'peer-node'])(
+        'shows served models without lifecycle or model-operation controls when running on %s',
+        nodeId => {
+            const html = renderToStaticMarkup(
+                createElement(ModelManager, {
+                    backend: engineInfo(engineType, {
+                        processStatus: 'running',
+                        models: [cachedModel()]
+                    }),
+                    nodeId
+                })
+            )
+
+            expect(html).toContain(cachedModel().name)
+            // No action menu: Basalt's models are served by its own config. The
+            // dropdown's aria-label is the marker (`Open <model> actions`).
+            expect(html).not.toContain('actions')
+            // No Add model: PAIR never pulls models for a detected-only engine.
+            expect(html).not.toContain('Add model')
+        }
+    )
+
+    it.each(['local-node', 'peer-node'])(
+        'shows the empty inventory without Add model when running on %s',
+        nodeId => {
+            const html = renderToStaticMarkup(
+                createElement(ModelManager, {
+                    backend: engineInfo(engineType, { processStatus: 'running' }),
+                    nodeId
+                })
+            )
+
+            expect(html).toContain('No model/weight files downloaded')
+            expect(html).not.toContain('Add model')
+        }
+    )
 })
 
 describe('enabled vLLM before model selection', () => {

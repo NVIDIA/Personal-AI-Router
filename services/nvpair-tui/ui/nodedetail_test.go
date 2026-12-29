@@ -2398,6 +2398,15 @@ func TestPullTargetEngine_AcceptsAStoppedEngineThatDownloadsWithoutItsServer(t *
 	test("a running Ollama", engineStatus{Engine: "ollama", Installed: true, Running: true}, "ollama")
 }
 
+// Basalt-Ampere is detected, not managed: PAIR never downloads into it, so it
+// is not the download target even when highlighted and the only engine up.
+func TestPullTargetEngine_NeverChoosesAnEngineThatCannotDownload(t *testing.T) {
+	d := localDetail()
+	d.engines = []engineStatus{{Engine: "basaltampere", DisplayName: "Basalt-Ampere", Installed: true, Running: true}}
+	d.refreshEngines()
+	assert.Equal(t, "", d.pullTargetEngine())
+}
+
 // A vLLM start can download and load for minutes. It is shown as starting,
 // not as not running.
 func TestEngineTable_ShowsAnEngineThatIsStarting(t *testing.T) {

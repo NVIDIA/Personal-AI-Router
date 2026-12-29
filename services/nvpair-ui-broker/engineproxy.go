@@ -44,6 +44,11 @@ const (
 	// command. It still refuses unknown or unowned processes. LM Studio and
 	// llama.cpp; only LM Studio needs automatic compatibility-port takeover.
 	managedEngine
+
+	// detectedOnlyEngine — engine-manager adopts a process that is already
+	// serving, but never installs, stops, relocates, or owns its model store.
+	// PAIR may still front it with a proxy. Basalt-Ampere.
+	detectedOnlyEngine
 )
 
 // engineProxyProfile is everything the broker needs to supervise one engine's
@@ -168,9 +173,10 @@ func buildEngineProxyProfiles() []engineProxyProfile {
 		"ollama": {Ownership: adoptedEngine, HealthProbePath: "/"},
 		// LM Studio's command-mode runtime has an official stop command;
 		// llama.cpp's managed process is stopped directly by engine-manager.
-		"lmstudio": {Ownership: managedEngine, HealthProbePath: "/v1/models"},
-		"llamacpp": {Ownership: managedEngine, HealthProbePath: "/health"},
-		"vllm":     {Ownership: managedEngine, HealthProbePath: "/health"},
+		"lmstudio":     {Ownership: managedEngine, HealthProbePath: "/v1/models"},
+		"llamacpp":     {Ownership: managedEngine, HealthProbePath: "/health"},
+		"vllm":         {Ownership: managedEngine, HealthProbePath: "/health"},
+		"basaltampere": {Ownership: detectedOnlyEngine, HealthProbePath: "/health"},
 	}
 	out := make([]engineProxyProfile, 0, len(engines.All()))
 	for _, e := range engines.All() {

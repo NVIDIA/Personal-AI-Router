@@ -26,6 +26,13 @@ import (
 func TestBundledModelStores_RemainOutsideManagedApplicationPaths(t *testing.T) {
 	forbidden := []string{"nvidia corporation", "personal ai router"}
 	for name, manifest := range bundledManifestSet(t) {
+		// Basalt-Ampere is detected only: PAIR never manages its model
+		// store — Basalt's models come from Basalt's own configuration —
+		// so there is no declared store for this guard to place. Excluded
+		// by name so every other engine still declares one.
+		if name == "basaltampere" {
+			continue
+		}
 		for key, platform := range manifest.Platforms {
 			if !assert.NotEmpty(t, platform.ModelsDir, "%s/%s: declare the engine's model store so uninstall knows what to keep", name, key) {
 				continue

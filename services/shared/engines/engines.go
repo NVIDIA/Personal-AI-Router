@@ -131,10 +131,11 @@ func (e Engine) ComponentName() string { return e.Name + "-proxy" }
 // The engine ids, for a caller that has to treat one engine differently from
 // another. Each is the Name of its entry below.
 const (
-	NameOllama   = "ollama"
-	NameLMStudio = "lmstudio"
-	NameLlamaCPP = "llamacpp"
-	NameVLLM     = "vllm"
+	NameOllama       = "ollama"
+	NameLMStudio     = "lmstudio"
+	NameLlamaCPP     = "llamacpp"
+	NameVLLM         = "vllm"
+	NameBasaltAmpere = "basaltampere"
 )
 
 // all is the ordered engine set. Ollama is first; see the package comment.
@@ -171,6 +172,20 @@ var all = []Engine{
 		FacadePort:       8000,
 		EnginePortBase:   8001,
 		PortFile:         "vllm-proxy-port.json",
+	},
+	// Basalt-Ampere is the one engine PAIR neither installs nor spawns. The
+	// manifest runs in process mode with no detect path: a running Basalt on
+	// 18080 is adopted through its /health probe, while a stopped engine is
+	// simply not installed. Its dedicated port avoids the default 8080 used by
+	// llama.cpp. Because PAIR never relocates Basalt, the compatibility port
+	// remains 18080 while the proxy's separate default port is 18081.
+	{
+		Name:             NameBasaltAmpere,
+		DisplayName:      "Basalt-Ampere",
+		DiscoveryService: noderec.ServiceBasaltAmpere,
+		FacadePort:       18080,
+		EnginePortBase:   18081,
+		PortFile:         "basaltampere-proxy-port.json",
 	},
 }
 

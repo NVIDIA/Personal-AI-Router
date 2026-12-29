@@ -111,12 +111,23 @@ func TestBundledLlamaCPP_DisablesCORSByDefault(t *testing.T) {
 
 func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 	reg := loadWithOverrides(t, t.TempDir())
-	// Adding a bundled engine requires an explicit networking review and cases.
+	// Adding a bundled engine requires an explicit networking review and
+	// cases. Basalt-Ampere is excluded by name: it is detected only — PAIR
+	// adopts a running Basalt and never starts one — so there are no launch
+	// controls for PAIR to review or validate. Every other engine still gets
+	// the review.
+	detectedOnly := map[string]bool{"basaltampere": true}
 	wantEngines := []string{"llamacpp", "lmstudio", "ollama", "vllm"}
 	names := reg.Names()
 	slices.Sort(names)
-	assert.Equal(t, wantEngines, names, "review networking controls for every bundled engine")
+	reviewed := make([]string, 0, len(names))
 	for _, name := range names {
+		if !detectedOnly[name] {
+			reviewed = append(reviewed, name)
+		}
+	}
+	assert.Equal(t, wantEngines, reviewed, "review networking controls for every bundled engine")
+	for _, name := range reviewed {
 		manifest, _ := reg.Get(name)
 		for platform, config := range manifest.Platforms {
 			t.Run(name+"/"+platform, func(t *testing.T) {

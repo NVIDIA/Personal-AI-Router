@@ -19,6 +19,7 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasCrashAlert: false,
         hasModelSearchOnlyWhenRunning: true,
         hasDeleteModel: true,
+        detectedOnly: false,
         engineHub: { label: 'Ollama', url: 'https://ollama.com/library' }
     },
     'lm-studio': {
@@ -36,6 +37,7 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasCrashAlert: false,
         hasModelSearchOnlyWhenRunning: true,
         hasDeleteModel: true,
+        detectedOnly: false,
         // LM Studio answers /v1/models from an index it builds at startup and
         // exposes no rescan, so nvpair-engine-manager's delete_model restarts the
         // server. Deleting therefore interrupts inference and needs a warning.
@@ -54,6 +56,7 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         hasModelSearchOnlyWhenRunning: true,
         // The router removes cached models in-process via DELETE /models.
         hasDeleteModel: true,
+        detectedOnly: false,
         engineHub: {
             label: 'llama.cpp',
             url: 'https://huggingface.co/models?library=gguf'
@@ -83,9 +86,30 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
         deleteBlockedWhileLoaded: true,
         // Load writes the model into the launch arguments and restarts vLLM on it.
         loadRestartsEngine: true,
+        detectedOnly: false,
         engineHub: {
             label: 'vLLM',
             url: 'https://huggingface.co/models?pipeline_tag=text-generation&library=safetensors&sort=trending'
         }
+    },
+    'basalt-ampere': {
+        // PAIR only detects Basalt-Ampere: it adopts an already-running server and
+        // never installs, stops, or owns its model store.
+        detectedOnly: true,
+        hasExpiry: false,
+        // Basalt-Ampere serves only what its own config loaded; the engine has no
+        // load/eject/delete actions, so the UI does not offer them.
+        hasEject: false,
+        // PAIR never installs Basalt-Ampere; it adopts a running server.
+        hasInstall: [],
+        hasEnginePort: true,
+        hasInstallPath: false,
+        hasProxyWebUI: false,
+        hasPreferredNode: false,
+        hasCrashAlert: false,
+        // No model search or pull; models come from Basalt's own config.
+        hasModelSearchOnlyWhenRunning: false,
+        // No delete action exists, so Delete is never shown.
+        hasDeleteModel: false
     }
 }
