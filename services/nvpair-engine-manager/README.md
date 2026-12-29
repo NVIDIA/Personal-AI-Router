@@ -388,7 +388,7 @@ record of a running instance names the model canonically
 (`qwen3.8-flash-next-unsloth-ud-iq3_xxs`). PAIR reports each as the engine gives
 it, so a model it reports as loaded is not necessarily one of the listed ids.
 
-Three manifest mechanisms stand in for the process ownership PAIR does not have:
+Four manifest mechanisms stand in for the process ownership PAIR does not have:
 
 - `adopt_port_files` reads the `*.ready.json` files Strata writes in its runtime
   state directory, which is wherever Strata's own rule puts it: `~/.local/state/strata/runtime`
@@ -424,6 +424,22 @@ Three manifest mechanisms stand in for the process ownership PAIR does not have:
   foreign instance that has finished starting is adopted as Running through the
   ready files anyway — the block guards the window in which it is not yet
   answerable by its health probe.
+- `app_host` makes a **GUI-launched** instance usable for inference at all. The
+  desktop app always keeps a per-launch API key on instances it starts, so that
+  instance's port refuses any request not carrying a key PAIR will never have;
+  the app's own host process, though, serves a keyless OpenAI surface on
+  loopback and forwards to the instance with the key it holds. PAIR finds the
+  host by the script its command line carries (`argv_marker`), proves a
+  candidate port with an ordinary identity probe — an unauthenticated
+  `GET /v1/models` that must answer with the OpenAI list shape — and reroutes
+  only when the instance's own ready record shows its process descending from
+  that host's, so an instance started from a console is never rerouted; if the
+  person set a Serving-page key the gateway itself refuses, nothing is
+  rerouted, and inference stays refused. Quitting the app
+  reverts the published port on the next status poll. The rerouted port is a
+  routing publication only: health probes, engine actions, and the
+  `loaded_model_files` fallback all keep addressing the instance itself, and
+  discovery never reads an environment or a key-bearing file.
 
 Ports: Strata's stock client port is `8080`, which llama.cpp's facade already
 claims, and no two engines may share one facade port, so Strata's facade is a

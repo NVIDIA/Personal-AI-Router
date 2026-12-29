@@ -88,9 +88,15 @@ When you install an engine, consider the following:
   launch arguments from Strata's own state files, read-only - PAIR displays
   what the instance actually runs with, and never changes it. Those files are
   also how PAIR learns which model it serves: an instance you started keeps an
-  API key, so it answers no question about its own model, and without that
-  record PAIR would list Strata as running with nothing loaded and could not
-  route inference to it.
+  API key, so it answers no question about its own model, and the name comes
+  from Strata's launcher record. Inference to an instance you started from the
+  **Strata app** reaches it through the app itself: the app serves its own
+  keyless API on loopback and forwards to the instance with the key the
+  instance demands, and PAIR routes through the app rather than the instance
+  port. An instance you started from a terminal has no app in front of it, so
+  inference to it stays refused; and setting your own API key on the app's
+  Serving page makes the app itself refuse, so PAIR never routes through it.
+  Either way PAIR still reports the engine, its port and its model.
 - When PAIR installs llama.cpp, Windows and Linux download fixed
   checksum-pinned CUDA server/runtime archives. Apple silicon Macs download the
   standard Metal-enabled archive, and Intel Macs download the CPU-only build,
