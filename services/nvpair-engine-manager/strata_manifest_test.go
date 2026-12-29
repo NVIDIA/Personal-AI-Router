@@ -313,3 +313,32 @@ func TestStrataManifest_DownloadNeverStartsAnInstance(t *testing.T) {
 	assert.Contains(t, pull.Cmd, "{model}", "pull_model must name the quantization")
 	assert.Contains(t, pull.Cmd, "--yes", "pull_model must not wait on a prompt")
 }
+
+// TestStrataManifest_PinsAppHostGatewayProbe pins the app-host block that lets
+// PAIR route a GUI-adopted instance through the desktop app's own keyless
+// gateway: the argv marker that finds the host process, and the probe that
+// proves a candidate port is that host's OpenAI surface (a plain /v1/models
+// that answers, not just a listener). Losing either would silently fall back
+// to engine-port routing that a keyed GUI instance refuses with 401.
+func TestStrataManifest_PinsAppHostGatewayProbe(t *testing.T) {
+	reg := NewRegistry()
+	require.NoError(t, reg.LoadFS(bundledManifests, "manifests"))
+	manifest, ok := reg.Get("strata")
+	require.True(t, ok, "no bundled strata manifest")
+	for key, platform := range manifest.Platforms {
+		t.Run(key, func(t *testing.T) {
+			require.NotNil(t, platform.Runtime.AppHost,
+				"the desktop app host must be declared so a GUI instance's gateway port is findable")
+			assert.Equal(t, "host/server/index.mjs", platform.Runtime.AppHost.ArgvMarker,
+				"the marker is the script the Strata desktop app runs; argv matching finds its pid")
+			require.NotNil(t, platform.Runtime.AppHost.Probe,
+				"the gateway listener is confirmed by probe, never by the port alone")
+			assert.Equal(t, "http://127.0.0.1:{port}/v1/models", platform.Runtime.AppHost.Probe.HTTP)
+			assert.Equal(t, 200, platform.Runtime.AppHost.Probe.Status)
+			require.NotNil(t, platform.Runtime.AppHost.Probe.JSONMatch,
+				"the probe must positively identify the OpenAI list shape")
+			assert.Equal(t, "object", platform.Runtime.AppHost.Probe.JSONMatch.Field)
+			assert.Equal(t, "list", platform.Runtime.AppHost.Probe.JSONMatch.Value)
+		})
+	}
+}

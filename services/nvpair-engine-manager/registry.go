@@ -248,12 +248,29 @@ type Runtime struct {
 	// API key on an instance the person started themselves, so /health answers
 	// and GET /v1/models is a 401.
 	LoadedModelFiles *LoadedModelFiles `json:"loaded_model_files,omitempty"`
+	// AppHost names the desktop app's own process — the one that serves the
+	// person a keyless API even while its engine instance keeps a key — so
+	// PAIR can route an adopted GUI instance through that gateway instead of
+	// hitting the keyed port. ArgvMarker is a path suffix that identifies the
+	// host process in its command line; Probe is what proves a candidate port
+	// belongs to that host's API (the OpenAI list answering, not merely a
+	// listener), and refusal means no reroute, never a guess.
+	AppHost *AppHost `json:"app_host,omitempty"`
 	// CLIComponent resolves {cli} through a pointer file the engine keeps for
 	// its own command-line tool, for the case where no detect path matched:
 	// the engine stores the tool under a folder named for its version, and a
 	// fixed manifest path would name a version that no longer exists. Like a
 	// detect path, a match here means the engine is installed.
 	CLIComponent *CLIComponent `json:"cli_component,omitempty"`
+}
+
+// AppHost is the manifest's description of a desktop app's own host process:
+// how to find it (a command-line argument ending in ArgvMarker) and how to
+// prove a port is its API (Probe, an HTTP identity check against
+// http://127.0.0.1:{port}). See Runtime.AppHost.
+type AppHost struct {
+	ArgvMarker string `json:"argv_marker"`
+	Probe      *Probe `json:"probe"`
 }
 
 // CLIComponent names the engine's own record of which component folder holds
@@ -1285,6 +1302,14 @@ func (p *Platform) validate(key string) error {
 	}
 	if err := validateProbe(key, "health", p.Runtime.Health); err != nil {
 		return err
+	}
+	if ah := p.Runtime.AppHost; ah != nil {
+		if strings.TrimSpace(ah.ArgvMarker) == "" {
+			return fmt.Errorf("platform %q: app_host.argv_marker is required when app_host is present", key)
+		}
+		if ah.Probe == nil || strings.TrimSpace(ah.Probe.HTTP) == "" {
+			return fmt.Errorf("platform %q: app_host.probe.http is required when app_host is present (a gateway is confirmed by its answer, never by the listener alone)", key)
+		}
 	}
 	return nil
 }
