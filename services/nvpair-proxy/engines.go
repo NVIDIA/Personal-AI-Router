@@ -181,6 +181,7 @@ func buildProfiles() []engineProfile {
 	lmstudio, _ := engines.ByName("lmstudio")
 	llamacpp, _ := engines.ByName("llamacpp")
 	vllm, _ := engines.ByName("vllm")
+	memryx, _ := engines.ByName(engines.NameMemryX)
 	ollamaRoutes := slices.Concat(ollamaBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	lmStudioRoutes := slices.Concat(lmStudioBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	llamaCPPRoutes := slices.Concat(llamaCPPBaseRoutes, openAIInferenceRoutes)
@@ -218,6 +219,16 @@ func buildProfiles() []engineProfile {
 			Routes:                vllmRoutes,
 			ModelNaming:           exactID,
 			ReservedPersistedPort: 8001,
+		},
+		{
+			Engine:         memryx,
+			StandalonePort: 19000,
+			Routes: []route{
+				{Path: "/v1/models", Role: roleModelListOpenAIGET},
+				{Path: engines.MX3InferencePath, Role: roleInferencePOST},
+			},
+			ModelNaming:           exactID,
+			ReservedPersistedPort: 19001,
 		},
 	}
 }

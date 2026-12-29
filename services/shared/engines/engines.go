@@ -135,6 +135,7 @@ const (
 	NameLMStudio = "lmstudio"
 	NameLlamaCPP = "llamacpp"
 	NameVLLM     = "vllm"
+	NameMemryX   = "memryx"
 )
 
 // all is the ordered engine set. Ollama is first; see the package comment.
@@ -171,6 +172,14 @@ var all = []Engine{
 		FacadePort:       8000,
 		EnginePortBase:   8001,
 		PortFile:         "vllm-proxy-port.json",
+	},
+	{
+		Name:             NameMemryX,
+		DisplayName:      "MemryX MX3",
+		DiscoveryService: noderec.ServiceMemryX,
+		FacadePort:       19000,
+		EnginePortBase:   19001,
+		PortFile:         "memryx-proxy-port.json",
 	},
 }
 

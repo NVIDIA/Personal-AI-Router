@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
+	"nvpair-shared/engines"
 	"nvpair-shared/httpcon"
 	"nvpair-shared/noderec"
 )
@@ -302,6 +304,16 @@ func checkEngineHealth(profile engineProxyProfile, client *http.Client, port int
 	resp, err := client.Get(fmt.Sprintf("http://localhost:%d%s", port, profile.HealthProbePath))
 	if err != nil {
 		return false
+	}
+	if profile.Name == engines.NameMemryX {
+		defer httpcon.DrainAndClose(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			return false
+		}
+		var health struct {
+			Engine string `json:"engine"`
+		}
+		return json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&health) == nil && health.Engine == engines.NameMemryX
 	}
 	httpcon.DrainAndClose(resp.Body)
 	return resp.StatusCode == http.StatusOK

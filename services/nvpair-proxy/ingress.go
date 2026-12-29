@@ -15,6 +15,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+
+	"nvpair-shared/engines"
 )
 
 const engineIdentityProbeHeader = "X-NVPAIR-Engine-Identity-Probe"
@@ -119,6 +121,21 @@ func (f *facade) handleClusterIngress(w http.ResponseWriter, r *http.Request) {
 		writeIngressError(w, http.StatusForbidden, "cluster-auth",
 			"client certificate is not a pinned member of this node's cluster")
 		return
+	}
+	if !f.allowTypedRoute(w, r) {
+		return
+	}
+	if f.profile.Name == engines.NameMemryX && isInferenceRequest(f.profile, r.Method, r.URL.Path) {
+		body, _, err := bufferBodyAndModel(r, false)
+		if errors.Is(err, errBodyTooLarge) {
+			writeIngressError(w, http.StatusRequestEntityTooLarge, "request-body", "request body exceeds 32 MiB limit")
+			return
+		}
+		if err != nil || !validMX3InferenceBody(body) {
+			writeIngressError(w, http.StatusBadRequest, "invalid-native-tensor", "expected an admitted mx3 model identifier and numeric tensor input")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	if f.serveLocalAvailableModels(w, r) {
 		return

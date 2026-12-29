@@ -185,6 +185,7 @@ type Workload struct {
 	ID             string  `json:"id"`
 	Model          string  `json:"model"`
 	Engine         string  `json:"engine"`
+	Kind           string  `json:"kind,omitempty"`
 	RunID          string  `json:"runId"`
 	State          string  `json:"state"`
 	OriginatedFrom string  `json:"originatedFrom"`
@@ -1096,6 +1097,9 @@ func (f *facade) serveModelList(w http.ResponseWriter, r *http.Request, matchedR
 					return
 				}
 				key := identity.ID
+				if f.profile.Name == engines.NameMemryX && engines.MX3ReadyModelID(raw) == "" {
+					continue
+				}
 				if !openAI {
 					key = identity.Model
 					if key == "" {
@@ -1213,6 +1217,9 @@ func (f *facade) serveModelList(w http.ResponseWriter, r *http.Request, matchedR
 }
 
 func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
+	if !f.allowTypedRoute(w, r) {
+		return
+	}
 	p := f.host
 	start := time.Now()
 
@@ -1248,6 +1255,14 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Warn("request body read error", "id", reqID, "err", bodyErr)
+		if f.profile.Name == engines.NameMemryX {
+			writeIngressError(w, http.StatusBadRequest, "invalid-native-tensor", "request body could not be read")
+			return
+		}
+	}
+	if f.profile.Name == engines.NameMemryX && isInf && !validMX3InferenceBody(bodyBytes) {
+		writeIngressError(w, http.StatusBadRequest, "invalid-native-tensor", "expected an admitted mx3 model identifier and numeric tensor input")
+		return
 	}
 	routingModel := ""
 	if isInf || lookup {
@@ -1401,6 +1416,9 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			State:     "queued",
 			CreatedAt: createdMs,
 			Seq:       nextWlSeq(),
+		}
+		if f.profile.Name == engines.NameMemryX {
+			wl.Kind = engines.NativeTensorWorkload
 		}
 		p.emitWorkload(workloadSubmittedMethod, *wl)
 	}
@@ -1650,10 +1668,17 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	//
 	// Non-inference therefore gets one pass over the resolved candidates: no
 	// re-resolution, no backoff, no deadline.
+	// The typed MX3 backend has no idempotency protocol. A timeout or 5xx
+	// after dispatch may hide a completed hardware job, so never replay
+	// a native-tensor request onto this or another candidate.
+	singleNativeDispatch := isInf && f.profile.Name == engines.NameMemryX
 	maxDispatches := maxDispatchAttempts
 	retryRounds := true
 	if !isInf {
 		maxDispatches = len(candidates)
+		retryRounds = false
+	} else if singleNativeDispatch {
+		maxDispatches = 1
 		retryRounds = false
 	}
 
@@ -1775,6 +1800,15 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		// so the attempt context has to travel on a copy. The replayed body
 		// goes on the copy for the same reason.
 		attemptReq := r.WithContext(attemptCtx)
+		if singleNativeDispatch {
+			// Neither correlation IDs nor caller idempotency headers
+			// prove replay safety for this backend. Prevent the HTTP
+			// transport from treating the POST as replayable as well.
+			attemptReq = r.Clone(attemptCtx)
+			attemptReq.GetBody = nil
+			attemptReq.Header.Del("Idempotency-Key")
+			attemptReq.Header.Del("X-Idempotency-Key")
+		}
 		if bodyBytes != nil {
 			attemptReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}

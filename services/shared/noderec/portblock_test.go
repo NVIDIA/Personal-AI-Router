@@ -60,7 +60,7 @@ func TestServicePort_ShiftedBaseKeepsOffsets(t *testing.T) {
 // Engine facade ports (ol/lm/lc/vl) are assigned per engine and have no fixed
 // relationship to the block, so a caller must not be able to derive one from it.
 func TestServicePort_EngineFacadeKeysAreNotInTheBlock(t *testing.T) {
-	for _, key := range []ServiceKey{ServiceOllama, ServiceLMStudio, ServiceLlamaCPP, ServiceVLLM} {
+	for _, key := range []ServiceKey{ServiceOllama, ServiceLMStudio, ServiceLlamaCPP, ServiceVLLM, ServiceMemryX} {
 		t.Run(string(key), func(t *testing.T) {
 			for _, base := range []int{DefaultPortBase, 20000, MinPortBase} {
 				got, ok := ServicePort(base, key)

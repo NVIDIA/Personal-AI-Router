@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"nvpair-shared/engines"
 )
 
 // modelsTimeout bounds the whole engine:models sweep so one hung engine can't
@@ -271,6 +273,9 @@ func (e *Executor) queryModelList(ctx context.Context, name, action string, spec
 	if err != nil {
 		slog.Debug("engine:models action failed", "engine", name, "action", action, "err", err)
 		return nil, false
+	}
+	if name == engines.NameMemryX {
+		return engines.MX3ReadyModelIDs(raw)
 	}
 	models, ok := extractStringsResult(raw, spec)
 	if !ok {
