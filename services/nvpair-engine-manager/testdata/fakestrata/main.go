@@ -12,7 +12,10 @@
 // without serving. The served model id is the placeholder lower(family-
 // model) where Strata would report a run-config tag such as
 // "qwen3.8-flash-next-q2_0". State lives under $HOME/.fake-strata so a
-// test that redirects HOME sees an isolated install.
+// test that redirects HOME sees an isolated install. `host` stands in for
+// the desktop app in front of these launches: it announces a keyless gateway
+// as `GATEWAY <port>`, launches a keyed instance itself, and its argv carries
+// the --script marker PAIR matches to find the host process.
 //
 // Detachment is platform-specific and lives in detach_unix.go and
 // detach_windows.go. It sits under testdata/ so the module's own
@@ -23,6 +26,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -44,6 +48,15 @@ func statePathFor(preset string) string {
 }
 
 func statePathGlob() string { return filepath.Join(stateDir(), "running-*.json") }
+
+// readyPathFor is the fake's stand-in for Strata's per-instance ready record:
+// unlike the running file, which only lets `launch --stop` find a server, the
+// ready record mirrors the real fields Strata writes — bound_port, pid, and
+// model_id — because those are what PAIR reads to adopt a GUI-launched
+// instance and to tie it back to the desktop app host that started it.
+func readyPathFor(preset string) string {
+	return filepath.Join(stateDir(), "ready-"+preset+".json")
+}
 
 // unnamedPreset names the launch a `strata launch` without --save-preset
 // creates. Real Strata derives it from the model it serves; one fixed name is
@@ -139,6 +152,8 @@ func main() {
 		launch(args)
 	case "serve":
 		serve(args)
+	case "host":
+		host(args)
 	case "models":
 		listModels()
 	case "install":
@@ -225,19 +240,35 @@ func launch(args []string) {
 }
 
 // serve is the detached HTTP server: /health for the readiness and health
-// probes, /v1/models for loaded_models, /test-stop for `launch --stop`.
+// probes, /v1/models for loaded_models, /test-stop for `launch --stop`. With
+// --keyed it mirrors an instance a person started through the GUI: /health
+// answers, /v1/models refuses with the wording a missing or wrong key gets,
+// and only the ready record tells what is loaded.
 func serve(args []string) {
 	port := flagValue(args, "--port")
 	name := flagValue(args, "--name")
 	if port == "" || name == "" {
 		log.Fatal("fake-strata: serve needs --port and --name")
 	}
+	keyed := slices.Contains(args, "--keyed")
 	preset := presetOf(args)
 	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
 		log.Fatal(err)
 	}
 	data, _ := json.Marshal(runningState{Port: mustAtoi(port), Name: name})
 	if err := os.WriteFile(statePathFor(preset), data, 0o644); err != nil {
+		log.Fatal(err)
+	}
+	// The ready record is what lets PAIR find this instance at all when the
+	// fixed manifest port stays closed, and its pid is what ties the
+	// instance to whoever launched it — PAIR only routes a GUI-launched
+	// instance through the app host's gateway when that chain reaches.
+	ready, _ := json.Marshal(map[string]any{
+		"instance_id": preset, "pid": os.Getpid(),
+		"bound_host": "127.0.0.1", "bound_port": mustAtoi(port),
+		"model_id": name, "model_state": "ready", "api_state": "ready",
+	})
+	if err := os.WriteFile(readyPathFor(preset), ready, 0o644); err != nil {
 		log.Fatal(err)
 	}
 
@@ -247,6 +278,12 @@ func serve(args []string) {
 		_, _ = w.Write([]byte(`{"status":"ok","service":"strata"}`))
 	})
 	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		if keyed {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"missing or wrong API key"}`))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"` + name + `","object":"model"}]}`))
 	})
@@ -261,6 +298,100 @@ func serve(args []string) {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// host mirrors the Strata desktop app: it is the process a person double-
+// clicks, its command line carries the script it runs (--script, the marker
+// PAIR's manifest matches), it serves a keyless OpenAI surface on a port it
+// picks and announces on stdout as `GATEWAY <port>`, and it launches the
+// instance itself — a detached serve child, which it forwards requests to
+// with the key the instance insists on. That forwarding is the whole point:
+// inference that reaches the gateway works, while the keyed instance port
+// refuses the same request. --key makes the gateway itself keyed, as a
+// person who set a Serving-page key leaves it. The host never exits on its
+// own; the tests kill it, exactly like quitting the app.
+func host(args []string) {
+	script := flagValue(args, "--script")
+	servePort := flagValue(args, "--serve-port")
+	family := flagValue(args, "--family")
+	model := flagValue(args, "--model")
+	if script == "" {
+		log.Fatal("fake-strata: host needs --script")
+	}
+	if servePort != "" && (family == "" || model == "") {
+		log.Fatalf("fake-strata: host with --serve-port needs --family --model, got: %s", strings.Join(args, " "))
+	}
+	key := flagValue(args, "--key")
+	advertise := flagValue(args, "--advertise")
+	if servePort == "" && advertise == "" {
+		// An app with no instance still answers its gateway; a test that says
+		// nothing about what it advertises left the fake guessing.
+		log.Fatal("fake-strata: host without --serve-port needs --advertise")
+	}
+	name := strings.ToLower(family + "-" + model)
+	if advertise == "" {
+		advertise = name
+	}
+
+	gateway, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","service":"strata"}`))
+	})
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		if key != "" && r.Header.Get("authorization") != "Bearer "+key {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"missing or wrong API key"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"` + advertise + `","object":"model"}]}`))
+	})
+	srv := &http.Server{Handler: mux}
+
+	// The instance the host launches is keyed like a real GUI instance: its
+	// port refuses /v1/models, so only the ready record and the host's
+	// gateway tell what it serves. It is a detached serve child, so the
+	// parent chain from the instance reaches this host — the tie PAIR checks.
+	// Without --serve-port the host is an idle app: gateway up, no instance.
+	if servePort != "" {
+		recordModel(name)
+		self, err := os.Executable()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+			log.Fatal(err)
+		}
+		logFile, err := os.OpenFile(filepath.Join(stateDir(), "serve.log"),
+			os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			log.Fatal(err)
+		}
+		child := exec.Command(self, "serve", "--port", servePort, "--name", name,
+			"--preset", presetOf(args), "--keyed")
+		detachChild(child)
+		child.Stdin = nil
+		child.Stdout = logFile
+		child.Stderr = logFile
+		if err := child.Start(); err != nil {
+			log.Fatal(err)
+		}
+		_ = logFile.Close()
+	}
+
+	go func() {
+		if err := srv.Serve(gateway); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+	fmt.Printf("GATEWAY %d\n", gateway.Addr().(*net.TCPAddr).Port)
+	select {}
 }
 
 // stop mirrors `strata launch --stop [--preset NAME]`: with a preset it stops
@@ -310,6 +441,9 @@ func stopOne(path string) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	_ = os.Remove(path)
+	// The ready record belongs to the launch too: leaving it behind would
+	// let a stopped instance keep nominating its port to adoption.
+	_ = os.Remove(strings.Replace(path, "running-", "ready-", 1))
 }
 
 func listModels() {

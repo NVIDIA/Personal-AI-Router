@@ -55,6 +55,19 @@ func (st *engineState) routingPort() int {
 	return st.port
 }
 
+// enginePort returns the port the engine instance itself listens on, never
+// the published gateway override, for callers that must speak to (or match
+// records about) the instance. 0 when the engine is unknown.
+func (e *Executor) enginePort(engine string) int {
+	st, err := e.state(engine)
+	if err != nil {
+		return 0
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.port
+}
+
 // findAppHostPID returns the pid of a running process whose command line
 // carries an argument ending in marker — the script the desktop app runs.
 // The first match wins: the packaged app is one host per machine.

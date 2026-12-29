@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -12,7 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,6 +200,255 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 	waitResult(t, frames, itoa(nextID), 5*time.Second)
 }
 
+// TestStrataGatewayAdoption_RoutesAdoptedInstanceThroughTheHostPort is the
+// cross-process proof of GUI adoption: an instance nobody started through
+// PAIR serves on its own random port behind a key PAIR never sees, and the
+// fake desktop app host answers a keyless gateway that forwards to it. PAIR
+// must discover that host by its argv marker, tie the instance to it through
+// the process tree, prove the port with the manifest probe, and publish the
+// gateway as the engine's port — while a keyed gateway, an instance the host
+// did not launch, and a quit app each keep the plain engine port. Like the
+// lifecycle suite it drives the real manager binary over stdio, so adoption,
+// discovery and snapshots run exactly as they do under the broker.
+func TestStrataGatewayAdoption_RoutesAdoptedInstanceThroughTheHostPort(t *testing.T) {
+	bundledHostPlatform(t, "strata")
+
+	cfg := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("APPDATA", cfg)
+	t.Setenv("LOCALAPPDATA", cfg)
+	manifestDir, _ := userPaths()
+	require.NotEmpty(t, manifestDir, "this platform has no per-user manifest directory to override")
+
+	// A marker only the fake host carries, so a real Strata app running on
+	// the test machine can never satisfy this manifest, and the fake host's
+	// argv is what findAppHostPID matches.
+	const marker = "fake-strata-gui-host.mjs"
+	scriptPath := filepath.Join(home, "FakeStrata.app", "Contents", "Resources", "host", "server", marker)
+	writeStrataGatewayE2EManifest(t, manifestDir, marker, home)
+
+	cmd := exec.Command(managerBin)
+	cmd.Env = overrideEnv(nil)
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	frames := make(chan frame, 128)
+	go readFrames(t, stdout, frames)
+	waitNotify(t, frames, "engine:ready", 5*time.Second)
+
+	t.Cleanup(func() {
+		stop := exec.Command(fakeStrataBin, "launch", "--stop")
+		stop.Env = append(os.Environ(), "HOME="+home)
+		_ = stop.Run()
+	})
+
+	// The Eventually conditions poll from their own goroutine, so ids come
+	// from an atomic counter and nothing in them calls t.Fatal.
+	var nextID atomic.Int32
+	request := func(method string, params any) (result json.RawMessage, replyError string, ok bool) {
+		id := int(nextID.Add(1))
+		msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
+		if params != nil {
+			msg["params"] = params
+		}
+		data, err := json.Marshal(msg)
+		if err != nil {
+			return nil, "", false
+		}
+		if _, err := stdin.Write(append(data, '\n')); err != nil {
+			return nil, "", false
+		}
+		deadline := time.After(8 * time.Second)
+		for {
+			select {
+			case f := <-frames:
+				if string(f.ID) != itoa(id) {
+					continue
+				}
+				if len(f.Error) > 0 && string(f.Error) != "null" {
+					return nil, string(f.Error), true
+				}
+				return f.Result, "", true
+			case <-deadline:
+				return nil, "", false
+			}
+		}
+	}
+	pollStatus := func() (port int, running bool, ok bool) {
+		res, _, ok := request("engine:status", map[string]any{"engine": "strata"})
+		if !ok {
+			return 0, false, false
+		}
+		var s struct {
+			Port    int  `json:"port"`
+			Running bool `json:"running"`
+		}
+		if json.Unmarshal(res, &s) != nil {
+			return 0, false, false
+		}
+		return s.Port, s.Running, true
+	}
+	// awaitStatus polls until the engine reports running on wantPort. The
+	// poll runs on the calling goroutine so a failure names the port it last
+	// actually saw — testify formats failure messages with values captured
+	// when the wait starts, which would be zeros here.
+	awaitStatus := func(tb *testing.T, wantPort int, note string) {
+		tb.Helper()
+		var port int
+		var running bool
+		var ok bool
+		deadline := time.Now().Add(60 * time.Second)
+		for time.Now().Before(deadline) {
+			port, running, ok = pollStatus()
+			if ok && running && port == wantPort {
+				return
+			}
+			time.Sleep(time.Second)
+		}
+		tb.Fatalf("%s: want running engine on port %d, last saw port %d running %v (reply ok=%v)",
+			note, wantPort, port, running, ok)
+	}
+
+	// startHost runs the fake desktop app. It returns once the host has
+	// announced its gateway port; a positive servePort makes the host also
+	// launch its own keyed instance on that port, detached so this host pid
+	// is the instance's parent chain.
+	startHost := func(tb *testing.T, servePort int, extra ...string) (*exec.Cmd, int) {
+		tb.Helper()
+		args := append([]string{"host", "--script", scriptPath, "--save-preset", "gui"}, extra...)
+		if servePort > 0 {
+			args = append(args, "--serve-port", strconv.Itoa(servePort))
+		}
+		hostCmd := exec.Command(fakeStrataBin, args...)
+		hostCmd.Env = append(os.Environ(), "HOME="+home)
+		pipe, err := hostCmd.StdoutPipe()
+		require.NoError(tb, err)
+		require.NoError(tb, hostCmd.Start())
+		tb.Cleanup(func() {
+			_ = hostCmd.Process.Kill()
+			_ = hostCmd.Wait()
+		})
+		announced := make(chan string, 1)
+		go func() {
+			sc := bufio.NewScanner(pipe)
+			if sc.Scan() {
+				announced <- sc.Text()
+			} else {
+				announced <- ""
+			}
+		}()
+		var line string
+		select {
+		case line = <-announced:
+		case <-time.After(10 * time.Second):
+			tb.Fatal("the fake host never announced GATEWAY <port>")
+		}
+		var gatewayPort int
+		n, err := fmt.Sscanf(line, "GATEWAY %d", &gatewayPort)
+		require.Equal(tb, 1, n, "unexpected host announcement %q", line)
+		return hostCmd, gatewayPort
+	}
+	launchInstance := func(tb *testing.T, port int, preset string) {
+		tb.Helper()
+		run := exec.Command(fakeStrataBin, "launch", "--save-preset", preset,
+			"--family", "gui", "--model", "adopted", "--port", strconv.Itoa(port))
+		run.Env = append(os.Environ(), "HOME="+home)
+		require.NoError(tb, run.Run())
+		require.Eventually(tb, func() bool { return serving(port) }, 15*time.Second, 250*time.Millisecond,
+			"the launch never served on port %d", port)
+	}
+	stopAll := func(tb *testing.T) {
+		tb.Helper()
+		stop := exec.Command(fakeStrataBin, "launch", "--stop")
+		stop.Env = append(os.Environ(), "HOME="+home)
+		_ = stop.Run()
+	}
+
+	t.Run("gui adoption publishes the gateway port", func(t *testing.T) {
+		bound := reservePort(t)
+		const advertised = "gateway-forwarded-q1_0"
+		hostCmd, gatewayPort := startHost(t, bound, "--family", "gui", "--model", "adopted", "--advertise", advertised)
+		t.Cleanup(func() { stopAll(t) })
+
+		awaitStatus(t, gatewayPort, "a GUI-adopted instance was never published on the app gateway port")
+
+		// engine:action keeps talking to the instance itself, and the instance
+		// keeps refusing it: the gateway never leaks into engine actions.
+		_, errText, ok := request("engine:action", map[string]any{"engine": "strata", "action": "loaded_models"})
+		require.True(t, ok, "engine:action never answered")
+		require.Contains(t, errText, "HTTP 401",
+			"engine actions must still reach the keyed instance port, not the gateway")
+
+		// The inventory still names the model: the refused query falls back to
+		// the ready record matched on the engine's own port. If the fallback
+		// had followed the published (gateway) port, no record would match it,
+		// and if it had asked the gateway, the forwarded id would show instead.
+		res, _, ok := request("engine:models", nil)
+		require.True(t, ok, "engine:models never answered")
+		var models ModelsResult
+		require.NoError(t, json.Unmarshal(res, &models))
+		require.Contains(t, models.LoadedByEngine["strata"], "gui-adopted",
+			"a keyed GUI instance's model was not recovered from its ready record")
+		require.NotContains(t, string(res), advertised,
+			"the gateway's forwarding answer must never be reported as the engine's own")
+		require.NoError(t, hostCmd.Process.Kill())
+		stopAll(t)
+	})
+
+	t.Run("keyed gateway is refused", func(t *testing.T) {
+		// A person who set a Serving-page key gets exactly the pre-gateway
+		// behaviour back: the refusal is a reason not to reroute, never a
+		// licence to guess.
+		bound := reservePort(t)
+		_, gatewayPort := startHost(t, bound, "--family", "gui", "--model", "adopted", "--key", "persons-serving-key")
+		t.Cleanup(func() { stopAll(t) })
+
+		awaitStatus(t, bound, "a keyed gateway must not be adopted; the instance should stay published on its own port")
+		require.NotEqual(t, gatewayPort, bound)
+	})
+
+	t.Run("instance not spawned by the host keeps the engine port", func(t *testing.T) {
+		// The app is up and its gateway answers, but this instance came from
+		// a terminal — the app's gateway forwards to nothing it owns, so
+		// rerouting would send inference into a listener that ignores the
+		// instance. The parent-chain tie is what refuses.
+		bound := reservePort(t)
+		_, gatewayPort := startHost(t, 0, "--advertise", "idle-app-gateway-q1_0")
+		t.Cleanup(func() { stopAll(t) })
+		launchInstance(t, bound, "terminal-started")
+
+		awaitStatus(t, bound, "an instance the host did not launch must stay on its own port")
+		require.NotEqual(t, gatewayPort, bound)
+	})
+
+	t.Run("killing the host reverts the port", func(t *testing.T) {
+		bound := reservePort(t)
+		hostCmd, gatewayPort := startHost(t, bound, "--family", "gui", "--model", "adopted", "--advertise", "gateway-forwarded-q1_0")
+		t.Cleanup(func() { stopAll(t) })
+
+		awaitStatus(t, gatewayPort, "the gateway was never adopted before the kill")
+
+		require.NoError(t, hostCmd.Process.Kill())
+		_ = hostCmd.Wait()
+
+		awaitStatus(t, bound, "quitting the app must move the published port back to the engine port")
+		require.True(t, serving(bound), "the instance outlives its app and must still be reported serving")
+	})
+
+	shutdownID := int(nextID.Add(1))
+	send(t, stdin, shutdownID, "shutdown", nil)
+	waitResult(t, frames, itoa(shutdownID), 5*time.Second)
+}
+
 // reservePort returns a loopback port nothing is holding: the manifest's fixed
 // engine port is replaced by one of these so the suite cannot collide with an
 // engine or a parallel test on the same machine.
@@ -283,6 +535,59 @@ func writeStrataE2EManifest(t *testing.T, dir string) {
 
 	edited, err := json.Marshal(doc)
 	require.NoError(t, err, "rewriting the test manifest")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "strata.json"), edited, 0o644))
+}
+
+// writeStrataGatewayE2EManifest writes the gateway-adoption scenario's copy
+// of the bundled strata manifest. Unlike the lifecycle copy, this one must
+// actually enable adoption: it points adopt_port_files and
+// loaded_model_files at the fake's ready records under the test HOME, gives
+// the runtime the readiness identity probe adoption validation requires, and
+// declares the fake host's argv marker and gateway probe as app_host. Every
+// path is pinned under the test's HOME, so a real Strata install on the
+// machine contributes nothing to the scenario.
+func writeStrataGatewayE2EManifest(t *testing.T, dir, marker, home string) {
+	t.Helper()
+	enginePort := reservePort(t)
+	raw, err := bundledManifests.ReadFile("manifests/strata.json")
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc), "the bundled strata manifest is not valid JSON")
+
+	identity := map[string]any{"field": "service", "value": "strata"}
+	healthSpec := map[string]any{"http": "http://127.0.0.1:{port}/health", "status": 200, "json_match": identity}
+	readySpec := map[string]any{"http": "http://127.0.0.1:{port}/health", "status": 200, "timeout_s": 60, "json_match": identity}
+	globs := []any{filepath.Join(home, ".fake-strata", "ready-*.json")}
+	runtimeBlock := map[string]any{
+		"cli":                fakeStrataBin,
+		"port":               enginePort,
+		"ready":              readySpec,
+		"health":             healthSpec,
+		"adopt_port_files":   map[string]any{"globs": globs, "port_field": "bound_port"},
+		"loaded_model_files": map[string]any{"globs": globs, "port_field": "bound_port", "field": "model_id"},
+		"block_start_files":  map[string]any{"globs": []any{}},
+		"app_host": map[string]any{
+			"argv_marker": marker,
+			"probe": map[string]any{
+				"http": "http://127.0.0.1:{port}/v1/models", "status": 200,
+				"json_match": map[string]any{"field": "object", "value": "list"},
+			},
+		},
+	}
+	host := runtime.GOOS + "/" + runtime.GOARCH
+	doc["platforms"] = map[string]any{host: map[string]any{
+		"detect":  []any{fakeStrataBin},
+		"runtime": runtimeBlock,
+	}}
+	// Shared defaults merge into every platform block, so they carry the same
+	// fake paths — otherwise a real instance's records merge in and the test
+	// would adopt the developer's own Strata.
+	doc["detect"] = []any{fakeStrataBin}
+	doc["runtime"] = runtimeBlock
+
+	edited, err := json.Marshal(doc)
+	require.NoError(t, err, "rewriting the gateway test manifest")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "strata.json"), edited, 0o644))
 }

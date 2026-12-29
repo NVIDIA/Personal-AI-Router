@@ -188,8 +188,10 @@ func (e *Executor) modelsResult(ctx context.Context) (ModelsResult, error) {
 				r.loaded, r.loadedOK = e.queryModelList(ctx, name, "loaded_models", loadedSpec)
 				if !r.loadedOK {
 					// A refused query is not an unknown answer when the engine wrote
-					// the answer down for itself.
-					r.loaded, r.loadedOK = e.loadedModelsFromStateFiles(name, st.Port)
+					// the answer down for itself. The records name the instance's
+					// own port, so match on that, never on the published port —
+					// which is the app gateway for a GUI-launched instance.
+					r.loaded, r.loadedOK = e.loadedModelsFromStateFiles(name, e.enginePort(name))
 				}
 			}
 			perEngine[i] = r
@@ -255,7 +257,9 @@ func (e *Executor) loadedOnlyEngineModels(ctx context.Context, name string, st E
 	raw, err := e.Action(ctx, name, "loaded_models", nil)
 	if err != nil {
 		slog.Debug("engine:models loaded_models failed", "engine", name, "err", err)
-		if models, ok := e.loadedModelsFromStateFiles(name, st.Port); ok {
+		// Match the engine's record on the instance's own port: the published
+		// port may be an app gateway no record names.
+		if models, ok := e.loadedModelsFromStateFiles(name, e.enginePort(name)); ok {
 			// The engine's own record names one model per instance and no alias, so
 			// the names it answers to and the models in its inventory are the same
 			// answer read this way.
