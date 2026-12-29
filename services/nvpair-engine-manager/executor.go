@@ -102,11 +102,15 @@ type engineState struct {
 	healthy    bool
 	stopping   bool
 	// starting is true while a start launches the engine and waits for readiness.
-	awaitingModel  bool
-	starting       bool
-	adopted        bool  // started externally; we can't stop it
-	gen            int64 // bumped each start; gates stale health loops
-	port           int
+	awaitingModel bool
+	starting      bool
+	adopted       bool  // started externally; we can't stop it
+	gen           int64 // bumped each start; gates stale health loops
+	port          int
+	// appGW caches the desktop app's gateway port for a GUI-launched adopted
+	// instance (see appgateway.go): while appGW.port is set the published
+	// snapshot routes through it, but every probe and action still uses port.
+	appGW          appGatewayCache
 	binPath        string
 	proc           *managedProc
 	healthStop     context.CancelFunc
