@@ -31,10 +31,11 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// appGatewayTTL bounds how long a validated gateway answer is reused without
-// re-running discovery. Every sweep still re-probes the cached port, so a
-// person quitting the app reverts the published port within a cycle; the TTL
-// only gates the expensive full process scan.
+// appGatewayTTL bounds how long a validated gateway answer — acceptance or
+// refusal — is reused without re-running discovery. Every sweep still
+// re-probes the cached port, so a person quitting the app reverts the
+// published port within a cycle; the TTL only gates the expensive full
+// process scan. It is a var so tests can shorten it.
 var appGatewayTTL = 60 * time.Second
 
 // appGatewayCache is one validated discovery answer. The zero value means
@@ -70,19 +71,27 @@ func (e *Executor) enginePort(engine string) int {
 
 // findAppHostPID returns the pid of a running process whose command line
 // carries an argument ending in marker — the script the desktop app runs.
-// The first match wins: the packaged app is one host per machine.
-func findAppHostPID(marker string) (int, bool) {
-	procs, err := process.ProcessesWithContext(context.Background())
+// The first match wins: the packaged app is one host per machine. An
+// exhausted ctx stops the scan with not-found: a sweep whose probe budget is
+// gone would discard this answer anyway, and a half-read table is not a fact.
+func findAppHostPID(ctx context.Context, marker string) (int, bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
+	procs, err := process.ProcessesWithContext(ctx)
 	if err != nil {
 		slog.Debug("process scan for the app host failed", "err", err)
 		return 0, false
 	}
 	self := os.Getpid()
 	for _, p := range procs {
+		if ctx.Err() != nil {
+			return 0, false
+		}
 		if int(p.Pid) == self {
 			continue
 		}
-		args, err := p.CmdlineSlice()
+		args, err := p.CmdlineSliceWithContext(ctx)
 		if err != nil {
 			continue // exited mid-scan or unreadable: nothing to match
 		}
@@ -99,17 +108,20 @@ func findAppHostPID(marker string) (int, bool) {
 // looking for ancestor. It proves the adopted instance's serving process is
 // one the app host launched — the tie that keeps a terminal-started
 // instance, whose gateway knows nothing about it, from being rerouted.
-func pidDescendsFrom(pid, ancestor int, maxDepth int) bool {
+func pidDescendsFrom(ctx context.Context, pid, ancestor int, maxDepth int) bool {
 	if pid <= 0 || ancestor <= 0 {
 		return false
 	}
 	current := pid
 	for hop := 0; hop < maxDepth; hop++ {
-		p, err := process.NewProcessWithContext(context.Background(), int32(current))
+		if ctx.Err() != nil {
+			return false
+		}
+		p, err := process.NewProcessWithContext(ctx, int32(current))
 		if err != nil {
 			return false
 		}
-		parent, err := p.PpidWithContext(context.Background())
+		parent, err := p.PpidWithContext(ctx)
 		if err != nil || parent <= 0 || int(parent) == current {
 			return false
 		}
@@ -163,6 +175,11 @@ func probeServesModel(ctx context.Context, e *Executor, port int, model string) 
 		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		// The identity probe proved 200 moments ago; a refusal landing in
+		// between means "not serving this model", never a body to decode.
+		return false
+	}
 	var body struct {
 		Data []struct {
 			ID string `json:"id"`
@@ -237,11 +254,19 @@ func adoptedInstancePIDAndModel(engine string, apf *AdoptPortFiles, port int) (p
 // snapshoted (the manifest's adopt files and app-host block, the engine name,
 // the adopted engine port, and the previous answer), return the cache to
 // keep. It touches no engineState fields, so the poll calls it unlocked
-// between short mu sections.
+// between short mu sections. Refusals are cached too — the full scan costs a
+// process enumeration with per-process argv reads, and the common case that
+// finds no gateway (no app installed, or a terminal-started instance with one
+// open) would otherwise pay it on every status poll forever. A cached
+// refusal expires after the same TTL that gates a positive answer's rescan.
 func (e *Executor) refreshAppGateway(ctx context.Context, apf *AdoptPortFiles, appHost *AppHost, engine string, port int, cached appGatewayCache) appGatewayCache {
 	if appHost == nil || port <= 0 {
 		return appGatewayCache{}
 	}
+	if cached.port == 0 && !cached.at.IsZero() && time.Since(cached.at) < appGatewayTTL {
+		return cached
+	}
+	refused := appGatewayCache{at: time.Now()}
 	if cached.port > 0 && pidAlive(cached.hostPID) && time.Since(cached.at) < appGatewayTTL &&
 		e.probe(ctx, appHost.Probe, cached.port) {
 		return cached
@@ -249,26 +274,28 @@ func (e *Executor) refreshAppGateway(ctx context.Context, apf *AdoptPortFiles, a
 	recordPID, modelID, ok := adoptedInstancePIDAndModel(engine, apf, port)
 	if !ok {
 		slog.Debug("gateway discovery: no state record names the adopted port", "engine", engine, "port", port)
-		return appGatewayCache{}
+		return refused
 	}
-	hostPID, found := findAppHostPID(appHost.ArgvMarker)
+	hostPID, found := findAppHostPID(ctx, appHost.ArgvMarker)
 	if !found {
 		slog.Debug("gateway discovery: no app host process", "engine", engine)
-		return appGatewayCache{}
+		return refused
 	}
-	if !pidDescendsFrom(recordPID, hostPID, 5) {
+	if !pidDescendsFrom(ctx, recordPID, hostPID, 5) {
 		slog.Debug("gateway discovery: instance not launched by the app host", "engine", engine, "instance_pid", recordPID, "host_pid", hostPID)
-		return appGatewayCache{}
+		return refused
 	}
 	ports, ok := listenPortsForPID(hostPID)
 	if !ok || len(ports) == 0 {
-		slog.Debug("gateway discovery: app host has no loopback listener", "engine", engine, "host_pid", hostPID)
-		return appGatewayCache{}
+		// ok=false (both tools failed) and a confident "no listeners" are
+		// different facts; keep both visible for diagnosis.
+		slog.Debug("gateway discovery: app host has no usable listener answer", "engine", engine, "host_pid", hostPID, "table_read", ok)
+		return refused
 	}
 	gateway := selectGatewayPort(ctx, e, appHost.Probe, ports, modelID)
 	if gateway == 0 {
 		slog.Debug("gateway discovery: no listener answered the gateway probe", "engine", engine, "host_pid", hostPID)
-		return appGatewayCache{}
+		return refused
 	}
 	slog.Debug("gateway discovery: routing adopted instance through the app host",
 		"engine", engine, "gateway_port", gateway, "host_pid", hostPID)

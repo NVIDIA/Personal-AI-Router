@@ -69,6 +69,12 @@ func (e *Executor) servingRequestModel(ctx context.Context, st *engineState, eng
 	st.mu.Lock()
 	starting := !enabled && (st.enabling || st.modelSwitching)
 	ready := st.running && st.healthy && !st.stopping && st.opDone == nil
+	// The instance's own port. The proxy compares this reply against the
+	// published backend port, and the launch-transaction path below answers
+	// with the published one (EngineStatus.Port); they agree as long as no
+	// engine has both a gateway override (app_host — only Strata) and
+	// request-triggered loading (wait_for_model — no engine yet). If that
+	// combination ever ships, this must become routingPort().
 	revision, port := st.revision, st.port
 	st.mu.Unlock()
 	// Explicit startup keeps its saved intent unchanged until it succeeds.

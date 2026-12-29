@@ -412,7 +412,11 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 		gwAppHost = st.plat.Runtime.AppHost
 		gwEnginePort = st.port
 		gwCached = st.appGW
-	} else if st.appGW.port != 0 {
+	} else {
+		// Anything this is not — stopped, no longer adopted, moved to another
+		// instance — drops the cached answer outright, cached refusals
+		// included, so the next adoption starts from a fresh scan rather than
+		// inheriting the previous instance's verdict.
 		st.appGW = appGatewayCache{}
 	}
 	after := statusLocked(engine, st, enabled)
@@ -422,7 +426,11 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 	}
 	st.mu.Unlock()
 	if gwRefresh {
-		if next := e.refreshAppGateway(ctx, gwAdoptFiles, gwAppHost, engine, gwEnginePort, gwCached); next != gwCached {
+		// An exhausted sweep is not evidence the gateway is gone: every probe
+		// on a dead context fails, and committing that zero would revert a
+		// valid route to the keyed port. Keep the last known-good answer and
+		// let the next sweep revalidate.
+		if next := e.refreshAppGateway(ctx, gwAdoptFiles, gwAppHost, engine, gwEnginePort, gwCached); next != gwCached && ctx.Err() == nil {
 			st.mu.Lock()
 			if st.running && st.adopted && !st.stopping && st.port == gwEnginePort {
 				previousRoute := st.routingPort()

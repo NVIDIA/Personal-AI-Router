@@ -339,6 +339,10 @@ func host(args []string) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		// The real app host answers /health with 200 (its own page — the
+		// broker's advertising gate checks only the status), so PAIR keeps
+		// the app registered and the proxy backend healthy while routing
+		// through the gateway.
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok","service":"strata"}`))
 	})
