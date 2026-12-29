@@ -1405,6 +1405,20 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		p.emitWorkload(workloadSubmittedMethod, *wl)
 	}
 
+	// A job runs on its own context, a child of the request's, so workload/cancel
+	// can end it while the client is still connected. Rebinding r here, before
+	// anything below reads r.Context(), is what makes every existing reader
+	// follow the job: the disconnect watcher, the retry loop's guards, each
+	// attempt's context and the terminal classification all treat a cancel
+	// exactly as they treat a client disconnect, and tell the two apart only
+	// by the context's cause.
+	if wl != nil {
+		jobCtx, cancelJob := context.WithCancelCause(r.Context())
+		r = r.WithContext(jobCtx)
+		f.registerJob(reqID, cancelJob)
+		defer f.releaseJob(reqID, cancelJob)
+	}
+
 	// The terminal workload transition (completed/errored) can be reached from
 	// two places: the normal path after the stream copy unwinds below, and the
 	// disconnect watcher that fires while the copy is still blocked. terminalOnce
@@ -1461,7 +1475,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			select {
 			case <-reqCtx.Done():
-				emitTerminal("cancelled", "client disconnected before completion")
+				emitTerminal("cancelled", cancelledReason(reqCtx, "client disconnected before completion"))
 			case <-finished:
 			}
 		}()
@@ -1500,7 +1514,11 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		// it reached its end, so this never feeds the terminal state below,
 		// and proxyErr is left untouched for that reason.
 		reportErr := proxyErr
-		if aborted != nil && reportErr == "" {
+		switch {
+		case reportErr != "":
+		case cancelledByUser(r.Context()):
+			reportErr = errCancelledByUser.Error()
+		case aborted != nil:
 			reportErr = "upstream stream aborted mid-response"
 		}
 		if committedSC != nil && finalStatus == 0 {
@@ -1551,7 +1569,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				// watcher above usually beats us to it; emitTerminal makes that
 				// a no-op.) Cancelled rather than failed: nothing went wrong
 				// here, the requester stopped waiting.
-				emitTerminal("cancelled", "request cancelled before completion")
+				emitTerminal("cancelled", cancelledReason(r.Context(), "request cancelled before completion"))
 			case committedSC != nil && committedSC.wroteErr != nil:
 				// The response committed but a write to (or flush toward) the
 				// client failed — typically the idle deadline tripping on a
@@ -1921,6 +1939,16 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				if _, ok := err.(retrySignal); ok {
 					return // retryable status — the loop advances to the next candidate
 				}
+				// The user cancelled the job: this attempt ended because we cut
+				// it, not because the node failed. Keep the node's confirmed
+				// address, write nothing, and let the loop's guard stop the
+				// job; the answer to the client is written after the loop.
+				// Marking it a retry is what keeps it from counting as a
+				// committed response.
+				if cancelledByUser(r.Context()) {
+					retry = true
+					return
+				}
 				// Transport/dial error (not a status-based retry): forget this
 				// node's confirmed address so the next request re-confirms and
 				// can fail over to another of its published addresses
@@ -2000,6 +2028,20 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			committedSC = sc
 			committed = true
 		}
+	}
+
+	// A job the user cancelled before anything reached the client is answered
+	// here: unlike a client that left, this one is still connected and waiting.
+	if !committed && !respondedWithError && cancelledByUser(r.Context()) {
+		proxyErr = "job cancelled by user"
+		finalStatus = statusCancelledByUser
+		slog.Info("proxy request cancelled by user before a response",
+			"id", reqID, "method", r.Method, "path", r.URL.Path,
+			"dispatches", dispatches, "duration_ms", time.Since(start).Milliseconds())
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(statusCancelledByUser)
+		w.Write([]byte(`{"error":"job cancelled by user"}`))
 	}
 
 	// Nothing committed and no attempt wrote the client's answer, so the loop
@@ -2989,6 +3031,28 @@ func (p *Proxy) handleMessage(msg *Message) {
 		log.Printf("priority snapshot set (%d nodes, %d ranks): %v", count, len(params.Ranks), params.Nodes)
 		if err := p.codec.Respond(msg.ID, map[string]int{"count": count}); err != nil {
 			log.Printf("failed to respond to node/set-priority: %v", err)
+		}
+
+	case "workload/cancel":
+		f, ok := p.requireFacade(msg, engine)
+		if !ok {
+			return
+		}
+		var params cancelWorkloadParams
+		if err := json.Unmarshal(msg.Params, &params); err != nil || params.RunID == "" || params.ID == "" {
+			p.codec.RespondError(msg.ID, -32602, "invalid params: expected {\"runId\": \"...\", \"id\": \"...\"}")
+			return
+		}
+		// A runId from another process names a different job that happened to
+		// get the same counter value, so it is refused rather than matched.
+		if params.RunID != p.runID || !f.cancelJob(params.ID) {
+			p.codec.RespondError(msg.ID, codeWorkloadNotFound,
+				fmt.Sprintf("no job %q in flight for engine %q in this proxy run", params.ID, engine))
+			return
+		}
+		slog.Info("job cancelled by user", "engine", engine, "id", params.ID)
+		if err := p.codec.Respond(msg.ID, cancelWorkloadResult{Cancelled: true}); err != nil {
+			log.Printf("failed to respond to workload/cancel: %v", err)
 		}
 
 	case "set-port":

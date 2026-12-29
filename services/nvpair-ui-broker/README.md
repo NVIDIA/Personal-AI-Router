@@ -626,6 +626,12 @@ Response:
 
 Returns `{ "workloads": [Workload, ...] }`, the broker's full-fidelity current and historic workload snapshot. Active records are kept in memory; bounded completed/failed history is persisted across broker restarts. The scheduler uses an internal active-only replay of the same catalog when its subprocess restarts.
 
+#### `workloads:cancel`
+
+Cancels one job that this node received. Params: `{ "originatedFrom", "engine", "runId", "id" }`, the job's full identity as it appears on its `workloadInfo` (`engine` is the engine-manager name, such as `lmstudio`). The broker relays it to that engine's proxy facade as `<engine>:workload/cancel` and returns `{ "cancelled": true }` once the facade has cancelled the job's context. The response is not the state change: the job's `cancelled` record, with error `cancelled by user`, arrives on the `workloads:upsert` stream.
+
+Errors: `-32012` when `originatedFrom` is another node (only the node that received a job holds its connection), `-32011` from the proxy when the job is no longer in flight, `-32602` for missing fields or an unknown engine, and `-32000` when that engine's proxy is not running. See the [proxy spec](../nvpair-proxy/spec.md#512-cancelling-a-job) for what the requesting client receives.
+
 #### `errors:get-initial`
 
 Returns the current `ServiceError[]` snapshot from `nvpair-errors` (an empty array when no datastore is supervised, so it never errors). Relayed to `nvpair-errors`' own `errors:get-initial`.

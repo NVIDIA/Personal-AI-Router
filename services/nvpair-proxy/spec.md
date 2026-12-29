@@ -152,7 +152,7 @@ which takes one off and puts the other on.
 
 | Class | Addressed? | Examples |
 | --- | --- | --- |
-| Facade-scoped | yes | `ready`, `error`, `node/*`, `errors:*`, `set-port`, `discovery:subscribe`, `discovery:nodes` |
+| Facade-scoped | yes | `ready`, `error`, `node/*`, `workload/cancel`, `errors:*`, `set-port`, `discovery:subscribe`, `discovery:nodes` |
 | Process-scoped | no | `log/set-level`, `node/set-priority`, `workload:*`, `discovery:node-activity` |
 | Bootstrap | names its engine in the payload | `facade/enable` |
 
@@ -394,6 +394,7 @@ These are the statuses the proxy itself returns:
 | Final permitted attempt failed at the transport | `502` |
 | Final permitted attempt answered but produced no content | `504` |
 | The loop ended between attempts, nothing in flight | `503` with `Retry-After` |
+| The job was cancelled with `workload/cancel` before anything reached the client (§5.12) | `499` |
 
 The final permitted attempt is never retried, so it answers for itself. That is
 why exhausting the dispatch budget does not produce a `503`: the fifth attempt
@@ -422,6 +423,7 @@ The resulting workload state:
 | committed non-2xx | `failed` |
 | client disconnected, or dead-client write deadline tripped | `cancelled` |
 | cancelled by our own shutdown | `cancelled` |
+| cancelled by the user with `workload/cancel` (§5.12) | `cancelled`, error `cancelled by user` |
 | budget or deadline exhausted pre-commit | `failed` |
 
 `cancelled` distinguishes requester-initiated termination from an actionable
@@ -499,9 +501,22 @@ PAIR supports today exposes a way to withdraw a request it has accepted, and all
 of them queue internally, so a retried job can have more than one copy generating while
 the abandoned copy keeps its node busy.
 
-Whether closing the connection cancels anything upstream is **unverified** —
-plausible, engine-specific, and never measured. The behavior above is stated as
-the pessimistic case for that reason.
+Whether closing the connection stops the engine is engine- and
+version-specific. The same question decides whether a client disconnect or a
+`workload/cancel` (§5.12) frees the engine, so the known answers are recorded
+here:
+
+| Engine (pinned version) | Stops when the connection closes? | Evidence |
+| --- | --- | --- |
+| Ollama 0.40.12 | yes, within about a second, streaming and non-streaming, including a request still waiting in Ollama's own queue | measured on a single node, direct and through this proxy |
+| vLLM 0.34.0 (Linux) | expected yes | upstream: the disconnect-abort fix shipped in 0.33.0; not measured here |
+| vLLM 0.32.0 (macOS, vLLM-Metal) | expected **no** for streaming requests | upstream: 0.32.0 predates the 0.33.0 fix |
+| llama.cpp `b11146` (router mode) | streaming yes; non-streaming expected **no** | upstream: router mode did not pass a non-streaming disconnect to its child before commit `4e20138`, which postdates `b11146` |
+| LM Studio | generation stops, but prompt processing finishes first | LM Studio's own log message; not measured here |
+
+An abandoned attempt on an engine marked "no" above keeps its node busy until
+the generation finishes. The fix for those is the engine version, not this
+proxy.
 
 This is accepted rather than overlooked: those internal queues are invisible and
 un-retargetable, which is the problem the retry policy works around rather than
@@ -608,6 +623,46 @@ when it returns. Manual nodes are a separate overlay the snapshots never touch,
 and a manual node is shadowed by a relay node with the same id. A `node/select`
 pin on a node that has left both overlays is cleared with
 `node/selection-changed`.
+
+### 5.12 Cancelling a job
+
+`<engine>:workload/cancel` with `{runId, id}` cancels one job on that facade. The
+broker reaches it through `workloads:cancel`; clients do not call it directly.
+
+| Response | Meaning |
+| --- | --- |
+| `{cancelled: true}` | the job was in flight and its context is now cancelled |
+| error `-32011` | no job with that id is in flight on this facade in this run: it finished, never existed, or `runId` names an earlier process |
+| error `-32602` | `runId` or `id` missing |
+
+`runId` is required because `id` is a per-facade counter that restarts with the
+process; without it a cancel meant for an earlier run could stop an unrelated
+job that reused the number.
+
+**A cancel is a client disconnect the client did not cause.** Each job runs on
+its own context, a child of the request's, and every reader that previously
+watched the request context watches the job's instead. Cancelling it therefore
+takes exactly the path a disconnect takes: the watcher emits the terminal event,
+the retry loop stops, and the in-flight attempt's upstream request is closed,
+which for a remote peer closes the mTLS connection and so the peer's own request
+to its engine. Whether the engine then stops generating is §5.7's question.
+
+The two differ only where the client being present matters, and the context's
+cause (`errCancelledByUser`) is how each place tells them apart:
+
+- the terminal event carries `cancelled by user` rather than a disconnect
+  message;
+- before commit, the still-connected client is answered with `499` and
+  `{"error":"job cancelled by user"}`. 499 is a 4xx so that OpenAI-style SDKs,
+  which resend on 408, 409, 429 and 5xx, do not quietly restart the job;
+- an attempt cut by the cancel is not a node failure, so the node's confirmed
+  address is kept and no 502 is written;
+- after commit the stream is cut and the client sees it end early. The job is
+  `cancelled`, not the `completed` a truncated 2xx is otherwise counted as.
+
+Only the facade that received a job can cancel it, because only it holds the
+job's context. A node that merely executes a job forwarded from a peer has no
+record of it.
 
 ## 6. Reservations
 

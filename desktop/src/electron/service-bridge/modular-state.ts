@@ -442,6 +442,7 @@ function parseWorkload(value: JsonValue | undefined): Workload | null {
         id,
         model: stringValue(obj.model),
         engine,
+        runId: stringValue(obj.runId),
         state: stateValue,
         originatedFrom: nullableStringValue(obj.originatedFrom),
         createdAt: numberValue(obj.createdAt),

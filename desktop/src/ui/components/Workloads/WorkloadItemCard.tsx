@@ -1,16 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, memo, type CSSProperties } from 'react'
+import { useMemo, memo, useState, type CSSProperties } from 'react'
 import { Card, Flex, Stack, Text } from '@nvidia/foundations-react-core'
 import type { Workload } from '@/shared/types/workloads'
 import { workloadExecutionNodeId } from '@/shared/utils/workloads'
+import { useConnectionStore } from '@/ui/stores/connection.store'
 import { useNodesStore } from '@/ui/stores/nodes.store'
 import { WORKLOAD_COLOR_MAP } from '@/ui/constants/colors'
 import { formatModelDisplayName } from '@/ui/utils/format-model-display-name'
 import { getWorkloadColorBar } from '@/ui/utils/colors'
+import { workloadCancelRequest } from '@/ui/utils/workload-cancel'
 import { workloadNodeLabel } from '@/ui/utils/workload-labels'
 import EngineIcon from '@/ui/components/EngineIcon'
+import { InlineErrorBanner } from '@/ui/components/InlineErrorBanner'
+import { WorkloadCancelMenu } from './WorkloadCancelMenu'
 
 const formatDate = (timestamp: number) => {
     const date = new Date(timestamp)
@@ -64,6 +68,10 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
         return state.nodes.get(workload.originatedFrom)?.name ?? ''
     })
     const barColor = useMemo(() => getWorkloadColorBar(workload.state), [workload.state])
+    const selfId = useConnectionStore(state => state.selfId)
+    const cancelRequest = useMemo(() => workloadCancelRequest(workload, selfId), [workload, selfId])
+    const [cancelError, setCancelError] = useState<string | null>(null)
+    const modelName = formatModelDisplayName(workload.model, workload.engine)
 
     const subtext = useMemo(() => {
         const state = workload.state
@@ -136,11 +144,20 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
         >
             <div className="workload-badge hidden" style={{ backgroundColor: barColor }}></div>
             <Stack gap="0" className="min-w-0">
-                <Flex align="center" gap="2" className="min-w-0">
-                    <EngineIcon type={workload.engine} size={16} />
-                    <Text kind="body/bold/sm" className="min-w-0 truncate">
-                        {formatModelDisplayName(workload.model, workload.engine)}
-                    </Text>
+                <Flex align="center" justify="between" gap="2" className="min-w-0">
+                    <Flex align="center" gap="2" className="min-w-0">
+                        <EngineIcon type={workload.engine} size={16} />
+                        <Text kind="body/bold/sm" className="min-w-0 truncate">
+                            {modelName}
+                        </Text>
+                    </Flex>
+                    {cancelRequest && (
+                        <WorkloadCancelMenu
+                            request={cancelRequest}
+                            modelName={modelName}
+                            onError={setCancelError}
+                        />
+                    )}
                 </Flex>
 
                 {(requestedFromNodeText || executionNodeText) && (
@@ -170,6 +187,13 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
                 <Flex align="center" gap="2">
                     {subtext}
                 </Flex>
+                {cancelError && cancelRequest && (
+                    <InlineErrorBanner
+                        className="mt-1"
+                        message={cancelError}
+                        onClose={() => setCancelError(null)}
+                    />
+                )}
                 {workload.error && workload.state === 'failed' && (
                     <Text
                         kind="body/regular/sm"
