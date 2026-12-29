@@ -122,6 +122,10 @@ type modelWire map[string]func(model string) (action string, params map[string]a
 // supported by adding its entry; one without an entry is refused rather than
 // sent another engine's vocabulary, and TestEveryEngineHasAModelWire fails
 // until the entry exists.
+//
+// An entry with no operations is a refusal, not an omission: an engine PAIR
+// detects but never manages spells no model operation, and modelActionWire
+// turns that entry into the refusal before any RPC is sent.
 var modelWires = map[string]modelWire{
 	engines.NameOllama: {
 		// Ollama has no load action at all. Warming a model is run_model with
@@ -160,6 +164,11 @@ var modelWires = map[string]modelWire{
 		"delete": modelOnly("delete_model"),
 		"pull":   modelOnly("pull_model"),
 	},
+	// Basalt-Ampere is detected, not managed: PAIR adopts a running server
+	// and reads the models it serves, but Basalt's models come from its own
+	// configuration — PAIR never loads, unloads, deletes, or downloads them.
+	// The empty wire is that refusal written down; see modelActionWire.
+	engines.NameBasaltAmpere: {},
 }
 
 // pullsWhileStopped are the engines whose download does not go through their
@@ -167,6 +176,14 @@ var modelWires = map[string]modelWire{
 // mirrors the desktop's modelOpsWhenStopped capability.
 var pullsWhileStopped = map[string]bool{
 	engines.NameVLLM: true,
+}
+
+// engineCanDownload reports whether an engine takes downloads: its wire spells
+// a pull operation. An engine PAIR only detects spells none — its model store
+// is not PAIR's to fill — so it is never chosen as a download target.
+func engineCanDownload(engine string) bool {
+	wire, ok := modelWires[engine]
+	return ok && wire["pull"] != nil
 }
 
 // downloadExamples show what a download name looks like for each engine. The
@@ -210,6 +227,12 @@ func modelActionWire(engine, op, model string) (map[string]any, error) {
 	wire, ok := modelWires[engine]
 	if !ok {
 		return nil, fmt.Errorf("model operations are not supported for engine %q", engine)
+	}
+	if len(wire) == 0 {
+		// The declared refusal: an engine PAIR only detects manages its own
+		// models, so the operation is answered here rather than sent to an
+		// engine that has no such action.
+		return nil, fmt.Errorf("engine %q manages its own models; PAIR cannot %s one", engine, op)
 	}
 	build, ok := wire[op]
 	if !ok {

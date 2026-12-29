@@ -13,7 +13,8 @@ const engineIcons: Record<EngineType, string> = {
     ollama: ollamaIcon,
     'lm-studio': lmStudioIcon,
     'llama-cpp': llamaCppIcon,
-    vllm: vllmIcon
+    vllm: vllmIcon,
+    'basalt-ampere': llamaCppIcon // Reuse llama.cpp icon for now
 }
 
 export default function EngineIcon({ type, size = 32 }: { type: EngineType; size?: number }) {

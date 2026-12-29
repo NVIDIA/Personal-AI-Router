@@ -271,9 +271,14 @@ func TestLlamaCPP_SendsTheModelAlone(t *testing.T) {
 // TestDownloadPromptUsesTheEnginesSpelling is the regression guard for an
 // Ollama example offered for every engine. "llama3.2" is not a name LM Studio
 // or llama.cpp can download, and llama.cpp's needs a quantization after a colon.
+// An engine that takes no download — one PAIR only detects — has no name to
+// exemplify and is skipped.
 func TestDownloadPrompt_UsesTheEnginesSpelling(t *testing.T) {
 	for _, e := range engines.All() {
-		assert.Contains(t, downloadExamples, e.Name, "every engine needs a download example")
+		if !engineCanDownload(e.Name) {
+			continue
+		}
+		assert.Contains(t, downloadExamples, e.Name, "every engine that downloads needs a download example")
 	}
 	assert.Contains(t, downloadPrompt(engines.NameLlamaCPP, "llama.cpp"), ":Q4_K_M", "llama.cpp prompt must show the quantization suffix")
 	assert.Equal(t, "model name for No Such Engine", downloadPrompt("nosuchengine", "No Such Engine"))
@@ -282,11 +287,18 @@ func TestDownloadPrompt_UsesTheEnginesSpelling(t *testing.T) {
 // TestEveryEngineHasAModelWire is what makes adding an engine a matter of
 // adding its entry: an engine in the shared table without a spelling for every
 // model operation fails here, rather than being sent another engine's action
-// names at runtime.
+// names at runtime. An entry with no operations is a declared refusal — an
+// engine PAIR detects but never manages — and must refuse every operation.
 func TestEveryEngine_HasAModelWire(t *testing.T) {
 	for _, e := range engines.All() {
+		wire, ok := modelWires[e.Name]
+		require.True(t, ok, "%s must declare its model wires", e.Name)
 		for op := range modelActions {
 			_, err := modelActionWire(e.Name, op, "m")
+			if len(wire) == 0 {
+				assert.Error(t, err, "%s declares no model operations and must refuse %s", e.Name, op)
+				continue
+			}
 			require.NoError(t, err, "%s must have a local wire for %s", e.Name, op)
 		}
 	}

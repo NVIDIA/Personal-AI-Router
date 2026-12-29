@@ -161,6 +161,15 @@ var vllmBaseRoutes = []route{
 	{Path: "/v1/models", Role: roleModelListOpenAIGET},
 }
 
+// basaltAmpereBaseRoutes serves both model-list paths through the fleet
+// inventory. Basalt answers /v1/models and /models with the same OpenAI
+// envelope, and only while it is serving — there is no offline inventory to
+// read.
+var basaltAmpereBaseRoutes = []route{
+	{Path: "/models", Role: roleModelListOpenAIGET},
+	{Path: "/v1/models", UpstreamPath: "/models", Role: roleModelListOpenAIGET},
+}
+
 // openAIInferenceRoutes is the OpenAI-compatible inference surface.
 var openAIInferenceRoutes = []route{
 	{Path: "/v1/chat/completions", Role: roleInferencePOST},
@@ -181,10 +190,12 @@ func buildProfiles() []engineProfile {
 	lmstudio, _ := engines.ByName("lmstudio")
 	llamacpp, _ := engines.ByName("llamacpp")
 	vllm, _ := engines.ByName("vllm")
+	basaltAmpere, _ := engines.ByName("basaltampere")
 	ollamaRoutes := slices.Concat(ollamaBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	lmStudioRoutes := slices.Concat(lmStudioBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	llamaCPPRoutes := slices.Concat(llamaCPPBaseRoutes, openAIInferenceRoutes)
 	vllmRoutes := slices.Concat(vllmBaseRoutes, openAIInferenceRoutes)
+	basaltAmpereRoutes := slices.Concat(basaltAmpereBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 
 	return []engineProfile{
 		{
@@ -218,6 +229,13 @@ func buildProfiles() []engineProfile {
 			Routes:                vllmRoutes,
 			ModelNaming:           exactID,
 			ReservedPersistedPort: 8001,
+		},
+		{
+			Engine:                basaltAmpere,
+			StandalonePort:        18081,
+			Routes:                basaltAmpereRoutes,
+			ModelNaming:           exactID,
+			ReservedPersistedPort: 0,
 		},
 	}
 }

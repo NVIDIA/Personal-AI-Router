@@ -7,6 +7,7 @@ import { OpenInNew } from '@/ui/components/icons'
 import type { BackendInfo } from '@/ui/types/engine-info'
 import type { PlatformDisplayName } from '@/shared/types/platform'
 import { canAutoInstallBackendForOs } from '@/ui/utils/backend-target-os'
+import { EngineCapabilities } from '@/ui/constants/engine-capabilities'
 import { DismissibleTooltip } from '@/ui/components/DismissibleTooltip/DismissibleTooltip'
 import { useDismissibleTooltipTrigger } from '@/ui/hooks/use-dismissible-tooltip-trigger'
 
@@ -23,13 +24,6 @@ export function InstallButton({
     disabled: boolean
     onInstall: () => void
 }) {
-    // A remote not-installed status means the peer's engine manager lists this
-    // engine as supported. Its OS is a placeholder, so only local installs use it.
-    const autoInstall = !isLocalNode || canAutoInstallBackendForOs(backend.type, targetOs)
-    const isNotInstalled = backend.processStatus === 'not-installed'
-    const missingPrereqs = (backend.prerequisites ?? []).filter(p => !p.installed)
-    const prereqsMet = missingPrereqs.length === 0
-
     const openLink = useCallback((e: React.MouseEvent, url: string) => {
         e.preventDefault()
         e.stopPropagation()
@@ -38,21 +32,37 @@ export function InstallButton({
 
     const onInstallAllClick = useDismissibleTooltipTrigger(onInstall)
 
+    const isDetectedOnly = EngineCapabilities[backend.type].detectedOnly
+    // A remote not-installed status means the peer's engine manager lists this
+    // engine as supported. Its OS is a placeholder, so only local installs use it.
+    const autoInstall = !isLocalNode || canAutoInstallBackendForOs(backend.type, targetOs)
+    const isNotInstalled = backend.processStatus === 'not-installed'
+    const missingPrereqs = (backend.prerequisites ?? []).filter(p => !p.installed)
+    const prereqsMet = missingPrereqs.length === 0
+
     return (
         <>
-            {!autoInstall && isLocalNode && isNotInstalled && backend.installUrl && (
-                <button
-                    type="button"
-                    onClick={e => openLink(e, backend.installUrl!)}
-                    className="no-bg-link"
-                >
-                    <Button kind="primary" color="brand" size="small" asChild>
-                        <span>Download</span>
-                    </Button>
-                </button>
-            )}
+            {/* A detected-only engine (Basalt-Ampere) is never installed by PAIR
+                anywhere — not locally, not remotely. The user brings their own
+                running Basalt, so the row shows no install or download affordance. */}
+            {!isDetectedOnly &&
+                !autoInstall &&
+                isLocalNode &&
+                isNotInstalled &&
+                backend.installUrl && (
+                    <button
+                        type="button"
+                        onClick={e => openLink(e, backend.installUrl!)}
+                        className="no-bg-link"
+                    >
+                        <Button kind="primary" color="brand" size="small" asChild>
+                            <span>Download</span>
+                        </Button>
+                    </button>
+                )}
 
-            {autoInstall &&
+            {!isDetectedOnly &&
+                autoInstall &&
                 isNotInstalled &&
                 (!prereqsMet ? (
                     <DismissibleTooltip

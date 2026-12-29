@@ -184,76 +184,80 @@ async function click(label: string) {
     await act(() => button(label).click())
 }
 
-describe.each(EngineTypes)('%s model lifecycle controls', engine => {
-    it.each<EngineProcessStatus>(['stopped', 'stopping'])(
-        'forgets an open catalog after %s, so restarting does not reopen it',
-        async status => {
+describe.each(EngineTypes.filter(t => t !== 'basalt-ampere'))(
+    '%s model lifecycle controls',
+    engine => {
+        it.each<EngineProcessStatus>(['stopped', 'stopping'])(
+            'forgets an open catalog after %s, so restarting does not reopen it',
+            async status => {
+                await render(engine, 'running')
+                await click('Add model')
+                expect(host.querySelector('[aria-label="Model catalog"]')).not.toBeNull()
+
+                await render(engine, status)
+                expect(host.querySelector('[role="dialog"]')).toBeNull()
+                await render(engine, 'running')
+
+                expect(host.querySelector('[role="dialog"]')).toBeNull()
+                await click('Add model')
+                expect(host.querySelector('[aria-label="Model catalog"]')).not.toBeNull()
+            }
+        )
+
+        it.each<EngineProcessStatus>(['starting', 'stopping', 'installing', 'uninstalling'])(
+            'disables model controls during %s without sending commands',
+            async status => {
+                await render(engine, status)
+                const controls = Array.from(host.querySelectorAll('button'))
+                expect(controls.length).toBeGreaterThan(0)
+                expect(controls.every(control => control.disabled)).toBe(true)
+
+                await act(() => controls.forEach(control => control.click()))
+                for (const command of Object.values(commands))
+                    expect(command).not.toHaveBeenCalled()
+                expect(host.querySelector('[role="dialog"]')).toBeNull()
+            }
+        )
+
+        it('reenables Load after starting and sends the selected model', async () => {
+            await render(engine, 'starting')
+            await render(engine, 'running')
+            expect(button('Load').disabled).toBe(false)
+            await click('Load')
+            expect(commands.loadModel).toHaveBeenCalledExactlyOnceWith(
+                engine,
+                'test-node',
+                'org/cached-model'
+            )
+        })
+
+        it('keeps Eject available only for a loaded model on a running engine', async () => {
+            await render(engine, 'stopping', 'loaded')
+            expect(button('Eject').disabled).toBe(true)
+            await render(engine, 'running', 'loaded')
+            expect(button('Eject').disabled).toBe(false)
+            expect(button('Load').disabled).toBe(true)
+            await click('Eject')
+            expect(commands.unloadModel).toHaveBeenCalledExactlyOnceWith(
+                engine,
+                'test-node',
+                'org/cached-model'
+            )
+        })
+
+        it('downloads a selected model while running', async () => {
             await render(engine, 'running')
             await click('Add model')
-            expect(host.querySelector('[aria-label="Model catalog"]')).not.toBeNull()
-
-            await render(engine, status)
+            await click('Download selected model')
+            expect(commands.pullModel).toHaveBeenCalledExactlyOnceWith(
+                engine,
+                'test-node',
+                'org/new-model'
+            )
             expect(host.querySelector('[role="dialog"]')).toBeNull()
-            await render(engine, 'running')
-
-            expect(host.querySelector('[role="dialog"]')).toBeNull()
-            await click('Add model')
-            expect(host.querySelector('[aria-label="Model catalog"]')).not.toBeNull()
-        }
-    )
-
-    it.each<EngineProcessStatus>(['starting', 'stopping', 'installing', 'uninstalling'])(
-        'disables model controls during %s without sending commands',
-        async status => {
-            await render(engine, status)
-            const controls = Array.from(host.querySelectorAll('button'))
-            expect(controls.length).toBeGreaterThan(0)
-            expect(controls.every(control => control.disabled)).toBe(true)
-
-            await act(() => controls.forEach(control => control.click()))
-            for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled()
-            expect(host.querySelector('[role="dialog"]')).toBeNull()
-        }
-    )
-
-    it('reenables Load after starting and sends the selected model', async () => {
-        await render(engine, 'starting')
-        await render(engine, 'running')
-        expect(button('Load').disabled).toBe(false)
-        await click('Load')
-        expect(commands.loadModel).toHaveBeenCalledExactlyOnceWith(
-            engine,
-            'test-node',
-            'org/cached-model'
-        )
-    })
-
-    it('keeps Eject available only for a loaded model on a running engine', async () => {
-        await render(engine, 'stopping', 'loaded')
-        expect(button('Eject').disabled).toBe(true)
-        await render(engine, 'running', 'loaded')
-        expect(button('Eject').disabled).toBe(false)
-        expect(button('Load').disabled).toBe(true)
-        await click('Eject')
-        expect(commands.unloadModel).toHaveBeenCalledExactlyOnceWith(
-            engine,
-            'test-node',
-            'org/cached-model'
-        )
-    })
-
-    it('downloads a selected model while running', async () => {
-        await render(engine, 'running')
-        await click('Add model')
-        await click('Download selected model')
-        expect(commands.pullModel).toHaveBeenCalledExactlyOnceWith(
-            engine,
-            'test-node',
-            'org/new-model'
-        )
-        expect(host.querySelector('[role="dialog"]')).toBeNull()
-    })
-})
+        })
+    }
+)
 
 describe('LM Studio delete confirmation', () => {
     it.each<EngineProcessStatus>(['stopped', 'stopping'])(
@@ -295,6 +299,25 @@ describe.each<EngineType>(['ollama', 'llama-cpp', 'vllm'])('%s direct deletion',
             'org/cached-model'
         )
         expect(host.querySelector('[role="dialog"]')).toBeNull()
+    })
+})
+
+describe('Basalt-Ampere detected-only model controls', () => {
+    it('offers no model actions or catalog while running', async () => {
+        await render('basalt-ampere', 'running')
+        // No action menu: Basalt serves what its own config loaded.
+        expect(host.textContent).not.toContain('Load')
+        expect(host.textContent).not.toContain('Eject')
+        expect(host.textContent).not.toContain('Delete')
+        // No catalog: PAIR never pulls models for a detected-only engine.
+        expect(host.textContent).not.toContain('Add model')
+        expect(host.querySelector('[aria-label="Model catalog"]')).toBeNull()
+    })
+
+    it('never sends a model command even if a stale click lands', async () => {
+        await render('basalt-ampere', 'running')
+        await act(() => host.querySelectorAll('button').forEach(control => control.click()))
+        for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled()
     })
 })
 

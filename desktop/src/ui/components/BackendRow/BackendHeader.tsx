@@ -227,6 +227,9 @@ export function BackendHeader({
             {!isUnavailable &&
                 !isTransitioning &&
                 backend.processStatus !== 'not-installed' &&
+                // A detected-only engine's lifecycle belongs to the user: PAIR
+                // adopts a running Basalt but never starts or stops it, so no switch.
+                !EngineCapabilities[backend.type].detectedOnly &&
                 (() => {
                     const missingPrereqs = (backend.prerequisites ?? []).filter(p => !p.installed)
                     const prereqsMet = missingPrereqs.length === 0

@@ -1924,13 +1924,14 @@ func (d *nodeDetail) uninstallEngine(engine *engineStatus) tea.Cmd {
 // engines download through their running server, so a stopped one is never
 // chosen silently. An engine that downloads without its server (vLLM, into the
 // Hugging Face cache) can be chosen stopped when it is highlighted, as the
-// desktop app allows.
+// desktop app allows. An engine that spells no pull operation — one PAIR only
+// detects — is never chosen, running or not.
 func (d *nodeDetail) pullTargetEngine() string {
-	if e := d.selectedEngine(); e != nil && (e.Running || e.Installed && pullsWhileStopped[e.Engine]) {
+	if e := d.selectedEngine(); e != nil && engineCanDownload(e.Engine) && (e.Running || e.Installed && pullsWhileStopped[e.Engine]) {
 		return e.Engine
 	}
 	for _, e := range d.engines {
-		if e.Running {
+		if e.Running && engineCanDownload(e.Engine) {
 			return e.Engine
 		}
 	}

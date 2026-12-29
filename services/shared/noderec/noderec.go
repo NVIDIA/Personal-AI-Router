@@ -92,14 +92,15 @@ const maxTXTStringLen = 255
 type ServiceKey string
 
 const (
-	ServiceNodeInfo ServiceKey = "ni"
-	ServiceOllama   ServiceKey = "ol"
-	ServiceLMStudio ServiceKey = "lm"
-	ServiceLlamaCPP ServiceKey = "lc"
-	ServiceVLLM     ServiceKey = "vl"
-	ServiceErrors   ServiceKey = "er"
-	ServiceWorkload ServiceKey = "wl"
-	ServiceCluster  ServiceKey = "cl"
+	ServiceNodeInfo     ServiceKey = "ni"
+	ServiceOllama       ServiceKey = "ol"
+	ServiceLMStudio     ServiceKey = "lm"
+	ServiceLlamaCPP     ServiceKey = "lc"
+	ServiceVLLM         ServiceKey = "vl"
+	ServiceBasaltAmpere ServiceKey = "ba"
+	ServiceErrors       ServiceKey = "er"
+	ServiceWorkload     ServiceKey = "wl"
+	ServiceCluster      ServiceKey = "cl"
 	// ServiceEngineManager is nvpair-engine-manager's LAN HTTP endpoint (the model
 	// list, and future remote engine operations). Its /v1/models is how a peer's
 	// discovery daemon learns a node's models now that the list is off the
@@ -115,7 +116,7 @@ const (
 // serviceKeyOrder is the deterministic emit order for service ports in TXT.
 var serviceKeyOrder = []ServiceKey{
 	ServiceNodeInfo, ServiceOllama, ServiceLMStudio, ServiceLlamaCPP, ServiceVLLM,
-	ServiceErrors, ServiceWorkload, ServiceCluster, ServiceEngineManager,
+	ServiceBasaltAmpere, ServiceErrors, ServiceWorkload, ServiceCluster, ServiceEngineManager,
 	ServiceEngineControl,
 }
 
