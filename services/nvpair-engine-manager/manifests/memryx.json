@@ -1,0 +1,50 @@
+{
+  "$schema": "../manifest.schema.json",
+  "engine": "memryx",
+  "display_name": "MemryX MX3",
+  "manifest_version": 1,
+  "runtime": {
+    "bind": "127.0.0.1",
+    "port": 19001,
+
+    "ready": {
+      "http": "http://127.0.0.1:{port}/health",
+      "status": 200,
+      "timeout_s": 15,
+      "json_match": {
+        "field": "engine",
+        "value": "memryx"
+      }
+    },
+    "health": {
+      "http": "http://127.0.0.1:{port}/health",
+      "status": 200,
+      "interval_s": 5,
+      "json_match": {
+        "field": "engine",
+        "value": "memryx"
+      }
+    }
+  },
+  "platforms": {
+    "windows/amd64": {
+
+      "runtime": {
+        "bin": "{install_dir}\\memryx-adapter.exe"
+      }
+    }
+  },
+  "actions": {
+    "list_models": {
+      "description": "List the MX3 adapter catalog. Only admitted ready DFP identities become routable. No model download or chat action is exposed.",
+      "http": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "result": {
+        "array": "data",
+        "field": "id"
+      }
+    }
+  }
+}

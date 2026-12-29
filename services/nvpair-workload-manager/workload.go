@@ -69,6 +69,7 @@ type Workload struct {
 	ID             string        `json:"id"`
 	Model          string        `json:"model"`
 	Engine         string        `json:"engine"`
+	Kind           string        `json:"kind,omitempty"`
 	RunID          string        `json:"runId,omitempty"`
 	State          WorkloadState `json:"state"`
 	OriginatedFrom string        `json:"originatedFrom"`

@@ -112,7 +112,7 @@ func TestBundledLlamaCPP_DisablesCORSByDefault(t *testing.T) {
 func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 	reg := loadWithOverrides(t, t.TempDir())
 	// Adding a bundled engine requires an explicit networking review and cases.
-	wantEngines := []string{"llamacpp", "lmstudio", "ollama", "vllm"}
+	wantEngines := []string{"llamacpp", "lmstudio", "memryx", "ollama", "vllm"}
 	names := reg.Names()
 	slices.Sort(names)
 	assert.Equal(t, wantEngines, names, "review networking controls for every bundled engine")
@@ -120,6 +120,18 @@ func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 		manifest, _ := reg.Get(name)
 		for platform, config := range manifest.Platforms {
 			t.Run(name+"/"+platform, func(t *testing.T) {
+				if name == "memryx" {
+					// An externally operated MX3 adapter fixes its bind to loopback
+					// and exposes no editable network or CORS controls.
+					require.Equal(t, "127.0.0.1", config.Runtime.Bind)
+					require.Empty(t, config.Runtime.Args)
+					require.Empty(t, config.Detect)
+					require.Nil(t, config.Runtime.Stop)
+					require.Nil(t, config.Runtime.EditableLaunch)
+					require.Nil(t, config.Install)
+					require.Nil(t, config.Uninstall)
+					return
+				}
 				e := settingsExecutor(t, config.Runtime.modeOrDefault() == "command")
 				graftPlatform(t, e, config)
 				policy := config.Runtime.EditableLaunch
