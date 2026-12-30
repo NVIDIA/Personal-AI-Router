@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -924,4 +925,41 @@ func TestPlatformValidate_AdoptPorts(t *testing.T) {
 	require.NoError(t, p2.validate("linux/amd64"))
 	p2.Runtime.AdoptPortFiles.InstanceInfo = &InstanceInfo{ConfigDirs: []string{"~/state/launch", " "}}
 	require.ErrorContains(t, p2.validate("linux/amd64"), "config_dirs cannot be blank")
+}
+
+// Windows regression 2026-12-30: the Windows Strata app writes its ready
+// records with the bound port under "bound_port" (confirmed on a real host:
+// {"api_url":"http://127.0.0.1:18500","bound_port":18500,...}), while the
+// readers' PortField default is "port". The base strata manifest names the
+// real field; the windows/amd64 block overrides the runtime globs WITHOUT
+// repeating port_field — a silent dependency on applyPlatformDefaults'
+// deep-merge: if that merge ever flattens to per-block replacement, the
+// Windows readers revert to "port", find no such field, and gateway
+// adoption dies at its first gate on every Windows node. Pin the merged
+// result, not the raw block.
+func TestStrataManifest_WindowsMergedRuntimeNamesBoundPortField(t *testing.T) {
+	raw, err := fs.ReadFile(bundledManifests, "manifests/strata.json")
+	require.NoError(t, err)
+	merged, err := applyPlatformDefaults(raw)
+	require.NoError(t, err)
+
+	var top struct {
+		Platforms map[string]struct {
+			Runtime struct {
+				AdoptPortFiles   map[string]any `json:"adopt_port_files"`
+				LoadedModelFiles map[string]any `json:"loaded_model_files"`
+				AppHost          map[string]any `json:"app_host"`
+			} `json:"runtime"`
+		} `json:"platforms"`
+	}
+	require.NoError(t, json.Unmarshal(merged, &top))
+
+	windows, ok := top.Platforms["windows/amd64"]
+	require.True(t, ok, "strata.json must carry a windows/amd64 platform block")
+	require.Equal(t, "bound_port", windows.Runtime.AdoptPortFiles["port_field"],
+		"the windows override block omits port_field and must inherit it: the readers default to \"port\", which no Strata record carries")
+	require.Equal(t, "bound_port", windows.Runtime.LoadedModelFiles["port_field"],
+		"loaded_model_files shares the record format and the same silent-revert risk")
+	require.Contains(t, windows.Runtime.AppHost, "argv_marker",
+		"app_host exists only in the base runtime block: gateway discovery is dead on Windows if it stops inheriting")
 }
