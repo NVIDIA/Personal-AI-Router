@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -242,14 +243,14 @@ func TestFindAppHostPID_MatchesWindowsSpelledScriptArgument(t *testing.T) {
 	assert.Equal(t, cmd.Process.Pid, pid)
 }
 
-// The Windows Strata app detaches its control runtime from the app host's
-// process tree — the ancestry walk can never reach the host — and ties
+// The Strata app detaches its control runtime from the app host's process
+// tree on every OS — the ancestry walk can never reach the host — and ties
 // lifetime instead with `--die-with-pid <host pid>` on the control process
-// (confirmed on a real host: the control runtime carries the node.exe host's
-// exact pid in that flag). The flag IS the launch tie there: the process it
-// decorates dies with the host, so a gateway it serves can only answer while
-// that host lives. Wrong pids, bare tokens, and a flag with no value must
-// not tie.
+// (confirmed on real Windows and macOS hosts: the control runtime carries
+// the host's exact pid in that flag). The flag IS the launch tie there: the
+// process it decorates dies with the host, so a gateway it serves can only
+// answer while that host lives. Wrong pids, bare tokens, and a flag with no
+// value must not tie.
 func TestArgvTiesLifetimeToHost_MatchesOnlyTheExactFlagAndPid(t *testing.T) {
 	tie := []string{
 		`C:\Users\steven\Strata\control\python\python.exe`, `-m`, `strata_control.runtime`,
@@ -280,4 +281,28 @@ func TestInstanceTiedToHost_DirectChildStillTiesByDescent(t *testing.T) {
 		"a launched child ties by descent exactly as pidDescendsFrom did")
 	assert.False(t, instanceTiedToHost(context.Background(), cmd.Process.Pid, cmd.Process.Pid+1000, 5),
 		"a host nobody descends from must not tie")
+}
+
+// The lifetime tie is not a Windows special case. Confirmed on macOS against
+// the real app: the control runtime that spawns the serving instance detaches
+// from the app host's tree there too (it re-parents to launchd, ppid 1), and
+// it carries --die-with-pid with the host's pid exactly like its Windows twin.
+// This recreates that shape portably: the marker helper is backgrounded by a
+// shell that exits at once, so the helper re-parents away from the test and
+// must tie only through the handshake.
+func TestInstanceTiedToHost_HandshakeTiesWithoutAncestryOnEveryOS(t *testing.T) {
+	hostPID := os.Getpid()
+	out, err := exec.Command("/bin/sh", "-c",
+		fmt.Sprintf("NVPTR_GATEWAY_HELPER=1 %q -test.run=TestHelperHoldMarkerProcess dummy --die-with-pid %d >/dev/null 2>&1 & echo $!",
+			os.Args[0], hostPID)).Output()
+	require.NoError(t, err)
+	orphan, conv := strconv.Atoi(strings.TrimSpace(string(out)))
+	require.NoError(t, conv, "the shell must report the backgrounded helper's pid")
+	require.NotZero(t, orphan)
+	t.Cleanup(func() { _ = syscall.Kill(orphan, syscall.SIGKILL) })
+
+	assert.True(t, instanceTiedToHost(context.Background(), orphan, hostPID, 5),
+		"a detached process naming the host in --die-with-pid ties on any OS, not only Windows")
+	assert.False(t, instanceTiedToHost(context.Background(), orphan, hostPID+1, 5),
+		"a different host pid is still no tie")
 }

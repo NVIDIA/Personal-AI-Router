@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -150,8 +149,8 @@ func pidDescendsFrom(ctx context.Context, pid, ancestor int, maxDepth int) bool 
 }
 
 // argvTiesLifetimeToHost reports the `--die-with-pid <pid>` lifetime flag —
-// the Windows Strata control runtime decorates itself with the app host's
-// exact pid, and the process dies when that host does.
+// the Strata control runtime decorates itself with the app host's exact pid
+// on every OS, and the process dies when that host does.
 func argvTiesLifetimeToHost(args []string, hostPID int) bool {
 	want := strconv.Itoa(hostPID)
 	for i, arg := range args {
@@ -166,23 +165,19 @@ func argvTiesLifetimeToHost(args []string, hostPID int) bool {
 }
 
 // instanceTiedToHost is the adoption tie: the instance either descends from
-// the app host (the POSIX shape, and any Windows shape a future app keeps)
-// or — Windows only — hangs below a process whose argv carries the host's
-// lifetime flag. Windows Strata deliberately detaches its control runtime
-// from the host's tree (confirmed on a real host: the control process that
-// spawned the serving instance has an unrelated parent), so ancestry alone
-// would deny every Windows adoption; the flag is the tie that architecture
-// actually offers, and a stronger one than ancestry — the tied process dies
-// with the host it names, so a gateway answering through it cannot outlive
-// the host that launched the instance. Other OSes keep the pure-descendant
-// rule: their app launches children directly, and loosening the tie there
-// would be a behaviour change no evidence asks for.
+// the app host (cheap positive, and what any launcher that keeps its children
+// offers) or hangs below a process whose argv carries the host's lifetime
+// flag. The Strata app detaches its control runtime from the host's tree on
+// every OS — confirmed on macOS, where it re-parents to launchd (ppid 1), and
+// on Windows, where it hangs under an unrelated launcher — and on both the
+// control process carries --die-with-pid with the host's exact pid, so
+// ancestry alone would deny every GUI adoption. The flag is the tie the app's
+// architecture actually offers, and a stronger one than ancestry: the process
+// carrying it dies with the host it names, so a gateway answering through it
+// cannot outlive the launch it certifies.
 func instanceTiedToHost(ctx context.Context, pid, hostPID, maxDepth int) bool {
 	if pidDescendsFrom(ctx, pid, hostPID, maxDepth) {
 		return true
-	}
-	if runtime.GOOS != "windows" {
-		return false
 	}
 	current := pid
 	for hop := 0; hop < maxDepth; hop++ {
