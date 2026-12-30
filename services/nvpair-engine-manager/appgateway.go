@@ -69,6 +69,18 @@ func (e *Executor) enginePort(engine string) int {
 	return st.port
 }
 
+// hostArgCarriesMarker reports whether arg names a script at the marker's
+// relative path. Windows command lines spell paths with backslashes while
+// the manifest marker is slash-delimited, so the compare folds both
+// spellings to slashes first. A POSIX filename that genuinely carries a
+// backslash would fold too — accepted because a wrong fold still has to
+// pass the pid-descent tie before anything reroutes, and the alternative
+// (per-OS rules) is untestable from the one host its tests run on.
+func hostArgCarriesMarker(arg, marker string) bool {
+	return strings.HasSuffix(strings.ReplaceAll(arg, `\`, `/`),
+		strings.ReplaceAll(marker, `\`, `/`))
+}
+
 // findAppHostPID returns the pid of a running process whose command line
 // carries an argument ending in marker — the script the desktop app runs.
 // The first match wins: the packaged app is one host per machine. An
@@ -96,7 +108,7 @@ func findAppHostPID(ctx context.Context, marker string) (int, bool) {
 			continue // exited mid-scan or unreadable: nothing to match
 		}
 		for _, arg := range args {
-			if strings.HasSuffix(arg, marker) {
+			if hostArgCarriesMarker(arg, marker) {
 				return int(p.Pid), true
 			}
 		}

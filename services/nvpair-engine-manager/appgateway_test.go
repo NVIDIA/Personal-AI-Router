@@ -203,3 +203,41 @@ func TestRefreshAppGateway_CachesRefusalsUntilTheTTLExpires(t *testing.T) {
 	require.Zero(t, third.port)
 	require.True(t, third.at.After(second.at), "after the TTL the refusal must be re-scanned, not cached forever")
 }
+
+// The app host on Windows runs as `node.exe C:\Users\me\Strata\host\server\
+// index.mjs`: the same script the manifest names, spelled with backslashes.
+// The matcher folds separators before the suffix compare, so both spellings
+// adopt — and a marker-shaped substring that is not the script path still
+// must not match.
+func TestHostArgCarriesMarker_FoldsWindowsSeparators(t *testing.T) {
+	const marker = "host/server/index.mjs"
+	assert.True(t, hostArgCarriesMarker("/opt/Strata.app/Contents/Resources/host/server/index.mjs", marker),
+		"the POSIX spelling the matcher was written for")
+	assert.True(t, hostArgCarriesMarker(`C:\Users\steven\Strata\host\server\index.mjs`, marker),
+		"the Windows spelling a real app host carries")
+	assert.False(t, hostArgCarriesMarker(`C:\Users\steven\Strata\host\server\index.mjs.bak`, marker),
+		"a different file must not match")
+	assert.False(t, hostArgCarriesMarker("/opt/strata/host/client/index.mjs", marker),
+		"a script that merely shares the file name is not the app host")
+	assert.True(t, hostArgCarriesMarker(`--app=C:\Strata\host\server\index.mjs`, marker),
+		"a flag value ending in the script still matches — the matcher is a suffix test by design, and the pid-descent tie is the real gate")
+}
+
+// End to end through the process scan: a helper whose argv carries the
+// Windows spelling must be found by findAppHostPID on any OS — the scan
+// itself, not just the compare, has to be separator-blind.
+func TestFindAppHostPID_MatchesWindowsSpelledScriptArgument(t *testing.T) {
+	const marker = "host/server/index-winhost-test.mjs"
+	cmd := exec.Command(os.Args[0], "-test.run=TestHelperHoldMarkerProcess",
+		`C:\fake\Strata\`+`host\server\index-winhost-test.mjs`)
+	cmd.Env = append(os.Environ(), "NVPTR_GATEWAY_HELPER=1")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+
+	pid, found := findAppHostPID(context.Background(), marker)
+	require.True(t, found, "a backslash-spelled app host argument must be findable")
+	assert.Equal(t, cmd.Process.Pid, pid)
+}
