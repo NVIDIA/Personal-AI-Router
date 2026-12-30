@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,62 @@ func pidDescendsFrom(ctx context.Context, pid, ancestor int, maxDepth int) bool 
 			return true
 		}
 		if parent == 1 {
+			return false
+		}
+		current = int(parent)
+	}
+	return false
+}
+
+// argvTiesLifetimeToHost reports the `--die-with-pid <pid>` lifetime flag —
+// the Windows Strata control runtime decorates itself with the app host's
+// exact pid, and the process dies when that host does.
+func argvTiesLifetimeToHost(args []string, hostPID int) bool {
+	want := strconv.Itoa(hostPID)
+	for i, arg := range args {
+		if arg == "--die-with-pid" {
+			return i+1 < len(args) && args[i+1] == want
+		}
+		if strings.HasPrefix(arg, "--die-with-pid=") {
+			return arg == "--die-with-pid="+want
+		}
+	}
+	return false
+}
+
+// instanceTiedToHost is the adoption tie: the instance either descends from
+// the app host (the POSIX shape, and any Windows shape a future app keeps)
+// or — Windows only — hangs below a process whose argv carries the host's
+// lifetime flag. Windows Strata deliberately detaches its control runtime
+// from the host's tree (confirmed on a real host: the control process that
+// spawned the serving instance has an unrelated parent), so ancestry alone
+// would deny every Windows adoption; the flag is the tie that architecture
+// actually offers, and a stronger one than ancestry — the tied process dies
+// with the host it names, so a gateway answering through it cannot outlive
+// the host that launched the instance. Other OSes keep the pure-descendant
+// rule: their app launches children directly, and loosening the tie there
+// would be a behaviour change no evidence asks for.
+func instanceTiedToHost(ctx context.Context, pid, hostPID, maxDepth int) bool {
+	if pidDescendsFrom(ctx, pid, hostPID, maxDepth) {
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	current := pid
+	for hop := 0; hop < maxDepth; hop++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		p, err := process.NewProcessWithContext(ctx, int32(current))
+		if err != nil {
+			return false
+		}
+		if args, err := p.CmdlineSliceWithContext(ctx); err == nil && argvTiesLifetimeToHost(args, hostPID) {
+			return true
+		}
+		parent, err := p.PpidWithContext(ctx)
+		if err != nil || parent <= 0 || int(parent) == current {
 			return false
 		}
 		current = int(parent)
@@ -293,8 +350,8 @@ func (e *Executor) refreshAppGateway(ctx context.Context, apf *AdoptPortFiles, a
 		slog.Debug("gateway discovery: no app host process", "engine", engine)
 		return refused
 	}
-	if !pidDescendsFrom(ctx, recordPID, hostPID, 5) {
-		slog.Debug("gateway discovery: instance not launched by the app host", "engine", engine, "instance_pid", recordPID, "host_pid", hostPID)
+	if !instanceTiedToHost(ctx, recordPID, hostPID, 5) {
+		slog.Debug("gateway discovery: instance not launched or tied to the app host", "engine", engine, "instance_pid", recordPID, "host_pid", hostPID)
 		return refused
 	}
 	ports, ok := listenPortsForPID(hostPID)
