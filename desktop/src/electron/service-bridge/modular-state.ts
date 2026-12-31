@@ -1089,7 +1089,7 @@ class ModularBridgeState {
      */
     private remoteEngineFacts = new Map<string, EngineManagerFacts>()
     /** The engines each peer's engine manager lists, as {@link localEngineList} is for this host. */
-    private remoteEngineLists = new Map<string, ReadonlySet<EngineType>>()
+    private remoteEngineLists = new Map<string, Set<EngineType>>()
     /**
      * The authoritative set of live inbound invites awaiting the local user's PIN
      * entry, keyed by `inviteId`. The cluster-manager pushes `cluster:invite-received`
@@ -1959,21 +1959,29 @@ class ModularBridgeState {
      * for each proxy engine and re-emits status so installed/running/port reflect
      * the peer's own truth rather than inferred presence.
      */
-    applyRemoteEngineFacts(nodeId: string, result: JsonValue | undefined): void {
+    applyRemoteEngineFacts(
+        nodeId: string,
+        result: JsonValue | undefined,
+        toggled?: ReadonlySet<EngineType>
+    ): void {
         const obj = objectValue(result)
         const list = obj?.engines
         if (!Array.isArray(list)) return
-        const seen = new Set<ProxyEngine>()
+        const seen = new Set<EngineType>()
         for (const entry of list) {
             const engineObj = objectValue(entry)
             if (!engineObj) continue
             const engineType = engineTypeFromManagerName(stringValue(engineObj.engine))
             if (!engineType || !isProxyEngine(engineType)) continue
-            this.recordRemoteEngineStatus(nodeId, engineType, engineObj)
+            if (!toggled?.has(engineType))
+                this.recordRemoteEngineStatus(nodeId, engineType, engineObj)
             seen.add(engineType)
         }
-        // A peer leaves out an engine it cannot run. An empty listing says nothing.
-        if (seen.size > 0) this.remoteEngineLists.set(nodeId, seen)
+        // A list with no recognized engines says nothing about support.
+        if (seen.size === 0) return
+        // An older list may omit an engine that has since answered Start or Stop.
+        toggled?.forEach(engine => seen.add(engine))
+        this.remoteEngineLists.set(nodeId, seen)
         for (const engine of PROXY_ENGINES) {
             if (!seen.has(engine)) {
                 this.remoteEngineFacts.delete(this.remoteOpKey(nodeId, engine))
@@ -1996,6 +2004,8 @@ class ModularBridgeState {
         if (!isProxyEngine(engineType)) return
         const obj = objectValue(result)
         if (!obj) return
+        // The peer may have omitted this engine from a list delivered during the toggle.
+        this.remoteEngineLists.get(nodeId)?.add(engineType)
         this.recordRemoteEngineStatus(nodeId, engineType, obj)
         this.emitRemoteEngineStatus(nodeId, engineType)
     }

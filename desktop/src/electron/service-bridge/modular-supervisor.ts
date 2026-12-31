@@ -369,7 +369,8 @@ class ModularSupervisor {
     private firstOpenEngineStartDone = false
     // Light interval that re-polls peers' authoritative engine status.
     private remoteStatusTimer: ReturnType<typeof setInterval> | null = null
-    private readonly latestRemoteStatusRead = new Map<string, symbol>()
+    // Each read tracks the engines whose Start or Stop completed while it was in flight.
+    private readonly latestRemoteStatusRead = new Map<string, Set<EngineType>>()
     // Debounced follow-up poll when discovery:nodes-changed lands — the ec peer
     // directory in engine-manager is fed from that relay and may not be ready for
     // the first broker-ready sweep.
@@ -985,15 +986,15 @@ class ModularSupervisor {
         if (!this.brokerReady) return
         const selfId = getModularBridgeState().getSelfId()
         if (selfId && nodeId === selfId) return
-        const read = Symbol()
-        this.latestRemoteStatusRead.set(nodeId, read)
+        const toggled = new Set<EngineType>()
+        this.latestRemoteStatusRead.set(nodeId, toggled)
         try {
             const result = await this.callProcess('broker', 'engine:remote-get-installed', {
                 node: nodeId
             })
             // A sweep started before a dismissal can finish after its immediate refresh.
-            if (this.latestRemoteStatusRead.get(nodeId) !== read) return
-            getModularBridgeState().applyRemoteEngineFacts(nodeId, result)
+            if (this.latestRemoteStatusRead.get(nodeId) !== toggled) return
+            getModularBridgeState().applyRemoteEngineFacts(nodeId, result, toggled)
             const engines = objectValue(result)?.engines
             log.info({
                 sublevel: 'engine-manager',
@@ -1006,7 +1007,7 @@ class ModularSupervisor {
                 message: `remote engine status for ${nodeId} unavailable: ${getErrorString(err)}`
             })
         } finally {
-            if (this.latestRemoteStatusRead.get(nodeId) === read)
+            if (this.latestRemoteStatusRead.get(nodeId) === toggled)
                 this.latestRemoteStatusRead.delete(nodeId)
         }
     }
@@ -2003,8 +2004,16 @@ class ModularSupervisor {
                 { node: nodeId, engine },
                 PULL_TIMEOUT_MS
             )
+            const status = objectValue(result)
+            if (
+                status?.engine === engineManagerName(engineType) &&
+                typeof status.installed === 'boolean' &&
+                typeof status.running === 'boolean'
+            ) {
+                this.latestRemoteStatusRead.get(nodeId)?.add(engineType)
+                state.applyRemoteEngineStatusResult(nodeId, engineType, status)
+            }
             state.clearPendingRemoteEngineOp(nodeId, engineType)
-            state.applyRemoteEngineStatusResult(nodeId, engineType, result)
         } catch (err) {
             state.clearPendingRemoteEngineOp(nodeId, engineType)
             this.reportError(
