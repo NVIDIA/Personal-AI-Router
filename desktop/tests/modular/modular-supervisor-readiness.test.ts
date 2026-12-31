@@ -149,7 +149,8 @@ describe('modular supervisor readiness', () => {
             await sweep
             expect(mocks.bridgeState.applyRemoteEngineFacts).toHaveBeenCalledExactlyOnceWith(
                 'owner',
-                acknowledged
+                acknowledged,
+                new Set()
             )
         } finally {
             rpc.mockRestore()
