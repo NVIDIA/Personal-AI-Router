@@ -104,6 +104,12 @@ npm install
 npm run build
 ```
 
+Local Electron and renderer builds use the checked-in Kaizen stylesheets and
+third-party notices. From `desktop/`, run `npm run vendor:kaizen-css` to refresh
+the stylesheets or `npm run licenses` after changing dependencies. Review the
+generated diff before committing it. The platform-specific installer scripts
+still refresh the notices before packaging.
+
 Build only the service binaries bundled by the desktop:
 
 ```bash

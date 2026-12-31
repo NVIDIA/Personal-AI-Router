@@ -17,7 +17,7 @@
  * so a reader cannot end up with a copy that disagrees with the repository.
  *
  * Run:
- *   npm run licenses            writes the notice (invoked on every build)
+ *   npm run licenses            refreshes the notice before packaging an installer
  */
 import { init, type InitOpts, type ModuleInfo, type ModuleInfos } from 'license-checker-rseidelsohn'
 import { readFile, writeFile } from 'node:fs/promises'
