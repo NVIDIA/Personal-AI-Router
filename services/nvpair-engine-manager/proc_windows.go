@@ -155,6 +155,70 @@ func listenerPID(family uint32, port int) (int, bool) {
 	return 0, false
 }
 
+// listenPortsForPID returns the loopback TCP ports pid is listening on,
+// de-duplicated ascending — the Windows half of the gateway-candidate
+// discovery. The owner-PID listener table (class 3, already listeners only)
+// answers for both address families; loopback only, because a LAN bind is
+// another owner's surface, not the desktop app's gateway.
+func listenPortsForPID(pid int) (ports []int, ok bool) {
+	var found []int
+	for _, family := range []uint32{windows.AF_INET, windows.AF_INET6} {
+		buf, n := tcpTableOwnerPID(family)
+		if buf == nil {
+			return nil, false
+		}
+		if family == windows.AF_INET {
+			rows := unsafe.Slice((*mibTCPRowOwnerPID)(unsafe.Pointer(&buf[4])), int(n))
+			for i := range rows {
+				// The DWORD holds the IPv4 address with the first octet in
+				// the low byte, so 127.x is the low byte.
+				if int(rows[i].owningPID) == pid && rows[i].localAddr&0xFF == 127 {
+					found = append(found, ntohsPort(rows[i].localPort))
+				}
+			}
+			continue
+		}
+		rows := unsafe.Slice((*mibTCP6RowOwnerPID)(unsafe.Pointer(&buf[4])), int(n))
+		for i := range rows {
+			if int(rows[i].owningPID) != pid || !isIPv6Loopback(rows[i].localAddr) {
+				continue
+			}
+			found = append(found, ntohsPort(rows[i].localPort))
+		}
+	}
+	return sortUniquePorts(found), true
+}
+
+// isIPv6Loopback reports whether the table's network-order address is ::1.
+func isIPv6Loopback(addr [16]byte) bool {
+	for i := 0; i < 15; i++ {
+		if addr[i] != 0 {
+			return false
+		}
+	}
+	return addr[15] == 1
+}
+
+// tcpTableOwnerPID fetches the owner-PID listener table for one family with
+// the standard two-call sizing dance; buf == nil means the table could not
+// be read at all (unknown, not empty).
+func tcpTableOwnerPID(family uint32) (buf []byte, rows uint32) {
+	var size uint32
+	r, _, _ := procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, uintptr(family), tcpTableOwnerPIDListener, 0)
+	if r != errInsufficientBuffer && r != 0 {
+		return nil, 0
+	}
+	if size == 0 {
+		return nil, 0
+	}
+	buf = make([]byte, size)
+	r, _, _ = procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), tcpTableOwnerPIDListener, 0)
+	if r != 0 || size < 4 {
+		return nil, 0
+	}
+	return buf, *(*uint32)(unsafe.Pointer(&buf[0]))
+}
+
 // ntohsPort converts the local-port DWORD (the port number in network byte
 // order, held in the low 16 bits) to a host-order int.
 func ntohsPort(dw uint32) int {

@@ -45,6 +45,56 @@ func TestOllamaCatalog_LoadsFromEmbeddedFile(t *testing.T) {
 	}
 }
 
+// TestStrataCatalog_ListsWhatTheInstalledEngineNames keeps the shape the Strata
+// rows must arrive in: every id is the family and quantization pair that
+// pull_model and launch_model cut apart, and nothing is invented to fill out a
+// row the engine described only partially.
+func TestStrataCatalog_ListsWhatTheInstalledEngineNames(t *testing.T) {
+	c := newCatalogService()
+	c.strataSource = func(context.Context) ([]CatalogModel, error) {
+		return []CatalogModel{
+			{ID: "qwen/Q2_0", Name: "qwen/Q2_0", Family: "qwen",
+				Tags: []string{"Qwen3.8-Flash-Next", "Q2_0"}},
+			{ID: "qwen36/Q8_0", Name: "qwen36/Q8_0", Family: "qwen36",
+				Tags: []string{"Qwen3.6-35B-A3B", "Q8_0"}},
+		}, nil
+	}
+
+	res, err := c.Catalog(t.Context(), "strata", "linux", "amd64", "", "")
+	require.NoError(t, err, "strata catalog")
+	require.NotEmpty(t, res.Models, "the catalog is empty")
+	for _, m := range res.Models {
+		family, quant, ok := strings.Cut(m.ID, "/")
+		require.Truef(t, ok, "model %q is not a family/quant pair", m.ID)
+		require.NotEmpty(t, quant, "model %q has no quantization half", m.ID)
+		assert.Equal(t, family, m.Family, "model %q disagrees with its own family field", m.ID)
+		assert.Equal(t, m.Name, m.ID, "id and name must both be pull-ready")
+		assert.Zero(t, m.Size, "a size the engine did not state is not shown as though it had been")
+	}
+	assert.NotEmpty(t, res.FetchedAt, "the reply says when the engine was asked")
+
+	// A family whose engine build lags its download is refused by the engine, in
+	// the vendor's own words, at the moment it matters. This service does not
+	// second-guess it by platform: the CLI that answered is the CLI that runs.
+	mac, err := c.Catalog(t.Context(), "strata", "darwin", "arm64", "", "")
+	require.NoError(t, err, "mac target")
+	assert.Contains(t, strings.Join(catalogIDs(mac.Models), " "), "qwen36/Q8_0",
+		"a Mac is offered what its own CLI named")
+
+	// With nothing wired to the engine, the answer is that there is no list --
+	// there is no compiled-in table behind this that could be served quietly.
+	_, err = newCatalogService().Catalog(t.Context(), "strata", "linux", "amd64", "", "")
+	require.Error(t, err, "an engine this service cannot ask yields no rows")
+}
+
+func catalogIDs(models []CatalogModel) []string {
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
 // The embedded list has several thousand entries, so requests for different
 // targets must reuse it while keeping their own target metadata.
 func TestOllamaCatalog_ReusesModelsAcrossRequestTargets(t *testing.T) {

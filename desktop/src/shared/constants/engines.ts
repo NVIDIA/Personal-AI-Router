@@ -4,12 +4,20 @@
 import { EngineType, ModelExpiry } from '@/shared/types/engines'
 
 // The engines `nvpair-engine-manager` ships a manifest for, and therefore the
-// only ones PAIR can install, run or route to.
-export const EngineTypes = ['ollama', 'lm-studio', 'llama-cpp', 'vllm'] as const
+// only ones PAIR can run or route to. PAIR installs only the engines whose
+// manifest declares an install step: Strata's does not, so PAIR works with the
+// user's own Strata install.
+export const EngineTypes = ['ollama', 'lm-studio', 'llama-cpp', 'vllm', 'strata'] as const
 
 // Kept as a distinct export so a future engine can ship behind it rather than
 // appearing the moment its type exists.
-export const EnabledEngineTypes: EngineType[] = ['ollama', 'lm-studio', 'llama-cpp', 'vllm']
+export const EnabledEngineTypes: EngineType[] = [
+    'ollama',
+    'lm-studio',
+    'llama-cpp',
+    'vllm',
+    'strata'
+]
 
 /**
  * Engines whose model list is read from disk, so it is available while the engine
@@ -17,7 +25,22 @@ export const EnabledEngineTypes: EngineType[] = ['ollama', 'lm-studio', 'llama-c
  * cleared when it stops. Stopped engines keep that inventory internally; the UI
  * exposes model controls only while enabled.
  */
-export const EnginesListingModelsWhenStopped: readonly EngineType[] = ['vllm']
+export const EnginesListingModelsWhenStopped: readonly EngineType[] = ['vllm', 'strata']
+
+/**
+ * Engines where Load serves a model by restarting the engine on it: one model per
+ * process, with no in-process unload. Such a Load runs for minutes, can fail (the
+ * model may not fit), and replies only once the new model serves or the previous
+ * one is restored, so the app awaits it and attributes a failure to the model row
+ * it was started for. Every other engine loads into a process that is already
+ * running and needs neither.
+ *
+ * Both processes key on this list rather than on an engine name: the main
+ * process's load path directly, and `EngineCaps.loadRestartsEngine` for the
+ * renderer. `tests/modular/load-restarts-engine-capability.test.ts` fails if the
+ * two ever disagree.
+ */
+export const EnginesLoadRestartsEngine: readonly EngineType[] = ['vllm', 'strata']
 
 /**
  * How `nvpair-engine-manager` spells each engine on the wire. This is the
@@ -28,7 +51,8 @@ export const EngineManagerNames = {
     ollama: 'ollama',
     'lm-studio': 'lmstudio',
     'llama-cpp': 'llamacpp',
-    vllm: 'vllm'
+    vllm: 'vllm',
+    strata: 'strata'
 } as const satisfies Record<EngineType, string>
 
 export const EngineSources = ['bundled', 'detected', 'installed'] as const
@@ -37,7 +61,8 @@ export const EngineDisplayNames: Record<EngineType, string> = {
     ollama: 'Ollama',
     'lm-studio': 'LM Studio',
     'llama-cpp': 'llama.cpp',
-    vllm: 'vLLM'
+    vllm: 'vLLM',
+    strata: 'Strata'
 } as const
 
 /** Default docs/install URLs for built-in backends. Single source of truth for UI and adapter buildInfo(). */
@@ -51,6 +76,10 @@ export const EngineDefaultLinks: Record<EngineType, { docsUrl: string; installUr
     vllm: {
         docsUrl: 'https://docs.vllm.ai/',
         installUrl: 'https://docs.vllm.ai/en/latest/getting_started/installation.html'
+    },
+    strata: {
+        docsUrl: 'https://github.com/Niko1221/Strata#readme',
+        installUrl: 'https://github.com/Niko1221/Strata/releases/latest'
     }
 } as const
 
@@ -78,7 +107,8 @@ export const EngineProcessStatuses = [
     'stopping',
     'initializing',
     // The node's engine manager does not list the engine because the node
-    // cannot run it (vLLM on Windows), so it is not shown for that node.
+    // cannot run it (vLLM on Windows, Strata on an Intel Mac or on Windows
+    // ARM), so it is not shown for that node.
     'unsupported'
 ] as const
 

@@ -135,6 +135,7 @@ const (
 	NameLMStudio = "lmstudio"
 	NameLlamaCPP = "llamacpp"
 	NameVLLM     = "vllm"
+	NameStrata   = "strata"
 )
 
 // all is the ordered engine set. Ollama is first; see the package comment.
@@ -171,6 +172,28 @@ var all = []Engine{
 		FacadePort:       8000,
 		EnginePortBase:   8001,
 		PortFile:         "vllm-proxy-port.json",
+	},
+	{
+		// Strata's stock client port is 8080, which llamacpp's facade already
+		// claims, and the identity test above forbids two engines sharing one
+		// FacadePort. The band Strata's own app works in is out as well: its
+		// window takes 47831 and the app's host takes 47831+1 and 47831+2 for
+		// the share and tunnel listeners, so those numbers belong to the
+		// vendor by arithmetic and PAIR would move its advertised endpoint
+		// whenever a person turned on Strata's sharing. So both PAIR ports sit
+		// below every platform's dynamic-port range (Linux starts at 32768,
+		// Windows and macOS at 49152), where an unrelated outbound socket
+		// cannot transiently be holding the port PAIR hands out. Strata's
+		// 8080 stays unclaimed: a stand-alone `strata launch` keeps its
+		// default address, and PAIR clients address the Strata facade at
+		// 17830. EnginePortBase 17832 is where a managed Strata is launched
+		// (--port), leaving 17830 to the proxy.
+		Name:             NameStrata,
+		DisplayName:      "Strata",
+		DiscoveryService: noderec.ServiceStrata,
+		FacadePort:       17830,
+		EnginePortBase:   17832,
+		PortFile:         "strata-proxy-port.json",
 	},
 }
 

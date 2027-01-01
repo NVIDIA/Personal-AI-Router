@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -103,7 +104,15 @@ func (e *Executor) ModelsResult(ctx context.Context) ModelsResult {
 
 // modelsResult also reports a canceled sweep to HTTP callers, which must not
 // replace a peer's last-good inventory with a successful partial response.
+// Concurrent callers, and callers arriving within modelsSweepShare of a
+// completed sweep, share one sweep instead of each spawning fresh engine
+// queries: the watcher tick, this node's scanner, and every peer's scanner
+// otherwise pile up subprocesses asking the same question at once.
 func (e *Executor) modelsResult(ctx context.Context) (ModelsResult, error) {
+	return e.modelCache.sweep(ctx, e.runModelsSweep)
+}
+
+func (e *Executor) runModelsSweep(ctx context.Context) (ModelsResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
 
@@ -185,6 +194,13 @@ func (e *Executor) modelsResult(ctx context.Context) (ModelsResult, error) {
 				// A successful query — even an empty result — records the key so a
 				// consumer can tell "running, nothing loaded" apart from "unknown".
 				r.loaded, r.loadedOK = e.queryModelList(ctx, name, "loaded_models", loadedSpec)
+				if !r.loadedOK {
+					// A refused query is not an unknown answer when the engine wrote
+					// the answer down for itself. The records name the instance's
+					// own port, so match on that, never on the published port —
+					// which is the app gateway for a GUI-launched instance.
+					r.loaded, r.loadedOK = e.loadedModelsFromStateFiles(name, e.enginePort(name))
+				}
 			}
 			perEngine[i] = r
 		})
@@ -249,14 +265,23 @@ func (e *Executor) loadedOnlyEngineModels(ctx context.Context, name string, st E
 	raw, err := e.Action(ctx, name, "loaded_models", nil)
 	if err != nil {
 		slog.Debug("engine:models loaded_models failed", "engine", name, "err", err)
+		// Match the engine's record on the instance's own port: the published
+		// port may be an app gateway no record names.
+		if models, ok := e.loadedModelsFromStateFiles(name, e.enginePort(name)); ok {
+			// The engine's own record names one model per instance and no alias, so
+			// the names it answers to and the models in its inventory are the same
+			// answer read this way.
+			r.advertised, r.advertisedOK = models, true
+			r.loaded, r.loadedOK = models, true
+		}
 		return r
 	}
-	r.advertised, r.advertisedOK = extractStringsResult(raw, loadedSpec)
+	r.advertised, r.advertisedOK = extractStringsResult(raw, loadedSpec, name)
 	r.loaded, r.loadedOK = r.advertised, r.advertisedOK
 	if loadedSpec.InventoryField != "" {
 		inventorySpec := *loadedSpec
 		inventorySpec.Field = loadedSpec.InventoryField
-		r.loaded, r.loadedOK = extractStringsResult(raw, &inventorySpec)
+		r.loaded, r.loadedOK = extractStringsResult(raw, &inventorySpec, name)
 	}
 	if !r.advertisedOK || !r.loadedOK {
 		slog.Debug("engine:models loaded_models returned an invalid inventory", "engine", name)
@@ -272,7 +297,7 @@ func (e *Executor) queryModelList(ctx context.Context, name, action string, spec
 		slog.Debug("engine:models action failed", "engine", name, "action", action, "err", err)
 		return nil, false
 	}
-	models, ok := extractStringsResult(raw, spec)
+	models, ok := extractStringsResult(raw, spec, name)
 	if !ok {
 		slog.Debug("engine:models action returned an invalid inventory", "engine", name, "action", action)
 	}
@@ -295,9 +320,10 @@ func withModels(m map[string][]string, engine string, models []string) map[strin
 
 // extractStrings is the value-only wrapper used by focused extractor tests.
 // Callers that must distinguish a valid empty inventory from an invalid
-// response use extractStringsResult.
+// response use extractStringsResult. It has no engine name to report, so the
+// rows a result.match excludes are logged without one.
 func extractStrings(raw json.RawMessage, spec *ActionResult) []string {
-	out, ok := extractStringsResult(raw, spec)
+	out, ok := extractStringsResult(raw, spec, "")
 	if !ok || len(out) == 0 {
 		return nil
 	}
@@ -310,8 +336,11 @@ func extractStrings(raw json.RawMessage, spec *ActionResult) []string {
 // ok=false so callers do not label it authoritative empty. Malformed rows
 // inside a valid array are skipped, preserving additive response compatibility. For an
 // unfiltered inventory, however, a non-empty array with no usable names is
-// malformed rather than authoritative empty.
-func extractStringsResult(raw json.RawMessage, spec *ActionResult) ([]string, bool) {
+// malformed rather than authoritative empty. engine names the engine whose
+// response this is, for the one debug line that reports the rows spec.Match
+// excluded — a filtered-out model is otherwise invisible to whoever asks why it
+// is not in the list.
+func extractStringsResult(raw json.RawMessage, spec *ActionResult, engine string) ([]string, bool) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, false
@@ -325,10 +354,21 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult) ([]string, bo
 		return nil, false
 	}
 	out := make([]string, 0)
+	matched := 0
+	// Naming the dropped rows costs a string per dropped row, and the line they
+	// feed is debug: the loaded-model watcher sweeps on a ticker, and LM Studio's
+	// filter drops every unloaded model on every sweep. Ask the logger before
+	// assembling what it would discard anyway.
+	wantExcluded := spec.Match != nil && slog.Default().Enabled(context.Background(), slog.LevelDebug)
+	var excluded []string
 	for _, el := range arr {
 		if spec.Match != nil && !matchRow(el, spec.Match) {
+			if wantExcluded {
+				excluded = append(excluded, matchRowLabel(el, spec.Field, spec.Match))
+			}
 			continue
 		}
+		matched++
 		fv, ok := el[spec.Field]
 		if !ok {
 			continue
@@ -338,10 +378,50 @@ func extractStringsResult(raw json.RawMessage, spec *ActionResult) ([]string, bo
 			out = append(out, s)
 		}
 	}
-	if spec.Match == nil && len(arr) > 0 && len(out) == 0 {
+	if spec.Match != nil && len(excluded) > 0 {
+		slog.Debug("engine model list rows excluded by result.match",
+			"engine", engine, "match_field", spec.Match.Field, "excluded", excluded)
+	}
+	// Rows that were there to name something and named nothing mean the response
+	// was not read, not that the engine has no models. With a filter in place the
+	// rows that count are the ones the filter vouched for, so an inventory whose
+	// every row was excluded stays a successful empty.
+	if matched > 0 && len(out) == 0 {
 		return nil, false
 	}
 	return out, true
+}
+
+// matchRowLabel names a row that a result.match filter excluded, for the log
+// line that explains a model missing from a list: the identifier the list would
+// have carried (named by idField), and the value m judged. A value that cannot
+// be classified — JSON null, a non-string for a string filter, a non-array for an
+// array filter — is reported as unclassifiable rather than guessed, which is also
+// why matchRow excludes the row.
+func matchRowLabel(el map[string]json.RawMessage, idField string, m *ResultMatch) string {
+	id := "<no id>"
+	if fv, ok := el[idField]; ok {
+		var s string
+		if json.Unmarshal(fv, &s) == nil && s != "" {
+			id = s
+		}
+	}
+	status := "unclassifiable"
+	value, found := resolveObjectPath(el, m.Field)
+	if found && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		if m.Nonempty {
+			var items []json.RawMessage
+			if json.Unmarshal(value, &items) == nil {
+				status = fmt.Sprintf("%d entries", len(items))
+			}
+		} else {
+			var s string
+			if json.Unmarshal(value, &s) == nil && s != "" {
+				status = s
+			}
+		}
+	}
+	return fmt.Sprintf("%s %s=%s", id, m.Field, status)
 }
 
 // matchRow reports whether an element passes an ActionResult row filter.

@@ -8,6 +8,8 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +95,104 @@ func ssPID(port int) (int, bool) {
 		return p, true
 	}
 	return 0, false
+}
+
+// listenPortsForPID returns the TCP ports pid is listening on at a loopback
+// address, de-duplicated ascending — the candidates a desktop app's gateway
+// port could be. It shells out to lsof (scoped to the pid), falling back to
+// ss (which lists every socket; the pid filter runs in the parser). ok is
+// false only when neither tool answers at all: an unknown answer must not
+// look like a confident empty one.
+func listenPortsForPID(pid int) (ports []int, ok bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), portLookupTimeout)
+	defer cancel()
+	// -a ANDs the process and socket filters; without it lsof ORs them and
+	// answers every listener on the machine.
+	out, err := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-iTCP", "-sTCP:LISTEN").Output()
+	if err == nil || len(strings.TrimSpace(string(out))) > 0 {
+		return sortUniquePorts(parseLsofListen(string(out))), true
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), portLookupTimeout)
+	defer cancel2()
+	out, err = exec.CommandContext(ctx2, "ss", "-ltnp").Output()
+	if err == nil || len(strings.TrimSpace(string(out))) > 0 {
+		return sortUniquePorts(parseSSListen(string(out), pid)), true
+	}
+	slog.Debug("neither lsof nor ss could answer listen-port lookup", "pid", pid, "err", err)
+	return nil, false
+}
+
+// parseLsofListen picks the ports from lsof's default table: a TCP row is a
+// listener when its state token says (LISTEN), and only loopback names
+// qualify. Malformed output (tool noise, truncated tables) yields no ports
+// rather than a guess.
+func parseLsofListen(out string) []int {
+	var ports []int
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Fields(line)
+		for i, field := range fields {
+			if field != "TCP" || i+2 >= len(fields) || fields[i+2] != "(LISTEN)" {
+				continue
+			}
+			if port, loopback := parseHostPort(fields[i+1]); loopback {
+				ports = append(ports, port)
+			}
+			break
+		}
+	}
+	return ports
+}
+
+// parseSSListen picks the loopback LISTEN ports owned by pid out of ss -ltnp
+// output, whose Process column carries users:(("node",pid=4242,fd=18)).
+func parseSSListen(out string, pid int) []int {
+	var ports []int
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || fields[0] != "LISTEN" {
+			continue
+		}
+		owned := false
+		for _, field := range fields {
+			_, rest, found := strings.Cut(field, "pid=")
+			if !found {
+				continue
+			}
+			if end := strings.IndexAny(rest, ",)"); end >= 0 {
+				rest = rest[:end]
+			}
+			if p, err := strconv.Atoi(rest); err == nil && p == pid {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			continue
+		}
+		if port, loopback := parseHostPort(fields[3]); loopback {
+			ports = append(ports, port)
+		}
+	}
+	return ports
+}
+
+// parseHostPort splits a numeric host:port (bracketed IPv6 included) and
+// reports whether the host is loopback. A non-numeric name (a system running
+// without -n, or the "*" ss shows for wildcard binds) is not loopback.
+func parseHostPort(name string) (port int, loopback bool) {
+	host, portText, err := net.SplitHostPort(name)
+	if err != nil {
+		return 0, false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return 0, false
+	}
+	p, err := strconv.Atoi(portText)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, false
+	}
+	return p, true
 }
 
 // procImage resolves a PID's executable path via /proc on Linux, and via

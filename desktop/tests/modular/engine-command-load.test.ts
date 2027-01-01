@@ -37,6 +37,8 @@ vi.mock('@/electron/service-bridge/model-catalog', () => ({
 
 import { handleServiceBridgeInvoke } from '@/electron/service-bridge/empty-handlers'
 import { MODEL_SWITCH_TIMEOUT_MS } from '@/shared/constants/modular-runtime'
+import { EngineTypes } from '@/shared/constants/engines'
+import { EngineCapabilities } from '@/ui/constants/engine-capabilities'
 
 describe('local model load command', () => {
     beforeEach(() => {
@@ -167,6 +169,135 @@ describe('local model load command', () => {
                 }
             )
         })
+    })
+
+    // Strata declares vLLM's semantics: one model per instance, no in-process
+    // unload, so `load_model` restarts the instance on the chosen model. It gets
+    // the same awaited path, and its failure has to name what it failed on.
+    describe('Strata model switch', () => {
+        const load = () =>
+            handleServiceBridgeInvoke('engine:command', {
+                command: 'loadModel',
+                engineType: 'strata',
+                nodeId: 'local-node',
+                model: 'qwen/IQ3_XXS'
+            })
+        const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+
+        it('waits for the restarted instance for as long as a switch may take', async () => {
+            const reply = Promise.withResolvers<undefined>()
+            mocks.supervisor.callProcess.mockReturnValue(reply.promise)
+
+            await load()
+
+            expect(mocks.supervisor.sendProcess).not.toHaveBeenCalled()
+            expect(mocks.supervisor.callProcess).toHaveBeenCalledWith(
+                'broker',
+                'engine:action',
+                { engine: 'strata', action: 'load_model', params: { model: 'qwen/IQ3_XXS' } },
+                MODEL_SWITCH_TIMEOUT_MS
+            )
+            reply.resolve(undefined)
+            await flush()
+            expect(mocks.supervisor.reportError).not.toHaveBeenCalled()
+        })
+
+        // The generic copy (`Failed to load model on strata: ...` with no
+        // metadata) would land as an unattributed error while the model row the
+        // user is watching keeps spinning, so the reply carries the target.
+        it('attributes a failure to the model row, naming node, engine and model', async () => {
+            mocks.supervisor.callProcess.mockRejectedValue(
+                new Error('instance exited before it became ready')
+            )
+
+            await load()
+            await flush()
+
+            expect(mocks.supervisor.reportError).toHaveBeenCalledWith(
+                'Failed to load model on strata: instance exited before it became ready',
+                'error',
+                'engine-cmd:load model:strata',
+                {
+                    nodeId: 'local-node',
+                    engineType: 'strata',
+                    operation: 'load',
+                    modelName: 'qwen/IQ3_XXS'
+                }
+            )
+        })
+
+        it('reports a stopped Load only when the stop came from elsewhere', async () => {
+            const stopped = { model: 'qwen/IQ3_XXS', restarted: false, stopped: true }
+            mocks.supervisor.callProcess.mockResolvedValue(stopped)
+
+            await load()
+            await flush()
+            expect(mocks.supervisor.reportError).toHaveBeenCalledWith(
+                'Loading qwen/IQ3_XXS on strata was stopped before it finished.',
+                'info',
+                'engine-cmd:load model:strata',
+                {
+                    nodeId: 'local-node',
+                    engineType: 'strata',
+                    operation: 'load',
+                    modelName: 'qwen/IQ3_XXS'
+                }
+            )
+
+            mocks.supervisor.reportError.mockClear()
+            const reply = Promise.withResolvers<typeof stopped>()
+            mocks.supervisor.callProcess.mockReturnValue(reply.promise)
+            await load()
+            await handleServiceBridgeInvoke('engine:command', {
+                command: 'stop',
+                engineType: 'strata',
+                nodeId: 'local-node'
+            })
+            reply.resolve(stopped)
+            await flush()
+            expect(mocks.supervisor.reportError).not.toHaveBeenCalled()
+        })
+    })
+
+    // What decides the path is the declared capability, never the engine's name:
+    // `loadRestartsEngine` set, the reply is awaited; clear, it is not.
+    it.each(EngineTypes)('%s load follows its capability, not its name', async engineType => {
+        const restartsEngine = EngineCapabilities[engineType].loadRestartsEngine
+        const reply = Promise.withResolvers<undefined>()
+        mocks.supervisor.callProcess.mockReturnValue(reply.promise)
+
+        await handleServiceBridgeInvoke('engine:command', {
+            command: 'loadModel',
+            engineType,
+            nodeId: 'local-node',
+            model: 'demo/model'
+        })
+
+        expect(mocks.supervisor.callProcess).toHaveBeenCalledTimes(restartsEngine ? 1 : 0)
+        expect(mocks.supervisor.sendProcess).toHaveBeenCalledTimes(restartsEngine ? 0 : 1)
+        reply.resolve(undefined)
+        await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    // An engine that loads inside the process it already runs still reports
+    // through the backend, so this fallback stays unattributed.
+    it('keeps the unattributed copy for a load that does not restart the engine', async () => {
+        await handleServiceBridgeInvoke('engine:command', {
+            command: 'loadModel',
+            engineType: 'llama-cpp',
+            nodeId: 'local-node',
+            model: 'ggml-org/model:Q4_K_M'
+        })
+
+        const [, , , onFailure] = mocks.supervisor.sendProcess.mock.calls[0]
+        assert.isDefined(onFailure)
+        onFailure('load_model refused', true)
+        expect(mocks.supervisor.reportError).toHaveBeenCalledWith(
+            'Failed to load model on llamacpp: load_model refused',
+            'error',
+            'engine-cmd:load model:llamacpp',
+            undefined
+        )
     })
 
     it('leaves the LM Studio load path unobserved', async () => {

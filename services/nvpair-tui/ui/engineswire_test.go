@@ -279,19 +279,44 @@ func TestDownloadPrompt_UsesTheEnginesSpelling(t *testing.T) {
 	assert.Equal(t, "model name for No Such Engine", downloadPrompt("nosuchengine", "No Such Engine"))
 }
 
-// TestEveryEngineHasAModelWire is what makes adding an engine a matter of
-// adding its entry: an engine in the shared table without a spelling for every
-// model operation fails here, rather than being sent another engine's action
-// names at runtime.
-func TestEveryEngine_HasAModelWire(t *testing.T) {
+// TestEveryEngine_HasAnAnswerForEveryModelOperation is what makes adding an
+// engine a matter of adding its entry: for every engine and every operation the
+// interface can issue, either the wire builds, or PAIR says in its own words
+// that this engine does not do that. The generic "unknown model operation" is
+// not an acceptable answer, because it reads as a fault in PAIR and sends a
+// person looking for a bug that is not there.
+func TestEveryEngine_HasAnAnswerForEveryModelOperation(t *testing.T) {
 	for _, e := range engines.All() {
 		for op := range modelActions {
 			_, err := modelActionWire(e.Name, op, "m")
-			require.NoError(t, err, "%s must have a local wire for %s", e.Name, op)
+			if err == nil {
+				continue
+			}
+			why, cannot := noModelOp[e.Name][op]
+			require.Truef(t, cannot, "%s/%s refused without saying why: %v", e.Name, op, err)
+			assert.NotEmptyf(t, why, "%s/%s says nothing", e.Name, op)
 		}
 	}
 	_, err := modelActionWire("nosuchengine", "load", "m")
 	assert.Error(t, err, "an engine with no wire must not be given one")
+}
+
+// TestModelActionWire_StrataHasNoManagedDelete covers the engine whose model
+// files live wherever the person told Strata to keep them. Deleting one is not
+// PAIR's call, so the key must explain where the files are rather than send an
+// action the engine does not declare or claim the operation worked.
+func TestModelActionWire_StrataHasNoManagedDelete(t *testing.T) {
+	_, err := modelActionWire(engines.NameStrata, "delete", "inkling-2-mini-gsq-rco-iq3_s")
+
+	require.Error(t, err, "deleting a Strata model is not offered")
+	assert.Contains(t, err.Error(), "model library", "the refusal says where Strata keeps models")
+	assert.NotContains(t, err.Error(), "unknown model operation",
+		"a refusal that blames PAIR's own key sends a person looking for a bug")
+
+	for _, op := range []string{"load", "unload", "pull"} {
+		_, err := modelActionWire(engines.NameStrata, op, "inkling-2-mini/GSQ-RCO-IQ3_S")
+		assert.NoErrorf(t, err, "strata/%s is offered", op)
+	}
 }
 
 // TestLongRunningOpsAreRealOperations keeps the leniency set honest: every

@@ -45,6 +45,13 @@
             "type": "string"
           }
         },
+        "reserved_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fixed flags the user's own launch arguments may not repeat: the engine honours the last occurrence, so a repeat would replace PAIR's value."
+        },
         "start_index": {
           "type": "integer",
           "minimum": 0

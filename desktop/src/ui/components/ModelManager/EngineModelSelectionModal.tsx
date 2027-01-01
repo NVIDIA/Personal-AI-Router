@@ -23,7 +23,14 @@ import { useErrorsStore } from '@/ui/stores/errors.store'
 import { formatModelDisplayName } from '@/ui/utils/format-model-display-name'
 import type { ModelEntry } from '@/ui/types/model-hub'
 
-/** Mounted only for an explicit turn-on/install, never for Eject or restored idle state. */
+/**
+ * Mounted only for an explicit turn-on/install of an engine that can be enabled
+ * with no model chosen and reports `awaiting-model` until one is picked — the
+ * `EngineCaps.startsAwaitingModel` capability that gates the mount in
+ * engine-api.ts. vLLM is the only such engine; every other engine starts on a
+ * model, so this dialog reads and commands vLLM directly, and its copy names the
+ * PAIR vLLM endpoint. Mounted never for Eject nor for restored idle state.
+ */
 export function EngineModelSelectionModal({ nodeId }: { nodeId: string }) {
     const dialogId = useId()
     const status = useEngineStatusStore(s => s.statusByNode.get(nodeId)?.get('vllm')?.processStatus)

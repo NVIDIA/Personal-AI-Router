@@ -33,7 +33,10 @@ type modelsChangedParams struct {
 // never change a model list. pokeLoaded is skipped after them (see
 // Manager.runAction) to avoid a wasted out-of-cycle sweep. Anything not listed
 // here — load_model/unload_model/run_model/pull_model/delete_model, and chat,
-// which can JIT-load a model — is treated as potentially changing one.
+// which can JIT-load a model — is treated as potentially changing one. The
+// set also bounds where a manifest may declare cache_ttl_seconds (see
+// Action.validate): only an action that can never change a list is safe to
+// answer from a cache.
 var residencyNeutralActions = map[string]bool{
 	"list_models":     true,
 	"list_downloaded": true,
@@ -141,8 +144,11 @@ func (e *Executor) sweepModels(ctx context.Context, prev modelLists) (changed []
 
 // pokeLoaded requests an immediate model-list check (non-blocking, coalesced).
 // Called after an action that may change a list (load/unload/pull/delete/…) so the
-// engine:models-changed push doesn't wait up to a full poll interval.
+// engine:models-changed push doesn't wait up to a full poll interval. It also
+// invalidates the sweep-share window and the CLI list caches: an answer taken
+// before this change is stale for the sweep about to run.
 func (e *Executor) pokeLoaded() {
+	e.modelCache.invalidate()
 	select {
 	case e.loadedPoke <- struct{}{}:
 	default:

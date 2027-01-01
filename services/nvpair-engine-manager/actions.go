@@ -114,6 +114,14 @@ func (e *Executor) dispatchAction(ctx context.Context, st *engineState, engine, 
 		return e.runHFCacheAction(ctx, st, engine, act, params)
 	}
 	if len(act.Cmd) > 0 {
+		if act.CacheTTLSeconds > 0 {
+			// A read-only list action may reuse its answer: a disk
+			// inventory does not change between two questions unless a
+			// list-changing action poked the cache in between.
+			return e.modelCache.cmdResult(engine, action, port, params,
+				time.Duration(act.CacheTTLSeconds)*time.Second,
+				func() (json.RawMessage, error) { return e.runCmdAction(ctx, st, act, port, params) })
+		}
 		return e.runCmdAction(ctx, st, act, port, params)
 	}
 	if !running {
@@ -275,8 +283,8 @@ func (e *Executor) runCmdAction(ctx context.Context, st *engineState, act Action
 	}
 	vars["port"] = strconv.Itoa(port)
 	maps.Copy(vars, st.pathVars())
-	if cli := st.plat.Runtime.CLI; cli != "" {
-		vars["cli"] = expandPath(cli)
+	if cli := st.resolvedCLI(st.plat.Runtime); cli != "" {
+		vars["cli"] = cli
 	}
 
 	// Most cmd actions run once with the params as given. An action that

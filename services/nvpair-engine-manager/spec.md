@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## 1. Purpose
 A declarative, config-driven control plane for **local inference engines**
-(currently Ollama, LM Studio, and llama.cpp). It owns an engine's entire
+(currently Ollama, LM Studio, llama.cpp, vLLM, and Strata). It owns an engine's entire
 lifecycle *except serving inference* — locate, install, launch, stop, restart,
 health, and config-declared actions — so one uniform API manages any engine
 across OSes with no per-engine code. A third party drops in a JSON manifest and
@@ -113,12 +113,25 @@ loading is provided by the PAIR proxy endpoint.
   `chat`, `unload_model`, and `delete_model` (`remove_path` with
   `lms-disk-path` resolution);
   llama.cpp declares list, loaded-list, pull, load, unload, and native cache
-  delete with exact model ids. `loaded_models` reports
+  delete with exact model ids. Strata declares list as a CLI command rather
+  than a server call, loaded-list as `GET /v1/models`, pull and load through
+  `launch_model` writing a `--family`/`--model` pair (a first start with no pair
+  chosen takes the one the engine's own `launch --plan` says fits the machine),
+  and unload as
+  `stop_engine`. `loaded_models` reports
   models currently resident in memory, name-extracted via the same declarative
   `result` spec with optional nested-path and row filters: Ollama uses
   `GET /api/ps`, LM Studio filters nonempty `loaded_instances` from
   `GET /api/v1/models`, and llama.cpp matches nested `status.value == loaded`
-  records from `GET /models`.
+  records from `GET /models`. Strata's `list_models` uses the same row filter on
+  `component_status == "present"`: that command enumerates saved run configs,
+  which outlive the model files they name, so PAIR's Strata inventory names only
+  the configs the engine vouches for. A list whose every row is filtered is a
+  successful **empty** inventory, not an unknown one. The desktop parses the raw
+  `engine:action list_models` result for the local engine's own model list and
+  applies the same exclusion, so the manifest filter and that parser change
+  together. The manifest names the field, so an engine that stops reporting it
+  yields an empty inventory rather than an unfiltered one.
 - The bundled llama.cpp launch fixes `--sleep-idle-seconds 300`: after five
   minutes without inference work, a loaded model releases its model and
   KV-cache memory and wakes on the next request. The router child remains alive
@@ -286,6 +299,8 @@ resets the discovery schedule.
 
 `update` is the newer release the engine manager's own update watcher last found for an installed engine, and is absent when none is known. The watcher checks the vendor shortly after startup and then about every six hours, with jitter, and publishes any change through `engine:state-changed`. Clients render `update` and do not schedule checks. Setting `NVPAIR_NO_UPDATE_CHECK` to a non-empty value turns the watcher off.
 
+The `port` in `EngineStatus` is where PAIR routes to that engine: normally the engine instance's own port, but for a Strata instance the person launched through the desktop app — adopted via its `*.ready.json` record — possibly the app host's own gateway port. Strata always keeps a per-launch API key on an instance the app started, and that port refuses requests carrying a key PAIR never sees; the app's host process, on the other hand, serves the OpenAI surface keyless by default and forwards to the instance with the key it holds. The manager discovers that host at runtime: it matches the manifest's `app_host.argv_marker` against process command lines, ties the instance to that host by walking the ready record's `pid` up the process tree to the host's pid — or, because the app detaches its control runtime from the host's tree on every OS (confirmed on Windows and macOS), by a process on that walk carrying the `--die-with-pid <host pid>` lifetime flag (the tied process dies with the host it names, so the tie cannot outlive the launch it certifies) — lists the host's loopback listeners, and publishes only a listener that answers the manifest's `app_host.probe` — an unauthenticated `GET /v1/models` that must reply with the OpenAI list shape. Refusal (including a gateway the person keyed on Strata's Serving page), a missing host, or an instance the host did not launch all mean no override: the published port stays the instance's own and inference stays refused. The gateway port is a routing publication only — health probes, engine actions, and state-file matching (including future capacity reads) keep using the engine's own port — and it is never a credential: discovery reads command-line arguments, the OS listener table, and one unauthenticated request, never an environment or a key-bearing file. Quitting the app drops the override on the next status observation. The tie lives in those state records rather than in how the manager first found the instance, so a model the person reloads through the app finds its gateway again on a later sweep even though the returning instance answered the very port the manager was already probing. The broker's advertising and proxy-liveness probe follows this published port, so the Strata app's host must answer `GET /health` with 200 — it does, verified against the packaged app's host (the reply is the app's own page; only the status counts).
+
 When the LM Studio host or detected CLI path changes, the manager refreshes the update action for the same product and installed version. It publishes a changed offer even if the engine is still running at the same port. If it cannot read the host, it keeps the last confirmed offer and schedules a fresh check for the next watcher sweep. A confirmed change of product or version clears the previous offer.
 
 For llama.cpp, the manager reads `/props` from a running server or runs `llama-server --version` for a stopped installation. The command has up to 30 seconds on macOS and five seconds on Windows and Linux. On macOS the complete discovery request has 50 seconds for the local checks and release lookup. A controller allows up to one minute for a peer’s llama.cpp check, since the peer may be a Mac. An earlier caller deadline still applies.
@@ -361,7 +376,7 @@ Requests (caller → service):
 | `engine:logs` | `{ engine }` | `{ lines: [LogLine] }` |
 | `engine:errors` | — | `{ errors: [ServiceError] }` |
 | `engine:models` | — | `{ models: [string], modelsByEngine?, loadedByEngine?, downloadedByEngine? }` — advertised, loaded, and downloaded model lists |
-| `engine:catalog` | `{ engine, platform?, arch?, query?, modelSource? }` | `{ models: [CatalogModel], source, platform?, arch?, fetchedAt?, searchable?, query? }` — the models an engine can **download**. Ollama, LM Studio, and vLLM have fixed sources; llama.cpp uses its selected source. Ollama's is compiled in (`catalog/ollama-models.json`, no network), LM Studio's is the `lmstudio-community` Hugging Face org fetched live and cached, and llama.cpp's Hugging Face browse list is the GGUF repos of `ggml-org`, `bartowski`, and `unsloth`, fetched live and cached, offered as `repo:Q4_K_M`. vLLM offers open, text-generating safetensors repos from Hugging Face. Both llama.cpp and vLLM are `searchable`: a `query` searches llama.cpp's selected source for GGUF repos or Hugging Face for vLLM safetensors repos, each query cached on its own, and is echoed back; a query over 100 characters is an error rather than being shortened; other sources ignore it and return their whole list. `platform` and `arch` are the GOOS and GOARCH the models will be installed on; omitting both means this host, and naming a platform without an arch leaves the arch unknown rather than borrowing this host's. `appleOnly` rows (MLX) are kept only for a `darwin`/`arm64` target. An engine with no curated source is an error, not an empty list. The Ollama reply is a single multi-megabyte frame — every hop on its path must allow `jsonrpc.WorkerFrameBytes`. |
+| `engine:catalog` | `{ engine, platform?, arch?, query?, modelSource? }` | `{ models: [CatalogModel], source, platform?, arch?, fetchedAt?, searchable?, query? }` — the models an engine can **download**. Ollama, LM Studio, Strata, and vLLM each have their own source; llama.cpp uses its selected source. Ollama's is compiled in (`catalog/ollama-models.json`, no network), LM Studio's is the `lmstudio-community` Hugging Face org fetched live and cached, and llama.cpp's Hugging Face browse list is the GGUF repos of `ggml-org`, `bartowski`, and `unsloth`, fetched live and cached, offered as `repo:Q4_K_M`. vLLM offers open, text-generating safetensors repos from Hugging Face. Strata's is read from the installed `strata` CLI (no network, cached like the others) and its ids are exactly the `family/quant` pair its install and launch commands take, so the list cannot name a model this install would refuse; rows carry no size, since that engine publishes a size only per individual model. Both llama.cpp and vLLM are `searchable`: a `query` searches llama.cpp's selected source for GGUF repos or Hugging Face for vLLM safetensors repos, each query cached on its own, and is echoed back; a query over 100 characters is an error rather than being shortened; other sources ignore it and return their whole list. `platform` and `arch` are the GOOS and GOARCH the models will be installed on; omitting both means this host, and naming a platform without an arch leaves the arch unknown rather than borrowing this host's. `appleOnly` rows (MLX) are kept only for a `darwin`/`arm64` target. An engine with no curated source is an error, not an empty list. The Ollama reply is a single multi-megabyte frame — every hop on its path must allow `jsonrpc.WorkerFrameBytes`. |
 | `engine:remote-get-installed` | `{ node }` | `{ engines: [EngineStatus] }` from the remote node |
 | `engine:remote-install` | `{ node, engine, start? }` | `{ opId, status }` after the remote install. Error `-32001` means the peer reported a terminal failure. |
 | `engine:remote-check-updates` | `{ node, engine }` | The target's `engine:check-updates` result, including its vendor URL for an external installation. A failed release lookup returns an error and updates the target's `updateCheckFailure`. |
@@ -392,6 +407,12 @@ queries. If that time expires or a status check cannot complete, this RPC can
 return a partial list. `GET /v1/models` instead returns 503 in those cases, so
 peers keep their previous model list. If only one engine's model-list action
 fails, the HTTP response still includes results from engines that succeeded.
+Concurrent callers share one live sweep instead of each starting another —
+the watcher tick, this node's scanner, and every peer's scanner otherwise
+pile up a CLI subprocess each. A completed action that can change a model
+list invalidates both a still-running sweep (it predated the change) and any
+`cache_ttl_seconds` CLI cache, so that action's effect is visible to the very
+next question.
 
 Pinned peers can subscribe to `GET /v1/engine-settings/events?include=update-notices`.
 In addition to the settings snapshots and heartbeats, the stream sends
@@ -424,7 +445,7 @@ With `--control-port` and a clustered `--cluster-dir`, engine-manager serves a c
 
 The `engine:remote-*` methods are the client half. Engine-manager subscribes to the broker relay with `discovery:subscribe{services:[ec]}` and replaces its `ec` directory from each `discovery:nodes` snapshot. Admission requires `identityVerification: "local"`, or `identityVerification: "pinned"` with `trusted: true`, together with an `ec` service, a nonzero service port, and at least one candidate address. Entries are keyed by verified `hostUuid`; owned local records need no peer pin for directory admission, and unverified records are excluded.
 
-For each call, engine-manager resolves the target `node` from that directory, refreshes the live mesh, and requires clustered membership and a current target pin before dialing the `ec` surface over mTLS. It relays each streamed progress frame up as `engine:remote-progress` (keyed by the `opId` the caller named a pull with, or else a minted one) and settles the request on the terminal frame. Remote install, update, and pull run for the operation's full duration (no broker-imposed timeout); remote stop and model unload are fast request/response. Remote start, model delete, Ollama and vLLM model loads (a vLLM load restarts the engine on the new model), and download cancel can answer only after slow work on the peer — an engine reaching readiness, a model loading, a download stopping — so they use the readiness-sized response budget, and remote start waits for the engine's bounded readiness result.
+For each call, engine-manager resolves the target `node` from that directory, refreshes the live mesh, and requires clustered membership and a current target pin before dialing the `ec` surface over mTLS. It relays each streamed progress frame up as `engine:remote-progress` (keyed by the `opId` the caller named a pull with, or else a minted one) and settles the request on the terminal frame. Remote install, update, and pull run for the operation's full duration (no broker-imposed timeout); remote stop and model unload are fast request/response. Remote start, model delete, Ollama, vLLM, and Strata model loads (a vLLM or Strata load restarts the engine on the new model), and download cancel can answer only after slow work on the peer — an engine reaching readiness, a model loading, a download stopping — so they use the readiness-sized response budget, and remote start waits for the engine's bounded readiness result.
 
 The remote client reads NDJSON one line at a time with the shared worker-path
 8 MiB buffer limit (`remoteStreamFrameBytes = maxFrameBytes`), including the line

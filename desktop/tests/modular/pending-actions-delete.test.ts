@@ -266,6 +266,31 @@ describe('pending-actions store: model actions', () => {
         ).toBeUndefined()
     })
 
+    // Strata's Load restarts a dedicated instance on the model, and a cold start
+    // of a large one matches vLLM's, so the net follows the same capability.
+    it('keeps a Strata load locked for the same switch budget', () => {
+        usePendingActionsStore.getState().begin({
+            command: 'loadModel',
+            engineType: 'strata',
+            nodeId: 'local-node',
+            model: 'qwen/IQ3_XXS'
+        })
+
+        vi.advanceTimersByTime(MODEL_SWITCH_TIMEOUT_MS - 60_000)
+        expect(
+            usePendingActionsStore
+                .getState()
+                .getModelPending('local-node', 'strata', 'qwen/IQ3_XXS')
+        ).toBe('loadModel')
+
+        vi.advanceTimersByTime(61_000)
+        expect(
+            usePendingActionsStore
+                .getState()
+                .getModelPending('local-node', 'strata', 'qwen/IQ3_XXS')
+        ).toBeUndefined()
+    })
+
     it('leaves the default net in place for LM Studio loads', () => {
         usePendingActionsStore.getState().begin({
             command: 'loadModel',

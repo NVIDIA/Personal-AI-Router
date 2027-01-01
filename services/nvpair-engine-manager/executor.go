@@ -102,11 +102,15 @@ type engineState struct {
 	healthy    bool
 	stopping   bool
 	// starting is true while a start launches the engine and waits for readiness.
-	awaitingModel  bool
-	starting       bool
-	adopted        bool  // started externally; we can't stop it
-	gen            int64 // bumped each start; gates stale health loops
-	port           int
+	awaitingModel bool
+	starting      bool
+	adopted       bool  // started externally; we can't stop it
+	gen           int64 // bumped each start; gates stale health loops
+	port          int
+	// appGW caches the desktop app's gateway port for a GUI-launched adopted
+	// instance (see appgateway.go): while appGW.port is set the published
+	// snapshot routes through it, but every probe and action still uses port.
+	appGW          appGatewayCache
 	binPath        string
 	proc           *managedProc
 	healthStop     context.CancelFunc
@@ -222,9 +226,13 @@ type Executor struct {
 	updateNoticesChanged chan struct{}
 	githubReleases       map[string]*cachedGitHubRelease
 	githubLimit          githubRateLimit
-	engines              map[string]*engineState
-	modelScope           *http.Server
-	modelScopeURL        string
+	// modelCache shares concurrent model-inventory sweeps and reuses
+	// read-only CLI list results, so cluster fan-in never re-asks the same
+	// question with a fresh subprocess (see modelscache.go).
+	modelCache    *modelCache
+	engines       map[string]*engineState
+	modelScope    *http.Server
+	modelScopeURL string
 }
 
 func NewExecutor(reg *Registry, reporter *Reporter, emit func(string, any), baseDir string) *Executor {
@@ -246,6 +254,7 @@ func NewExecutor(reg *Registry, reporter *Reporter, emit func(string, any), base
 		loadedPoke:          make(chan struct{}, 1),
 		githubReleases:      make(map[string]*cachedGitHubRelease),
 		engines:             make(map[string]*engineState),
+		modelCache:          newModelCache(),
 	}
 }
 
@@ -385,6 +394,32 @@ func (st *engineState) pathVars() map[string]string {
 	return vars
 }
 
+// resolvedCLI returns the CLI that runs this engine's commands: the install
+// Detect found, when one was found, and the manifest's own path otherwise.
+// A command-mode engine must be driven through the copy that made it present,
+// exactly as resolveProcessLaunch launches the detected binary in process mode;
+// without this, a manifest that lists several install locations would keep
+// driving its first entry even when the user's own install is the one present.
+func (st *engineState) resolvedCLI(rt Runtime) string {
+	st.mu.Lock()
+	detected := st.binPath
+	st.mu.Unlock()
+	return cliToRun(rt, detected)
+}
+
+// cliToRun is resolvedCLI for a caller that already captured the detected path,
+// so a settings response can assemble from one snapshot instead of re-reading
+// the state between the executable and the CLI.
+func cliToRun(rt Runtime, detected string) string {
+	if detected != "" {
+		return detected
+	}
+	if rt.CLI == "" {
+		return ""
+	}
+	return expandPath(rt.CLI)
+}
+
 // emitInstallProgress reports one install-progress step to both consumers: the
 // local engine:install-progress notification (this node's UI) and the progress
 // hub (so an ec streaming handler can relay it to a remote initiator). A pct of
@@ -442,6 +477,37 @@ func (e *Executor) emitPullProgress(ev ProgressEvent) {
 // %VAR%, Unix $VAR/${VAR}, and a leading ~ for the home directory.
 func expandPath(s string) string {
 	return expandPathForOS(s, runtime.GOOS)
+}
+
+// expandProbeGlob expands a manifest glob over engine-written state files and
+// reports whether it is worth globbing at all.
+//
+// Such a glob names wherever the engine might have written, and an engine often
+// has more than one such place: Strata keeps its runtime markers under
+// $XDG_STATE_HOME/strata when the user set that variable and under
+// ~/.local/state/strata when they did not, so the manifest lists both. An unset
+// variable expands to "", which turns "$XDG_STATE_HOME/strata/**/*.ready.json"
+// into a pattern rooted at the filesystem root — a directory this engine never
+// writes, read again on every probe, for a match that would be a coincidence.
+// A glob whose variable is absent is therefore skipped rather than tried.
+func expandProbeGlob(pattern string) (string, bool) {
+	envRe, name := unixEnvRe, func(tok string) string {
+		return strings.Trim(strings.TrimPrefix(tok, "$"), "{}")
+	}
+	if runtime.GOOS == "windows" {
+		envRe, name = winEnvRe, func(tok string) string { return tok[1 : len(tok)-1] }
+	}
+	present := true
+	envRe.ReplaceAllStringFunc(pattern, func(tok string) string {
+		if os.Getenv(name(tok)) == "" {
+			present = false
+		}
+		return ""
+	})
+	if !present {
+		return "", false
+	}
+	return expandPath(pattern), true
 }
 
 func expandPathForOS(s, goos string) string {

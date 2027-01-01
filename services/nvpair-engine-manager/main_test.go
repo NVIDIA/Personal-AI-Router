@@ -16,6 +16,7 @@ import (
 // the cross-process e2e test).
 var (
 	fakeEngineBin string
+	fakeStrataBin string
 	managerBin    string
 )
 
@@ -35,6 +36,17 @@ func TestMain(m *testing.M) {
 	fakeEngineBin = filepath.Join(tmp, "fake-engine"+suffix)
 	if out, err := exec.Command("go", "build", "-o", fakeEngineBin, "./testdata/fakeengine").CombinedOutput(); err != nil {
 		panic("build fake-engine: " + err.Error() + "\n" + string(out))
+	}
+
+	// The fake Strata CLI is the stand-in for a live Strata in the lifecycle
+	// suite, so it builds on every platform the suite runs on: it daemonizes
+	// through detach_unix.go / detach_windows.go rather than a POSIX-only call.
+	fakeStrataBin = filepath.Join(tmp, "fake-strata")
+	if runtime.GOOS == "windows" {
+		fakeStrataBin += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", fakeStrataBin, "./testdata/fakestrata").CombinedOutput(); err != nil {
+		panic("build fake-strata: " + err.Error() + "\n" + string(out))
 	}
 
 	// The Hugging Face tool an hf_cache delete runs, beside the fake engine as

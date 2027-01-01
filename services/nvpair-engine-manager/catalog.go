@@ -44,6 +44,11 @@ import (
 //     source as `repo:quantization`.
 //     Hugging Face browses approved publishers; ModelScope browses popular
 //     repositories. Both fetch live, with each source and search cached separately.
+//   - Strata names a model by a family and a quantization, "family/quant", and
+//     both halves are read from the installed CLI rather than kept here: the
+//     vendor changes that matrix faster than PAIR releases, so a table PAIR
+//     ships would be wrong within days and a wrong list is indistinguishable
+//     from a right one. See stratalookup.go.
 
 // catalogSourceKind distinguishes how an engine's catalogue is obtained.
 type catalogSourceKind int
@@ -242,6 +247,12 @@ type catalogService struct {
 
 	ollamaCatalog func() (CatalogResult, error)
 
+	// strata asks the installed engine what it will install, through a source
+	// the Manager wires to the CLI detection. There is no compiled-in Strata
+	// list to fall back to: a fallback is how a stale list survives.
+	strata       *listingCache
+	strataSource func(context.Context) ([]CatalogModel, error)
+
 	lmStudio   *listingCache
 	llamaCPP   *listingCache
 	vllm       *listingCache
@@ -361,6 +372,16 @@ func newCatalogService() *catalogService {
 	c.lmStudio = &listingCache{label: "lm studio catalog", fetch: c.fetchLmStudio}
 	c.llamaCPP = &listingCache{label: "llama.cpp catalog", fetch: c.fetchLlamaCPP}
 	c.vllm = &listingCache{label: "vllm catalog", fetch: c.fetchVLLM}
+	// The strata rows are read from the engine rather than from a file, so the
+	// fetch goes back through the Manager to the CLI detection. Until that is
+	// wired, the answer is that there is no source: no compiled-in list is
+	// standing behind it to be quietly served instead.
+	c.strata = &listingCache{label: "strata catalog", fetch: func(ctx context.Context) ([]CatalogModel, error) {
+		if c.strataSource == nil {
+			return nil, errors.New("the strata model source is not wired")
+		}
+		return c.strataSource(ctx)
+	}}
 	c.modelScope = &listingCache{label: "ModelScope catalog", fetch: func(ctx context.Context) ([]CatalogModel, error) {
 		return c.fetchModelScope(ctx, "")
 	}}
@@ -382,6 +403,24 @@ func (c *catalogService) Catalog(ctx context.Context, engine, platform, arch, qu
 		// nothing is dropped and the caller's target does not change it.
 		result.Platform, result.Arch = platform, arch
 		return result, nil
+	case "strata":
+		// Every row comes from the engine installed on this machine, so the
+		// list cannot say a family exists that this Strata has never heard of,
+		// and nothing here filters by platform: what the CLI offers is what it
+		// offers on the machine it runs on. A family whose engine build is not
+		// ready yet -- the vendor has those -- refuses at install time with the
+		// vendor's own words, which is the honest place for that answer.
+		models, fetchedAt, err := c.strata.get(ctx)
+		if err != nil {
+			return CatalogResult{}, err
+		}
+		return CatalogResult{
+			Models:    models,
+			Source:    "the strata CLI on this computer",
+			Platform:  platform,
+			Arch:      arch,
+			FetchedAt: fetchedAt.UTC().Format(time.RFC3339),
+		}, nil
 	case "lmstudio":
 		models, fetchedAt, err := c.lmStudio.get(ctx)
 		if err != nil {
