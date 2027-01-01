@@ -279,7 +279,6 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	st.running = true
 	st.healthy = true
 	st.adopted = false
-	st.adoptedFromFile = false
 	// An instance PAIR started itself is never routed through an app gateway.
 	st.appGW = appGatewayCache{}
 	st.gen++
@@ -779,7 +778,6 @@ func (e *Executor) markStopped(st *engineState, engine string) {
 	st.healthy = false
 	st.stopping = true
 	st.adopted = false
-	st.adoptedFromFile = false
 	st.appGW = appGatewayCache{}
 	st.proc = nil
 	st.mu.Unlock()

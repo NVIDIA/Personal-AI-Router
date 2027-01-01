@@ -300,9 +300,9 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 			identified = e.probe(ctx, ready, key.port)
 		}
 	}
-	adoptPort, adoptFromFiles := 0, false
+	adoptPort := 0
 	if checkPresence && listener == listenerProbeRefused && !starting && !(running && adopted) {
-		adoptPort, adoptFromFiles = e.discoverAdoptPort(ctx, st, key.port)
+		adoptPort = e.discoverAdoptPort(ctx, st, key.port)
 	}
 	if ctx.Err() != nil {
 		run.err = ctx.Err()
@@ -339,7 +339,6 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 			st.running = false
 			st.healthy = false
 			st.adopted = false
-			st.adoptedFromFile = false
 			if !pathInstalled {
 				st.binPath = ""
 			}
@@ -351,7 +350,6 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 			st.running = true
 			st.healthy = true
 			st.adopted = true
-			st.adoptedFromFile = adoptFromFiles
 			st.port = adoptPort
 			if !pathInstalled {
 				st.binPath = ""
@@ -371,13 +369,6 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 			st.running = true
 			st.healthy = true
 			st.adopted = true
-			if !oldAdopted || oldPort != key.port {
-				// Newly adopted (or moved) on the runtime port itself: not
-				// state-file-sourced. A continuing adoption keeps its source,
-				// which is how an instance first found through a ready record
-				// still counts as one on every later poll.
-				st.adoptedFromFile = false
-			}
 			st.port = key.port
 			if !pathInstalled {
 				st.binPath = ""
@@ -393,20 +384,25 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 			}
 		}
 	}
-	// While an instance adopted from this engine's own state files runs, the
-	// desktop app that launched it may offer a keyless gateway to publish in
-	// the instance's place. The answer is recomputed unlocked — it probes —
-	// and only written back if the instance it describes is still the one
-	// adopted. Anything not adopted from state files gets any cached
-	// override dropped here, so a stopped or replaced instance can never
-	// inherit the previous one's route.
+	// While an adopted instance runs, the desktop app that launched it may
+	// offer a keyless gateway to publish in the instance's place. The answer
+	// is recomputed unlocked — it probes — and only written back if the
+	// instance it describes is still the one adopted. Discovery re-derives
+	// the GUI launch from this engine's state files on every scan, so the
+	// gate is adoption itself: when the app reloads its model, the returning
+	// instance answers the very port being probed and is re-adopted by probe
+	// rather than by a state-file scan, and it must re-find its gateway just
+	// like an instance first found through a ready record. Anything not
+	// running, not adopted, or stopping gets any cached override dropped
+	// here, so a stopped or replaced instance can never inherit the previous
+	// one's route.
 	var (
 		gwAdoptFiles *AdoptPortFiles
 		gwAppHost    *AppHost
 		gwEnginePort int
 		gwCached     appGatewayCache
 	)
-	gwRefresh := st.running && st.adopted && !st.stopping && st.adoptedFromFile
+	gwRefresh := st.running && st.adopted && !st.stopping
 	if gwRefresh {
 		gwAdoptFiles = st.plat.Runtime.AdoptPortFiles
 		gwAppHost = st.plat.Runtime.AppHost
@@ -485,12 +481,10 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 	// A closed runtime port is also the state of an engine the user started
 	// themselves on a stock port. Before concluding absence, probe the
 	// manifest's adopt_ports for a listener that identifies as this engine.
-	adoptedFromFiles := false
 	if listener == listenerProbeRefused && !starting && !(running && adopted) {
-		if p, fromFiles := e.discoverAdoptPort(ctx, st, port); p > 0 {
+		if p := e.discoverAdoptPort(ctx, st, port); p > 0 {
 			port = p
 			listener = listenerProbeReachable
-			adoptedFromFiles = fromFiles
 		}
 	}
 	if listener == listenerProbeRefused {
@@ -507,7 +501,6 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 		st.running = false
 		st.healthy = false
 		st.adopted = false
-		st.adoptedFromFile = false
 		st.proc = nil
 		if !pathInstalled {
 			// A service-only adoption has no managed image. Never leave a stale
@@ -565,17 +558,11 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 	// internal refresh as a state transition for an already-adopted service,
 	// or every status poll would emit a duplicate state-changed event.
 	changed := !st.running || !st.healthy || !st.adopted || st.port != port
-	continuedSameAdoption := st.adopted && st.port == port
 	st.installed = true
 	st.running = true
 	st.awaitingModel = false
 	st.healthy = true
 	st.adopted = true
-	if adoptedFromFiles {
-		st.adoptedFromFile = true
-	} else if !continuedSameAdoption {
-		st.adoptedFromFile = false
-	}
 	st.port = port
 	if allowWhileStopping {
 		st.stopping = false
@@ -600,11 +587,11 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 // identifies as this engine. The Ready probe - status plus its json_match,
 // which the manifest validation requires whenever either is declared - is
 // the identity test, so a foreign service on a shared stock port stays
-// foreign. Returns the first matching port and whether the state files
-// nominated it (0, false for none). A file-nominated adoption is special:
-// the record that named the port also names the process that owns the
-// instance, which is what lets a desktop app's gateway be tied to it.
-func (e *Executor) discoverAdoptPort(ctx context.Context, st *engineState, primary int) (int, bool) {
+// foreign. Returns the first matching port (0 for none). Which source
+// nominated it is not reported: gateway discovery re-derives the
+// state-file tie from the records themselves (see appgateway.go), so a
+// port found here and a port re-found by probe share one validation.
+func (e *Executor) discoverAdoptPort(ctx context.Context, st *engineState, primary int) int {
 	st.mu.Lock()
 	ready := st.plat.Runtime.Ready
 	ports := st.plat.Runtime.AdoptPorts
@@ -612,7 +599,7 @@ func (e *Executor) discoverAdoptPort(ctx context.Context, st *engineState, prima
 	current := st.port
 	st.mu.Unlock()
 	if ready == nil {
-		return 0, false
+		return 0
 	}
 	seen := map[int]bool{0: true, primary: true, current: true}
 	try := func(p int) int {
@@ -630,10 +617,10 @@ func (e *Executor) discoverAdoptPort(ctx context.Context, st *engineState, prima
 	}
 	for _, p := range ports {
 		if got := try(p); got > 0 {
-			return got, false
+			return got
 		}
 		if ctx.Err() != nil {
-			return 0, false
+			return 0
 		}
 	}
 	if apf != nil {
@@ -643,14 +630,14 @@ func (e *Executor) discoverAdoptPort(ctx context.Context, st *engineState, prima
 		}
 		for _, p := range adoptPortsFromFiles(apf.Globs, field) {
 			if got := try(p); got > 0 {
-				return got, true
+				return got
 			}
 			if ctx.Err() != nil {
-				return 0, false
+				return 0
 			}
 		}
 	}
-	return 0, false
+	return 0
 }
 
 // adoptPortsFromFiles reads the engine-written JSON state files matched by

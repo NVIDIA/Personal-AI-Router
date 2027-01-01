@@ -207,9 +207,12 @@ func TestStrataFakeEngine_LifecycleOverStdio(t *testing.T) {
 // must discover that host by its argv marker, tie the instance to it through
 // the process tree, prove the port with the manifest probe, and publish the
 // gateway as the engine's port — while a keyed gateway, an instance the host
-// did not launch, and a quit app each keep the plain engine port. Like the
-// lifecycle suite it drives the real manager binary over stdio, so adoption,
-// discovery and snapshots run exactly as they do under the broker.
+// did not launch, and a quit app each keep the plain engine port. A person
+// reloading the model through the app expects the instance to come back on
+// the very port already being probed, and must be re-routed through the
+// gateway just like a first adoption. Like the lifecycle suite it drives the
+// real manager binary over stdio, so adoption, discovery and snapshots run
+// exactly as they do under the broker.
 func TestStrataGatewayAdoption_RoutesAdoptedInstanceThroughTheHostPort(t *testing.T) {
 	bundledHostPlatform(t, "strata")
 
@@ -442,6 +445,54 @@ func TestStrataGatewayAdoption_RoutesAdoptedInstanceThroughTheHostPort(t *testin
 
 		awaitStatus(t, bound, "quitting the app must move the published port back to the engine port")
 		require.True(t, serving(bound), "the instance outlives its app and must still be reported serving")
+	})
+
+	t.Run("an app reload on the probed port re-routes through the gateway", func(t *testing.T) {
+		// The live failure this reproduces: the person unloads the model and
+		// immediately reloads it. The returning instance listens on the very
+		// port the manager probes, so the manager re-adopts it by probe rather
+		// than through a ready-record scan — and it must still find the app's
+		// gateway again, because the returning instance keeps a key PAIR
+		// never sees.
+		bound := reservePort(t)
+		hostCmd, gatewayPort := startHost(t, bound, "--family", "gui", "--model", "adopted", "--advertise", "gateway-forwarded-q1_0")
+		t.Cleanup(func() { stopAll(t) })
+
+		awaitStatus(t, gatewayPort, "the gateway was never adopted before the reload")
+
+		// Unload: only the instance stops; the app stays open and its gateway
+		// keeps answering. The manager must first see the engine stopped —
+		// that observed stop is what makes the reload a fresh adoption.
+		stop := exec.Command(fakeStrataBin, "launch", "--stop", "--preset", "gui")
+		stop.Env = append(os.Environ(), "HOME="+home)
+		require.NoError(t, stop.Run())
+		stoppedDeadline := time.Now().Add(60 * time.Second)
+		for {
+			_, running, ok := pollStatus()
+			if ok && !running {
+				break
+			}
+			if time.Now().After(stoppedDeadline) {
+				t.Fatal("the unload was never reported as a stopped engine")
+			}
+			time.Sleep(time.Second)
+		}
+
+		// Reload: the same model on the same port, a new process carrying the
+		// --die-with-pid flag the real control runtime decorates itself with.
+		reloaded := exec.Command(fakeStrataBin, "serve",
+			"--port", strconv.Itoa(bound), "--name", "gui-adopted", "--preset", "gui-reloaded",
+			"--keyed", "--die-with-pid", strconv.Itoa(hostCmd.Process.Pid))
+		reloaded.Env = append(os.Environ(), "HOME="+home)
+		require.NoError(t, reloaded.Start())
+		t.Cleanup(func() {
+			_ = reloaded.Process.Kill()
+			_ = reloaded.Wait()
+		})
+		require.Eventually(t, func() bool { return serving(bound) }, 15*time.Second, 250*time.Millisecond,
+			"the reloaded instance never served on port %d", bound)
+
+		awaitStatus(t, gatewayPort, "a reloaded instance was never routed back through the app gateway")
 	})
 
 	shutdownID := int(nextID.Add(1))

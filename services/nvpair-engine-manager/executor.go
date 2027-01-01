@@ -104,14 +104,9 @@ type engineState struct {
 	// starting is true while a start launches the engine and waits for readiness.
 	awaitingModel bool
 	starting      bool
-	adopted       bool // started externally; we can't stop it
-	// adoptedFromFile records that the adopted port came from the manifest's
-	// adopt_port_files, not its fixed adopt_ports: the record that named the
-	// port also names the instance's process, which is what lets the desktop
-	// app's gateway be tied to it (see appgateway.go).
-	adoptedFromFile bool
-	gen             int64 // bumped each start; gates stale health loops
-	port            int
+	adopted       bool  // started externally; we can't stop it
+	gen           int64 // bumped each start; gates stale health loops
+	port          int
 	// appGW caches the desktop app's gateway port for a GUI-launched adopted
 	// instance (see appgateway.go): while appGW.port is set the published
 	// snapshot routes through it, but every probe and action still uses port.
